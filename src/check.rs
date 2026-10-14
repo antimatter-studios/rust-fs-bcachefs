@@ -88,6 +88,16 @@ const DATA_NEED_DISCARD: u8 = 9;
 const ACCOUNTING: u8 = 20;
 const KEY_ACCOUNTING: u8 = 34;
 const ACCT_DEV_DATA_TYPE: u64 = 3;
+/// The logged_ops btree.
+const LOGGED_OPS: u8 = 17;
+/// The key types a btree may hold, for the btrees whose foreign keys the
+/// reference checker reports as `invalid bkey` (#163): logged_ops holds
+/// logged operations and the inode allocation cursor, accounting only
+/// accounting keys. A deleted key is allowed in every btree.
+const KEY_TYPES_ALLOWED: &[(u8, &[u8])] = &[
+    (LOGGED_OPS, &[key_type::DELETED, 32, 33, 35, 37, 39]),
+    (ACCOUNTING, &[key_type::DELETED, KEY_ACCOUNTING]),
+];
 /// A dirent's type when it names a subvolume (the lister's `type subvol`).
 const DT_SUBVOL: u8 = 16;
 /// Deeper than any snapshot tree; a parent cycle stops here.
@@ -202,6 +212,21 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
                 trees.insert(id, keys);
             }
             None => continue,
+        }
+    }
+    for (id, allowed) in KEY_TYPES_ALLOWED {
+        for k in trees.get(id).into_iter().flatten() {
+            if !allowed.contains(&k.key_type) {
+                r.add(
+                    "invalid_bkey",
+                    format!(
+                        "btree {}: key {} is of type {}, which the btree does not hold",
+                        journal::btree_name(*id),
+                        k.pos,
+                        k.key_type
+                    ),
+                );
+            }
         }
     }
 
