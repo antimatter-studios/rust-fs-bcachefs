@@ -124,8 +124,33 @@ pub fn write_sparse(image: &[u8], dst: &Path) {
 /// A btree of `img` that records a root yet holds no keys, other than
 /// `except`: the donor `move_root` takes a root from. Which btrees that is
 /// depends on what the reference formatter wrote, so it is found, not
-/// assumed (`default` records no deleted_inodes root).
+/// assumed. `default` records a root for no btree that holds nothing (CI:
+/// "no empty btree with a root to give btree 24") and none for xattrs, so
+/// when none is found the xattrs btree is given one: the writer makes its
+/// root for the first xattr, and removing that xattr, its only key, leaves
+/// the root holding nothing.
+#[cfg(feature = "write")]
 pub fn empty_root(img: &Path, except: u8) -> u8 {
+    use fs_bcachefs::btree::btree_id::XATTRS;
+    use fs_bcachefs::inode::ROOT_INO;
+    use fs_bcachefs::write::Writer;
+
+    if let Some(id) = find_empty_root(img, except) {
+        return id;
+    }
+    assert_ne!(
+        except, XATTRS,
+        "no empty btree with a root to give the xattrs btree"
+    );
+    let mut w = Writer::open(FileDevice::open_rw(img).unwrap()).unwrap();
+    w.set_xattr(ROOT_INO, b"user.donor", b"x").unwrap();
+    w.remove_xattr(ROOT_INO, b"user.donor").unwrap();
+    drop(w);
+    find_empty_root(img, except)
+        .unwrap_or_else(|| panic!("no empty btree with a root to give btree {except}"))
+}
+
+fn find_empty_root(img: &Path, except: u8) -> Option<u8> {
     let dev = FileDevice::open(img).unwrap();
     let sb = Superblock::read(&dev).unwrap();
     let roots = sb.btree_roots().unwrap();
@@ -133,7 +158,6 @@ pub fn empty_root(img: &Path, except: u8) -> u8 {
         .iter()
         .map(|r| r.btree_id)
         .find(|&id| id != except && walk(&dev, &sb, id).unwrap().is_empty())
-        .unwrap_or_else(|| panic!("no empty btree with a root to give btree {except}"))
 }
 
 /// Give btree `to`, which records no root, the root of btree `from`: its
