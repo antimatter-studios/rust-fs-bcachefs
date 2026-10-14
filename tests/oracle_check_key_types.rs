@@ -11,7 +11,7 @@
 mod common;
 
 use common::fixture;
-use common::plant::{self, move_root, ACCOUNTING, DELETED_INODES, LOGGED_OPS, RECONCILE_WORK_PHYS};
+use common::plant::{self, empty_root, move_root, ACCOUNTING, LOGGED_OPS, RECONCILE_WORK_PHYS};
 use fs_bcachefs::bkey::{key_type, Bkey, Bpos};
 use fs_bcachefs::btree::{self, btree_id};
 use fs_bcachefs::check;
@@ -110,13 +110,11 @@ fn a_dirent_in_the_accounting_btree_is_reported() {
 #[test]
 fn a_dirent_in_the_reconcile_work_phys_btree_is_reported() {
     let img = scratch("reconcile-work-phys");
-    // `default` records no root for it: it takes the empty deleted_inodes
-    // btree's, which leaves the image as clean as it was.
-    assert!(
-        keys(&img, DELETED_INODES).is_empty(),
-        "default's deleted_inodes btree holds keys"
-    );
-    move_root(&img, DELETED_INODES, RECONCILE_WORK_PHYS);
+    // `default` records no root for it: it takes the root of a btree that
+    // holds no keys, which leaves the image as clean as it was.
+    let donor = empty_root(&img, RECONCILE_WORK_PHYS);
+    assert!(keys(&img, donor).is_empty(), "the donor btree holds keys");
+    move_root(&img, donor, RECONCILE_WORK_PHYS);
     assert_clean(&img, "the moved root is damage on its own");
     let pos = Bpos {
         inode: 0,

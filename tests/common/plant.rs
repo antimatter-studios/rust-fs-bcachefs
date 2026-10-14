@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use fs_bcachefs::btree::{flags_id_and_level, flags_with_id_and_level, NodePtr};
+use fs_bcachefs::btree::{flags_id_and_level, flags_with_id_and_level, walk, NodePtr};
 use fs_bcachefs::superblock::{Superblock, FIELD_CLEAN, SB_HEADER_BYTES};
 use fs_core::{BlockRead, FileDevice};
 use std::io::{Seek, SeekFrom, Write};
@@ -119,6 +119,21 @@ pub fn write_sparse(image: &[u8], dst: &Path) {
         }
     }
     f.sync_all().unwrap();
+}
+
+/// A btree of `img` that records a root yet holds no keys, other than
+/// `except`: the donor `move_root` takes a root from. Which btrees that is
+/// depends on what the reference formatter wrote, so it is found, not
+/// assumed (`default` records no deleted_inodes root).
+pub fn empty_root(img: &Path, except: u8) -> u8 {
+    let dev = FileDevice::open(img).unwrap();
+    let sb = Superblock::read(&dev).unwrap();
+    let roots = sb.btree_roots().unwrap();
+    roots
+        .iter()
+        .map(|r| r.btree_id)
+        .find(|&id| id != except && walk(&dev, &sb, id).unwrap().is_empty())
+        .unwrap_or_else(|| panic!("no empty btree with a root to give btree {except}"))
 }
 
 /// Give btree `to`, which records no root, the root of btree `from`: its

@@ -4,7 +4,7 @@
 //!
 //! Every btree of a copy of `default` is planted with a key of every type
 //! S1 names, and one past them, eight to an image. A btree `default`
-//! records no root for is first given the empty deleted_inodes btree's.
+//! records no root for is first given the root of a btree that holds no keys.
 //! Each planted key sits at its own position after the btree's last key,
 //! and carries the value of a key of its type the reference wrote into a
 //! fixture where one has, so that a type the btree holds is not refused for
@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use common::fixture;
-use common::plant::{self, move_root, DELETED_INODES};
+use common::plant::{self, empty_root, move_root};
 use fs_bcachefs::bkey::{Bkey, Bpos};
 use fs_bcachefs::btree;
 use fs_bcachefs::check::check;
@@ -238,7 +238,7 @@ fn each_btree_holds_the_key_types_the_reference_lets_it_hold() {
             let img = dir.join(format!("{name}-{}.img", group[0]));
             plant::write_sparse(&src, &img);
             if !rooted.contains(&id) {
-                move_root(&img, DELETED_INODES, id);
+                move_root(&img, empty_root(&img, id), id);
             }
             let keys: Vec<Bkey> = group
                 .iter()
