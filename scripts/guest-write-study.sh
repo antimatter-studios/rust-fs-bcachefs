@@ -48,6 +48,7 @@ stop_fuse() {
 
 cleanup() {
     local status=$?
+    local cleanup_status=0
     local unmounted=yes
     trap - EXIT
     trap '' HUP INT TERM
@@ -58,15 +59,26 @@ cleanup() {
     if [ -n "${mnt:-}" ] && ! stop_fuse; then
         echo "write-study: owned mount is still busy; retained $scratch" >&2
         unmounted=no
-        status=1
+        cleanup_status=1
     fi
     if [ "$unmounted" = yes ] && [ -n "$scratch" ] && [ -f "$scratch/.owner" ] &&
         [ "$(cat "$scratch/.owner")" = "$owner" ]; then
-        rm -rf -- "$scratch"
+        # Retry once on this verified, private path: rm can remove .owner
+        # before a directory error, so rechecking that marker would leak it.
+        # Both failures are guarded so the watchdog is still stopped below.
+        if ! rm -rf -- "$scratch" && ! rm -rf -- "$scratch"; then
+            echo "write-study: owned scratch cleanup failed; retained $scratch" >&2
+            cleanup_status=1
+        fi
     fi
     if [ -n "$owned_watchdog" ]; then
         kill "$owned_watchdog" 2>/dev/null || true
         wait "$owned_watchdog" 2>/dev/null || true
+    fi
+    # Cleanup errors fail a successful operation, never replace its failure
+    # (including the signal-specific status captured by the EXIT trap).
+    if [ "$status" -eq 0 ]; then
+        status=$cleanup_status
     fi
     exit "$status"
 }
