@@ -17,7 +17,7 @@ import time
 script = Path(sys.argv[1])
 # These stand-ins model tool boundaries, not the reference filesystem format.
 # Persistent trees make the script's unchanged fixture operations executable.
-stub = r'''import json, os, shutil, sys, time
+stub = r'''import json, os, shutil, subprocess, sys, time
 from pathlib import Path
 name = Path(sys.argv[0]).name
 args = sys.argv[1:]
@@ -115,8 +115,21 @@ elif name == 'rm':
             p = Path(arg)
             assert p.is_relative_to(root) or p.is_relative_to(Path(os.environ['BCACHEFS_STUDY_OUT'])), p
             assert p.name not in ('write-study', 'cached.txt'), 'blanket fixture/work deletion'
-            if p.is_dir(): shutil.rmtree(p)
-            elif p.exists(): p.unlink()
+            if p.name.startswith('write-study.') and p.is_dir():
+                assert (p / '.owner').is_file(), 'unmarked root deletion'
+                assert not state.exists(), 'scratch removed while mounted'
+                record('cleanup', scratch=str(p), arguments=args)
+                refused = case / 'directory-refused'
+                if mode == 'cleanup-directory-refusal' and not refused.exists():
+                    # Inject only the external cleanup error printed by completed
+                    # CI job 116524001271. Do not infer a filesystem diagnosis.
+                    record('directory-refusal', mount=str(p / 'mnt'))
+                    refused.touch()
+                    print(f"rm: cannot remove '{p / 'mnt'}': Is a directory", file=sys.stderr)
+                    sys.exit(1)
+    # Keep the real option, symlink and directory semantics: in particular,
+    # neither plain rm nor rm -f may recursively delete a directory.
+    sys.exit(subprocess.run([os.environ['STUDY_REAL_RM'], *args]).returncode)
 elif name in ('pkill', 'pgrep'):
     raise AssertionError('process-name matching can affect another invocation')
 else: raise AssertionError(name)
@@ -150,7 +163,8 @@ with tempfile.TemporaryDirectory(prefix='guest-write-study-test.') as tmp:
         env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ['PATH'],
                    BCACHEFS_REF_ROOT=str(root), BCACHEFS_STUDY_OUT=str(fixtures),
                    BCACHEFS_STUDY_WATCHDOG=str(watchdog), STUDY_CASE=str(case),
-                   STUDY_MODE=mode, WATCHDOG_PID='inherited-not-owned')
+                   STUDY_MODE=mode, STUDY_REAL_RM=shutil.which('rm'),
+                   WATCHDOG_PID='inherited-not-owned')
         log = (case / 'log').open('w')
         proc = subprocess.Popen(['bash', str(script)], env=env, stdout=log,
                                 stderr=log, start_new_session=True)
@@ -188,6 +202,25 @@ with tempfile.TemporaryDirectory(prefix='guest-write-study-test.') as tmp:
         return allocations
 
     try:
+        # A directory named like the real failed mount must survive rm -f.
+        # This control would fail with the old recursively-deleting stand-in.
+        control = sandbox / 'rm-control'
+        control.mkdir()
+        mount = root / 'var/tmp/rm-control/mnt'
+        mount.mkdir(parents=True)
+        payload = mount / 'keep'
+        payload.write_text('directory contents')
+        env = dict(os.environ, STUDY_CASE=str(control), BCACHEFS_REF_ROOT=str(root),
+                   BCACHEFS_STUDY_OUT=str(fixtures), STUDY_MODE='rm-control',
+                   STUDY_REAL_RM=shutil.which('rm'), LC_ALL='C')
+        refusal = subprocess.run([str(tools / 'rm'), '-f', '--', str(mount)],
+                                 env=env, text=True, capture_output=True)
+        assert refusal.returncode == 1, (refusal.returncode, refusal.stderr)
+        assert 'Is a directory' in refusal.stderr, refusal.stderr
+        assert payload.read_text() == 'directory contents'
+        subprocess.run([str(tools / 'rm'), '-rf', '--', str(mount.parent)],
+                       env=env, check=True)
+        assert not mount.parent.exists(), 'recursive rm control did not remove its root'
         for mode, status in [('format-fail', 31), ('mount-fail', 1),
                              ('check-fail', 1), ('copy-fail', 34)]:
             proc, case = start(mode, mode)
@@ -225,6 +258,20 @@ with tempfile.TemporaryDirectory(prefix='guest-write-study-test.') as tmp:
         assert (f'## update inodes {position} bi_compression=2\n'
                 "Error: bch_inode_v3 has no field 'bi_compression'\nexit 1\n") in transcript, transcript
         assert sorted(p.name for p in (root / 'var/tmp').iterdir()) == ['write-study']
+        # All existing lifecycle and refusal controls above must finish before
+        # this red case. A completed producer must also clean up when rm reports
+        # the observed mount-directory error; status 1 or surviving scratch fails.
+        proc, case = start('cleanup-directory-refusal', 'cleanup-directory-refusal')
+        actual = proc.wait(timeout=120)
+        records = events(case)
+        assert any(e['kind'] == 'directory-refusal' for e in records), records
+        assert any(e['kind'] == 'copy' and
+                   e['destination'] == str(fixtures / 'xcollide-reset.img')
+                   for e in records), 'cleanup failed before publishing the final fixture'
+        assert (fixtures / 'xcollide-reset.img').exists()
+        assert (fixtures / 'xcollide-reset.fsck.txt').read_text().strip() == 'stand-in oracle output'
+        assert actual == 0, ('mount-directory cleanup failed', actual, (case / 'log').read_text())
+        finish(proc, case, 0)
     finally:
         # The regression itself owns only these process groups and this sandbox.
         for proc in processes:

@@ -12,8 +12,8 @@ on:
   merge_group:
   # Callable so release.yml runs THIS gate rather than a copy of it.
   workflow_call:
-  # The full pipeline on demand, on any branch: the evidence for an
-  # oracle-only red before its fix is pushed. See AGENTS.md.
+  # An isolated lifecycle red needs neither reference fixtures nor a VM.
+  # Dispatch never starts the full gate; PR/merge/release events still do.
   workflow_dispatch:
 
 concurrency:
@@ -28,6 +28,16 @@ env:
   CHORE_VERSION: "0.11.0"
 
 jobs:
+  guest-write-study:
+    name: guest write-study lifecycle (isolated, no fixtures or VM)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run only the write-study lifecycle regression
+        run: bash tests/scripts/guest-write-study-cleans-up.sh
+
   # Does this run need the full pipeline? Pull requests, every layer of a
   # stack included, run the quick checks (unit, scripts, lint, semver). The
   # merge queue runs everything on the exact tree it is about to land, and
@@ -38,6 +48,7 @@ jobs:
   # true, and ci-ok accepts their skip when, and only when, it is false.
   changes:
     name: changes (does this need the full pipeline?)
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     outputs:
       code: ${{ steps.c.outputs.code }}
@@ -66,6 +77,7 @@ jobs:
 
   unit:
     name: unit (no tools, no fixtures)
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -110,6 +122,7 @@ jobs:
 
   lint:
     name: lint (fmt, clippy, family-check, agents-core, ci-gate, licences)
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -463,6 +476,7 @@ jobs:
     # refusing a break the version in Cargo.toml does not declare. See
     # scripts/check-semver.sh for which baseline, and why.
     name: semver (public API against its baseline)
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -538,7 +552,7 @@ jobs:
 
   ci-ok:
     name: ci-ok
-    if: always()
+    if: always() && github.event_name != 'workflow_dispatch'
     needs: [changes, unit, lint, fixtures, oracle, test-arm64, test-darwin, suite-in-vm, cli, semver, coverage]
     runs-on: ubuntu-latest
     steps:
