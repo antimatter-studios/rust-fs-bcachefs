@@ -63,7 +63,6 @@ elif name == 'bcachefs-ref':
         if mode == 'mount-dead':
             print('native daemon exited after attaching its mount', file=sys.stderr)
             sys.exit(43)
-        if mode == 'mount-hold': (case / 'ready').write_text(str(os.getpid()))
         while True: time.sleep(.01)
     elif op == 'show-super':
         clean = 0 if args[-1].endswith('/aged.img') and not (case / 'replayed').exists() else 1
@@ -81,7 +80,13 @@ elif name == 'mountpoint':
             # Faithful ENOTCONN boundary: path-based readiness fails, but
             # the kernel mount record remains until explicitly detached.
             sys.exit(1)
-    if mode == 'mount-hold' and mounted and not (case / 'signalled').exists(): sys.exit(1)
+    if mode == 'mount-hold' and mounted and not (case / 'signalled').exists():
+        # The supervisor calls readiness only after recording the kernel ID.
+        # Daemon attachment alone can precede that ownership handoff; a signal
+        # then correctly refuses to detach an as-yet unrecorded mount.
+        record('owned-mount-ready', mount=args[-1])
+        (case / 'ready').write_text(str(os.getpid()))
+        sys.exit(1)
     sys.exit(0 if mounted else 1)
 elif name == 'findmnt':
     assert '--nocanonicalize' in args and '--kernel' in args
@@ -261,6 +266,9 @@ with tempfile.TemporaryDirectory(prefix='guest-fixture-cleanup-test.') as tmp:
             for mode in ('format-hold', 'mount-hold', 'copy-hold'):
                 proc, case = start(f'{sig.name}-{mode}', mode)
                 await_ready(proc, case)
+                if mode == 'mount-hold':
+                    assert any(e['kind'] == 'owned-mount-ready' for e in events(case))
+                    assert not any(e['kind'] == 'unmount' for e in events(case))
                 (case / 'signalled').touch()
                 proc.send_signal(sig)
                 finish(proc, case, 128 + sig)
