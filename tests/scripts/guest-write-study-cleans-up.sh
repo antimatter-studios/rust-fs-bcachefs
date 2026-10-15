@@ -54,6 +54,20 @@ if name == 'bcachefs-ref':
             (case / 'ready').write_text(str(os.getpid()))
         while True: time.sleep(1)
     elif op == 'fsck' and mode == 'check-fail': sys.exit(33)
+    elif op == 'kvdb':
+        # Model the printed CLI result from completed CI run 38763620048,
+        # not reference implementation source. The expected refusal must
+        # remain fixture evidence without aborting the fixture producer.
+        command = sys.stdin.read().strip()
+        record('kvdb', command=command)
+        if command.startswith('get inodes '):
+            assert '--rw' not in args
+            print('  bi_compression=0')
+        elif command.startswith('update inodes ') and command.endswith(' bi_compression=2'):
+            assert '--rw' in args
+            print("Error: bch_inode_v3 has no field 'bi_compression'")
+            sys.exit(1)
+        else: raise AssertionError(('unexpected offline editor command', command))
     else: print('stand-in oracle output')
 elif name == 'mountpoint':
     mounted = state.exists() and json.loads(state.read_text())['mount'] == args[-1]
@@ -201,6 +215,15 @@ with tempfile.TemporaryDirectory(prefix='guest-write-study-test.') as tmp:
         assert (fixtures / 'base.img').read_bytes() == b'stand-in image\n'
         assert (fixtures / 'xcollide-reset.img').exists(), 'success stopped before the last fixture'
         assert (fixtures / 'xcollide-reset.fsck.txt').read_text().strip() == 'stand-in oracle output'
+        commands = [e['command'] for e in events(b) if e['kind'] == 'kvdb']
+        assert len(commands) == 2, ('offline editor probe was not completed', commands)
+        position = commands[0].removeprefix('get inodes ')
+        assert commands == [f'get inodes {position}',
+                            f'update inodes {position} bi_compression=2'], commands
+        transcript = (fixtures / 'kvdb-options.txt').read_text()
+        assert f'## get inodes {position}\n  bi_compression=0\n' in transcript, transcript
+        assert (f'## update inodes {position} bi_compression=2\n'
+                "Error: bch_inode_v3 has no field 'bi_compression'\nexit 1\n") in transcript, transcript
         assert sorted(p.name for p in (root / 'var/tmp').iterdir()) == ['write-study']
     finally:
         # The regression itself owns only these process groups and this sandbox.
