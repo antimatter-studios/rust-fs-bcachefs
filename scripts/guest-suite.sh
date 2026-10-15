@@ -29,6 +29,8 @@ FS_CORE_CALLER=/repo exec bash /share/siblings/rust-fs-core/scripts/guest-rust-r
     fs-bcachefs /share rust-fs-core -- bash -c '
         set -uo pipefail
         failed=0
+        # One controlled reference case first, independently of the broad matrix.
+        cargo test --locked --release --features write --test check_oracle_reconcile_dirent -- --nocapture || failed=1
         EXPECT_OVERFLOW_CHECKS=1 cargo test --locked --lib --test fuzz_decoders "$@" || failed=1
         cargo test --locked --release --features write --test "oracle_*" --test capi "$@" || failed=1
         # The checker against the reference checker, which only exists in
