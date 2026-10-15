@@ -136,6 +136,7 @@ pub fn empty_root(img: &Path, except: u8) -> u8 {
     use fs_bcachefs::write::Writer;
 
     if let Some(id) = find_empty_root(img, except) {
+        compact(img, id);
         return id;
     }
     assert_ne!(
@@ -146,8 +147,25 @@ pub fn empty_root(img: &Path, except: u8) -> u8 {
     w.set_xattr(ROOT_INO, b"user.donor", b"x").unwrap();
     w.remove_xattr(ROOT_INO, b"user.donor").unwrap();
     drop(w);
-    find_empty_root(img, except)
-        .unwrap_or_else(|| panic!("no empty btree with a root to give btree {except}"))
+    let id = find_empty_root(img, except)
+        .unwrap_or_else(|| panic!("no empty btree with a root to give btree {except}"));
+    compact(img, id);
+    id
+}
+
+/// Rewrite btree `id`'s root through the writer so it physically holds
+/// only its live keys: an empty btree's root then holds none at all.
+#[cfg(feature = "write")]
+fn compact(img: &Path, id: u8) {
+    use fs_bcachefs::write::Writer;
+    let mut w = Writer::open(FileDevice::open_rw(img).unwrap()).unwrap();
+    w.compact_root(id).unwrap();
+    drop(w);
+    assert_eq!(
+        physical_keys(img, id),
+        0,
+        "btree {id}'s compacted root holds keys"
+    );
 }
 
 fn find_empty_root(img: &Path, except: u8) -> Option<u8> {
