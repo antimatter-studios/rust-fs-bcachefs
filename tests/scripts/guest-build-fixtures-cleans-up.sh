@@ -133,6 +133,7 @@ elif name == 'python3':
 elif name == 'truncate':
     for a in args[2:]: Path(a).write_bytes(b'stand-in image\n')
 elif name == 'timeout':
+    if args[0].startswith('--kill-after='): args = args[1:]
     os.execvp(args[1], args[1:])
 elif name == 'sleep': time.sleep(.01)
 elif name == 'sync': pass

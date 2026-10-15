@@ -56,7 +56,8 @@ fuse_kill() {
             echo "fixtures: mount identity changed; refusing to detach $ROOT$mnt" >&2
             return 1
         fi
-        timeout 5 fusermount3 -uz "$ROOT$mnt" || timeout 5 umount -l "$ROOT$mnt" || return 1
+        timeout --kill-after=1s 5s fusermount3 -uz "$ROOT$mnt" ||
+            timeout --kill-after=1s 5s umount -l "$ROOT$mnt" || return 1
         if fuse_mount_identity >/dev/null; then
             echo "fixtures: owned mount $fuse_id was not detached" >&2
             return 1
@@ -280,7 +281,7 @@ fuse_mount() { # IMAGE OPTIONS LOG
             echo "the reference mount exited: status=$status image=$1" >&2
             break
         fi
-        if [ -n "$fuse_id" ] && timeout 2 mountpoint -q "$ROOT$mnt"; then
+        if [ -n "$fuse_id" ] && timeout --kill-after=1s 2s mountpoint -q "$ROOT$mnt"; then
             return 0
         fi
         sleep 0.1
@@ -300,7 +301,7 @@ fuse_unmount() {
         echo "fixtures: mount identity changed before graceful unmount" >&2
         return 1
     fi
-    timeout 5 fusermount3 -u "$ROOT$mnt"
+    timeout --kill-after=1s 5s fusermount3 -u "$ROOT$mnt"
     for _ in $(seq 1 60); do
         if ! kill -0 "$fuse_pid" 2>/dev/null; then
             wait "$fuse_pid" 2>/dev/null || true
