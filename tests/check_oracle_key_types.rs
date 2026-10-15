@@ -13,6 +13,10 @@
 //! checker must report `invalid_bkey` for exactly the keys the reference
 //! refuses. The pairs the reference itself writes, across the fixtures,
 //! are printed beside any disagreement.
+//! Only a refusal the reference gives for the key's own type counts. A
+//! key it refuses for its value size or snapshot leaves that type
+//! unresolved, and an unresolved type fails the test rather than passing
+//! as accepted.
 //!
 //! A case on which the reference crashes or hangs is counted and never
 //! described (#164's disclosure rule): the test fails naming only the
@@ -130,9 +134,21 @@ fn names(line: &str, p: &str) -> bool {
     })
 }
 
-/// The reference's verdict on the planted key at `p`, from its output: the
-/// lines around each one naming it, up to a line naming another planted
-/// key, and whether they call it invalid.
+/// The word after `key` in `line`, as `reconcile_work_phys` after
+/// `btree=` or `cookie` after ` type `.
+fn field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let rest = line.split(key).nth(1)?;
+    rest.split(|c: char| c.is_whitespace() || c == ':')
+        .next()
+        .filter(|w| !w.is_empty())
+}
+
+/// The reference's verdict on the planted key at `p`, from its output:
+/// whether it refused the key for its type, and what it said of the key.
+/// Only an `invalid bkey` line naming `p`, in btree B with type T, followed
+/// by its own indented reason "invalid key type for btree B (T)" is a type
+/// refusal. Any other reason the reference gives (a value size, a snapshot)
+/// is kept as what it said, and leaves the type unresolved.
 fn verdict(lines: &[&str], p: &str, others: &[String]) -> (bool, Option<String>) {
     let mut rejected = false;
     let mut said = None;
@@ -140,23 +156,35 @@ fn verdict(lines: &[&str], p: &str, others: &[String]) -> (bool, Option<String>)
         if !names(l, p) {
             continue;
         }
-        let mut window = vec![*l];
-        for j in (i.saturating_sub(2)..i).rev() {
-            if others.iter().any(|o| names(lines[j], o)) {
-                break;
+        if !l.starts_with("invalid bkey") {
+            if l.to_lowercase().contains("invalid") {
+                said.get_or_insert(l.replace(p, "<pos>"));
             }
-            window.insert(0, lines[j]);
+            continue;
         }
-        for l2 in lines.iter().skip(i + 1).take(2) {
-            if others.iter().any(|o| names(l2, o)) {
-                break;
+        let reasons: Vec<&str> = lines[i + 1..]
+            .iter()
+            .take_while(|r| {
+                r.starts_with(char::is_whitespace) && !others.iter().any(|o| names(r, o))
+            })
+            .map(|r| r.trim())
+            .collect();
+        let text = std::iter::once(l.replace(p, "<pos>"))
+            .chain(reasons.iter().map(|r| r.to_string()))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        let of_type = match (field(l, "btree="), field(l, " type ")) {
+            (Some(b), Some(t)) => {
+                let wrong = format!("invalid key type for btree {b} ({t})");
+                reasons.iter().any(|r| r.starts_with(&wrong))
             }
-            window.push(l2);
-        }
-        let text = window.join(" | ");
-        if text.to_lowercase().contains("invalid") {
+            _ => false,
+        };
+        if of_type {
             rejected = true;
-            said.get_or_insert(text.replace(p, "<pos>"));
+            said = Some(text);
+        } else {
+            said.get_or_insert(text);
         }
     }
     (rejected, said)
@@ -219,6 +247,10 @@ fn each_btree_holds_the_key_types_the_reference_lets_it_hold() {
     let types: Vec<u8> = (1..=plant::KEY_TYPES.len() as u8).collect();
     let mut theirs: BTreeMap<u8, BTreeSet<u8>> = BTreeMap::new();
     let mut ours: BTreeMap<u8, BTreeSet<u8>> = BTreeMap::new();
+    // Keys the reference refused for something other than their type: whether
+    // it lets the btree hold that type is not known, so they are compared by
+    // neither side and fail the test as unresolved.
+    let mut unresolved: BTreeMap<u8, BTreeSet<u8>> = BTreeMap::new();
     let mut said: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut failures = Vec::new();
     let mut shown = Vec::new();
@@ -316,8 +348,12 @@ fn each_btree_holds_the_key_types_the_reference_lets_it_hold() {
             for (k, p) in keys.iter().zip(&at) {
                 let others: Vec<String> = at.iter().filter(|o| *o != p).cloned().collect();
                 let (rejected, text) = verdict(&lines, p, &others);
+                let open = !rejected && text.is_some();
                 if rejected {
                     theirs.entry(id).or_default().insert(k.key_type);
+                }
+                if open {
+                    unresolved.entry(id).or_default().insert(k.key_type);
                 }
                 if let Some(text) = text {
                     let text = replace_word(&text, &plant::type_name(k.key_type), "<type>");
@@ -326,10 +362,10 @@ fn each_btree_holds_the_key_types_the_reference_lets_it_hold() {
                         .or_insert((0, format!("{name} {}", plant::type_name(k.key_type))));
                     e.0 += 1;
                 }
-                if report
-                    .problems
-                    .iter()
-                    .any(|q| q.kind == "invalid_bkey" && q.detail.contains(&format!("key {p} ")))
+                if !open
+                    && report.problems.iter().any(|q| {
+                        q.kind == "invalid_bkey" && q.detail.contains(&format!("key {p} "))
+                    })
                 {
                     ours.entry(id).or_default().insert(k.key_type);
                 }
@@ -350,14 +386,22 @@ fn each_btree_holds_the_key_types_the_reference_lets_it_hold() {
             ));
         }
     }
-    if crashes > 0 || !failures.is_empty() || !disagree.is_empty() {
+    if crashes > 0 || !failures.is_empty() || !disagree.is_empty() || !unresolved.is_empty() {
         let mut msg = vec![format!(
-            "{} btrees disagree, {} planted images failed, the reference crashed or hung on {crashes}{}",
+            "{} btrees disagree, {} hold key types left unresolved, {} planted images failed, the reference crashed or hung on {crashes}{}",
             disagree.len(),
+            unresolved.len(),
             failures.len(),
             if ratelimited { " (its output mentions rate limiting)" } else { "" }
         )];
         msg.extend(disagree);
+        msg.extend(unresolved.iter().map(|(id, t)| {
+            format!(
+                "{}: unresolved, refused for something other than their type: {}",
+                plant::BTREES.get(usize::from(*id)).copied().unwrap_or("?"),
+                names_of(t)
+            )
+        }));
         msg.extend(failures);
         msg.push("## what the reference said of the keys it refused".into());
         msg.extend(said.iter().take(60).map(|(text, (n, first))| {
