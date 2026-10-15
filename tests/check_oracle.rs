@@ -3,8 +3,12 @@
 //! it fails naming that. Nothing skips. Wherever the reference finds a
 //! problem, this crate's checker must find one too.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use common::{ScratchDir, ScratchImage};
 
 use fs_bcachefs::bkey::{self, BkeyFormat};
 use fs_bcachefs::btree::{btree_id, NodePtr};
@@ -24,7 +28,35 @@ fn fixture(name: &str) -> PathBuf {
     p
 }
 
-fn damaged(name: &str, damage: impl FnOnce(&mut Vec<u8>, u64)) -> PathBuf {
+/// The chroot the reference tools live in (scripts/vm-setup.sh).
+const REF_ROOT: &str = "/srv/ref-trixie";
+
+/// The reference tools' chroot sees `dir` at the same absolute path: the
+/// test runner (scripts/test-scratch-run.sh, with FLTH_GUEST=1) bind-mounts
+/// the run's scratch root there. The same directory, not merely one of the
+/// same name, so an image path means the same thing on both sides.
+fn assert_seen_by_reference(dir: &ScratchDir) {
+    use std::os::unix::fs::MetadataExt;
+    let ours = std::fs::metadata(dir.path()).unwrap();
+    let inside = dir
+        .path()
+        .strip_prefix("/")
+        .map(|rel| Path::new(REF_ROOT).join(rel));
+    let same = matches!(
+        inside.as_ref().map(std::fs::metadata),
+        Ok(Ok(theirs)) if theirs.dev() == ours.dev() && theirs.ino() == ours.ino()
+    );
+    assert!(
+        same,
+        "{} is not visible inside {REF_ROOT}: run these tests through scripts/test-scratch-run.sh in the guest",
+        dir.path().display()
+    );
+}
+
+/// A damaged copy of the fixture in a private scratch directory, removed
+/// when the returned image is dropped, which the reference tools' chroot
+/// sees at the same path.
+fn damaged(name: &str, damage: impl FnOnce(&mut Vec<u8>, u64)) -> ScratchImage {
     assert!(
         Path::new("/usr/local/bin/bcachefs-ref").exists(),
         "the reference checker is not here: this runs inside the harness guest (`chore test:vm`)"
@@ -50,10 +82,11 @@ fn damaged(name: &str, damage: impl FnOnce(&mut Vec<u8>, u64)) -> PathBuf {
     let node = NodePtr::from_key(&k).unwrap().ptrs[0].offset * 512;
     let mut b = std::fs::read(&src).unwrap();
     damage(&mut b, node);
-    std::fs::create_dir_all("/share/check-oracle").unwrap();
-    let p = PathBuf::from(format!("/share/check-oracle/{name}.img"));
-    std::fs::write(&p, &b).unwrap();
-    p
+    let dir = ScratchDir::new("check-oracle");
+    assert_seen_by_reference(&dir);
+    let file = format!("{name}.img");
+    std::fs::write(dir.join(&file), &b).unwrap();
+    dir.into_image(file)
 }
 
 /// Whether the reference checker found anything: a failing status, or an
@@ -101,8 +134,9 @@ fn where_the_reference_finds_damage_this_checker_does_too() {
             img.display()
         );
     }
-    // And on an undamaged copy, both are clean. A copy under /share: the
-    // reference tools run in a chroot that sees /share and not /repo.
+    // And on an undamaged copy, both are clean. A scratch copy: the
+    // reference tools run in a chroot that sees the run's scratch root and
+    // /share, not /repo.
     let clean = damaged("undamaged", |_, _| {});
     let (theirs, text) = reference_finds_a_problem(&clean);
     assert!(

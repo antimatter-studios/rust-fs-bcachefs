@@ -6,7 +6,9 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-UNOWNED = re.compile(r"\btemp_dir\s*\(|\buse\s+std::env::temp_dir\b")
+UNOWNED = re.compile(
+    r'\btemp_dir\s*\(|\buse\s+std::env::temp_dir\b|"/(?:share|tmp|var/tmp)/'
+)
 
 
 def main():
