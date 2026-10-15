@@ -100,6 +100,17 @@ fn the_exact_reconcile_dirent_verdict_matches_the_reference() {
         "prerequisite missing: donor btree {donor} root holds {raw} physical keys \
          (a removed key and its whiteout); a physically empty donor node is required"
     );
+    // The compacted donor, before it moves, judged by the reference alone:
+    // its rewritten node and the accounting the rewrite commits must both
+    // be clean, so a dirty moved-root control below is the move's, not the
+    // compaction's.
+    let (ok, compacted) = reference(&img.0, &["fsck", "-n"]);
+    assert!(
+        clean(ok, &compacted),
+        "reference compacted-donor control (donor btree {donor}, not moved):\n{}",
+        excerpt(&compacted)
+    );
+    assert!(check(&FileDevice::open(&img.0).unwrap()).unwrap().clean());
     move_root(&img.0, donor, RECONCILE_WORK_PHYS);
     let (ok, control) = reference(&img.0, &["fsck", "-n"]);
     assert!(
