@@ -147,3 +147,46 @@ pub fn manifest(set: &str) -> Vec<Entry> {
     assert!(!out.is_empty(), "{set}.json holds no entries");
     out
 }
+
+/// A directory this test owns for copies of fixture images. It lives under
+/// Cargo's per-target scratch directory, never beside the fixtures, and it
+/// is removed when the guard drops: on a normal return and while a panic
+/// unwinds, so one test's copies never outlive it and peak usage does not
+/// grow across the suite. The name carries the test's tag and process id,
+/// and only this exact path is ever removed.
+pub struct ScratchDir {
+    path: PathBuf,
+}
+
+impl ScratchDir {
+    pub fn new(tag: &str) -> ScratchDir {
+        let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("rust-fs-bcachefs-{tag}-{}", std::process::id()));
+        if path.exists() {
+            std::fs::remove_dir_all(&path).unwrap();
+        }
+        std::fs::create_dir_all(&path).unwrap();
+        ScratchDir { path }
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    pub fn join(&self, name: &str) -> PathBuf {
+        self.path.join(name)
+    }
+
+    /// A private copy of a fixture, inside this directory.
+    pub fn copy_fixture(&self, name: &str) -> PathBuf {
+        let dst = self.join(name);
+        std::fs::copy(fixture(name), &dst).unwrap();
+        dst
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
