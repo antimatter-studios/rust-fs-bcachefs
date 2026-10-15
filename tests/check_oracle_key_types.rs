@@ -378,3 +378,62 @@ fn each_btree_holds_the_key_types_the_reference_lets_it_hold() {
         panic!("{}", msg.join("\n"));
     }
 }
+
+/// What the reference printed for keys planted into reconcile_work_phys in
+/// run 38722144899 (`vm.log` in its tier-logs-suite-in-vm artifact), on an
+/// image it judged without crashing.
+const OBSERVED: &[&str] = &[
+    "invalid bkey in btree_node btree=reconcile_work_phys level=0: u64s 5 type deleted 4096:4748401515316737990:U32_MAX len 0 ver 0",
+    "  nonzero snapshot, deleting",
+    "invalid bkey in btree_node btree=reconcile_work_phys level=0: u64s 5 type hash_whiteout 0:260:0 len 0 ver 0",
+    "  invalid key type for btree reconcile_work_phys (hash_whiteout), deleting",
+    "invalid bkey in btree_node btree=reconcile_work_phys level=0: u64s 5 type cookie 0:259:0 len 0 ver 0",
+    "  bad val size (0 < 8), deleting",
+    "accounting_read... done (0 seconds)",
+];
+
+#[test]
+fn a_key_refused_for_its_value_size_is_not_refused_for_its_type() {
+    let (rejected, said) = verdict(OBSERVED, "0:259:0", &["0:260:0".to_string()]);
+    assert!(
+        !rejected,
+        "the reference refused the cookie for its value size, not its type: {said:?}"
+    );
+    assert!(
+        said.as_deref().is_some_and(|s| s.contains("bad val size")),
+        "the value-size refusal is kept: {said:?}"
+    );
+}
+
+#[test]
+fn a_key_refused_for_its_snapshot_is_not_refused_for_its_type() {
+    let (rejected, said) = verdict(&OBSERVED[..2], "4096:4748401515316737990:U32_MAX", &[]);
+    assert!(
+        !rejected,
+        "the reference refused the key for its snapshot, not its type: {said:?}"
+    );
+    assert!(
+        said.as_deref()
+            .is_some_and(|s| s.contains("nonzero snapshot")),
+        "the snapshot refusal is kept: {said:?}"
+    );
+}
+
+#[test]
+fn a_key_refused_for_its_type_is_counted() {
+    let (rejected, said) = verdict(OBSERVED, "0:260:0", &["0:259:0".to_string()]);
+    assert!(
+        rejected,
+        "the reference refused hash_whiteout for its type: {said:?}"
+    );
+    assert!(
+        said.as_deref()
+            .is_some_and(|s| s.contains("invalid key type")),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn a_key_the_reference_does_not_name_is_not_refused() {
+    assert_eq!(verdict(OBSERVED, "0:261:0", &[]), (false, None));
+}
