@@ -160,6 +160,25 @@ fn find_empty_root(img: &Path, except: u8) -> Option<u8> {
         .find(|&id| id != except && walk(&dev, &sb, id).unwrap().is_empty())
 }
 
+/// The keys btree `id`'s root node holds as written, before any merge:
+/// a removed key and its whiteout both count, as the reference validates
+/// each one on its own.
+pub fn physical_keys(img: &Path, id: u8) -> usize {
+    let dev = FileDevice::open(img).unwrap();
+    let sb = Superblock::read(&dev).unwrap();
+    let roots = sb.btree_roots().unwrap();
+    let root = roots
+        .iter()
+        .find(|r| r.btree_id == id)
+        .unwrap_or_else(|| panic!("btree {id} has no root"));
+    let key = fs_bcachefs::bkey::decode(&root.key, &UNPACKED).unwrap();
+    let ptr = NodePtr::from_key(&key).unwrap();
+    fs_bcachefs::btree::read_node(&dev, &sb, &ptr)
+        .unwrap()
+        .keys
+        .len()
+}
+
 /// Give btree `to`, which records no root, the root of btree `from`: its
 /// clean-field entry in every superblock copy, and the btree id in its
 /// node's header, are renumbered, and each is re-stamped. `from` is left

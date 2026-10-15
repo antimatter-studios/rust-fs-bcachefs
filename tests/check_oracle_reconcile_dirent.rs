@@ -94,6 +94,12 @@ fn the_exact_reconcile_dirent_verdict_matches_the_reference() {
     // Identical donor selection and root move to oracle_check_key_types.
     let donor = empty_root(&img.0, RECONCILE_WORK_PHYS);
     assert!(keys(&img.0, donor).is_empty());
+    let raw = common::plant::physical_keys(&img.0, donor);
+    assert_eq!(
+        raw, 0,
+        "prerequisite missing: donor btree {donor} root holds {raw} physical keys \
+         (a removed key and its whiteout); a physically empty donor node is required"
+    );
     move_root(&img.0, donor, RECONCILE_WORK_PHYS);
     let (ok, control) = reference(&img.0, &["fsck", "-n"]);
     assert!(
