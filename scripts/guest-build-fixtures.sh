@@ -25,19 +25,44 @@ source "${BCACHEFS_FIXTURE_WATCHDOG:-/repo/scripts/guest-watchdog.sh}"
 
 ROOT="${BCACHEFS_REF_ROOT:-/srv/ref-trixie}"
 out="${BCACHEFS_FIXTURE_OUT:-/share/fixtures}"
-scratch='' owner='' fuse_pid='' tool_pid=''
+scratch='' owner='' fuse_pid='' fuse_id='' fuse_attempt=0 tool_pid=''
+
+# Read the kernel table without stat/canonicalization: a dead FUSE endpoint
+# returns ENOTCONN to mountpoint/stat while its mount still occupies the path.
+fuse_mount_identity() {
+    findmnt --kernel --noheadings --raw --nocanonicalize \
+        --mountpoint "$ROOT$mnt" --output ID
+}
 
 # Only the child sessions and the private mount started here are stopped.
 fuse_kill() {
+    local current
     if [ -n "$fuse_pid" ]; then
         kill -KILL -- "-$fuse_pid" "$fuse_pid" 2>/dev/null || true
+        for _ in {1..50}; do
+            kill -0 "$fuse_pid" 2>/dev/null || break
+            sleep 0.1
+        done
+        if kill -0 "$fuse_pid" 2>/dev/null; then
+            echo "fixtures: owned FUSE process $fuse_pid did not stop" >&2
+            return 1
+        fi
         wait "$fuse_pid" 2>/dev/null || true
         fuse_pid=
     fi
-    if mountpoint -q "$ROOT$mnt"; then
-        fusermount3 -uz "$ROOT$mnt" 2>/dev/null || umount -l "$ROOT$mnt" 2>/dev/null || return 1
-        ! mountpoint -q "$ROOT$mnt" || return 1
+    current="$(fuse_mount_identity)" || current=
+    if [ -n "$current" ]; then
+        if [ -z "$fuse_id" ] || [ "$current" != "$fuse_id" ]; then
+            echo "fixtures: mount identity changed; refusing to detach $ROOT$mnt" >&2
+            return 1
+        fi
+        timeout 5 fusermount3 -uz "$ROOT$mnt" || timeout 5 umount -l "$ROOT$mnt" || return 1
+        if fuse_mount_identity >/dev/null; then
+            echo "fixtures: owned mount $fuse_id was not detached" >&2
+            return 1
+        fi
     fi
+    fuse_id=
 }
 
 cleanup() {
@@ -242,25 +267,46 @@ rm -rf "$large_src"
 # and taken again from a read-only mount of the replayed image; the two
 # must be identical, or the set fails.
 fuse_mount() { # IMAGE OPTIONS LOG
+    local status=0 deadline=$((SECONDS + 60))
     fuse_kill || return 1
+    fuse_attempt=$((fuse_attempt + 1))
     setsid -- bcachefs-ref fusemount -f -o "$2" "$1" "$mnt" >"$3" 2>&1 &
     fuse_pid=$!
-    for _ in $(seq 1 60); do
-        mountpoint -q "$ROOT$mnt" && return 0
-        sleep 1
+    while [ "$SECONDS" -lt "$deadline" ]; do
+        fuse_id="$(fuse_mount_identity)" || fuse_id=
+        if ! kill -0 "$fuse_pid" 2>/dev/null; then
+            wait "$fuse_pid" || status=$?
+            fuse_pid=
+            echo "the reference mount exited: status=$status image=$1" >&2
+            break
+        fi
+        if [ -n "$fuse_id" ] && timeout 2 mountpoint -q "$ROOT$mnt"; then
+            return 0
+        fi
+        sleep 0.1
     done
     echo "the reference implementation did not mount $1:" >&2
+    # Keep the complete native stderr even after private scratch is removed.
+    cp -- "$3" "$out/${scratch##*/}.fuse-$fuse_attempt.stderr.txt" || return 1
     grep -v '^\[<0>\]' "$3" | tail -n 30 >&2
     fuse_kill || return 1
     return 1
 }
 fuse_unmount() {
+    local current
     sync
-    fusermount3 -u "$ROOT$mnt"
+    current="$(fuse_mount_identity)" || current=
+    if [ -z "$fuse_id" ] || [ "$current" != "$fuse_id" ]; then
+        echo "fixtures: mount identity changed before graceful unmount" >&2
+        return 1
+    fi
+    timeout 5 fusermount3 -u "$ROOT$mnt"
     for _ in $(seq 1 60); do
         if ! kill -0 "$fuse_pid" 2>/dev/null; then
             wait "$fuse_pid" 2>/dev/null || true
             fuse_pid=
+            ! fuse_mount_identity >/dev/null || return 1
+            fuse_id=
             return 0
         fi
         sleep 1

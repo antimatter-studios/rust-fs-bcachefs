@@ -51,10 +51,18 @@ elif name == 'bcachefs-ref':
         assert img.exists() and (mnt.parent / '.owner').exists()
         record('fuse', mount=str(mnt), image=str(img))
         if mode == 'mount-fail': sys.exit(32)
+        if mode == 'mount-refuse':
+            (case / 'refused.img').write_bytes(img.read_bytes())
+            (case / 'refused-path').write_text(str(img))
+            print('Error: native filesystem refusal control', file=sys.stderr)
+            sys.exit(42)
         for p in mnt.iterdir():
             if p.is_dir(): shutil.rmtree(p)
             else: p.unlink()
         state.write_text(json.dumps(dict(mount=str(mnt), pid=os.getpid())))
+        if mode == 'mount-dead':
+            print('native daemon exited after attaching its mount', file=sys.stderr)
+            sys.exit(43)
         if mode == 'mount-hold': (case / 'ready').write_text(str(os.getpid()))
         while True: time.sleep(.01)
     elif op == 'show-super':
@@ -67,8 +75,25 @@ elif name == 'bcachefs-ref':
     else: print('stand-in reference output')
 elif name == 'mountpoint':
     mounted = state.exists() and json.loads(state.read_text())['mount'] == args[-1]
+    if mounted:
+        try: os.kill(json.loads(state.read_text())['pid'], 0)
+        except ProcessLookupError:
+            # Faithful ENOTCONN boundary: path-based readiness fails, but
+            # the kernel mount record remains until explicitly detached.
+            sys.exit(1)
     if mode == 'mount-hold' and mounted and not (case / 'signalled').exists(): sys.exit(1)
     sys.exit(0 if mounted else 1)
+elif name == 'findmnt':
+    assert '--nocanonicalize' in args and '--kernel' in args
+    target = args[args.index('--mountpoint') + 1]
+    if not state.exists(): sys.exit(1)
+    data = json.loads(state.read_text())
+    assert data['mount'] == target, 'mount lookup targeted another invocation'
+    identity = 1000
+    if mode == 'mount-identity-changed':
+        try: os.kill(data['pid'], 0)
+        except ProcessLookupError: identity += 1
+    print(identity)
 elif name in ('fusermount3', 'umount'):
     if not state.exists(): sys.exit(1)
     data = json.loads(state.read_text())
@@ -121,6 +146,10 @@ elif name == 'rm':
             if p.name.startswith('fixture-build.'):
                 assert (p / '.owner').is_file(), 'unmarked root deletion'
                 assert not state.exists(), 'scratch deleted while mounted'
+                if mode == 'mount-refuse':
+                    refused = Path((case / 'refused-path').read_text())
+                    assert refused.read_bytes() == (case / 'refused.img').read_bytes(), 'refused image mutated'
+                    record('refusal-preserved')
                 record('remove', scratch=str(p))
             shutil.rmtree(p)
         elif p.exists(): p.unlink()
@@ -136,7 +165,7 @@ with tempfile.TemporaryDirectory(prefix='guest-fixture-cleanup-test.') as tmp:
     executable = tools / 'stand-in'
     executable.write_text('#!' + sys.executable + '\n' + stub)
     executable.chmod(0o755)
-    for name in ('mktemp', 'bcachefs-ref', 'mountpoint', 'fusermount3', 'umount',
+    for name in ('mktemp', 'bcachefs-ref', 'mountpoint', 'findmnt', 'fusermount3', 'umount',
                  'cp', 'python3', 'truncate', 'timeout', 'sleep', 'sync', 'rm', 'pkill', 'pgrep'):
         (tools / name).symlink_to(executable)
     watchdog = sandbox / 'watchdog.sh'
@@ -206,6 +235,27 @@ with tempfile.TemporaryDirectory(prefix='guest-fixture-cleanup-test.') as tmp:
                              ('mount-fail', 1), ('copy-fail', 34)]:
             proc, case = start(mode, mode)
             finish(proc, case, status)
+        for mode, native_status in [('mount-refuse', 42), ('mount-dead', 43)]:
+            proc, case = start(mode, mode)
+            finish(proc, case, 1)
+            log = (case / 'log').read_text()
+            assert f'the reference mount exited: status={native_status}' in log, log
+            records = events(case)
+            assert sum(e['kind'] == 'fuse' for e in records) == 1, 'refused mount was retried'
+            if mode == 'mount-refuse':
+                assert 'Error: native filesystem refusal control' in log, log
+                captures = [Path(e['destination']) for e in records
+                            if e['kind'] == 'copy' and e['destination'].endswith('.stderr.txt')]
+                assert len(captures) == 1, 'native stderr was not retained'
+                assert captures[0].read_text() == 'Error: native filesystem refusal control\n'
+                assert any(e['kind'] == 'refusal-preserved' for e in records)
+                assert not any(e['kind'] == 'unmount' for e in records)
+            else:
+                assert any(e['kind'] == 'unmount' for e in records), 'dead endpoint was not detached'
+        proc, case = start('changed-mount', 'mount-identity-changed')
+        finish(proc, case, 1, retained=True)
+        assert 'mount identity changed; refusing to detach' in (case / 'log').read_text()
+        assert not any(e['kind'] == 'unmount' for e in events(case))
         for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
             for mode in ('format-hold', 'mount-hold', 'copy-hold'):
                 proc, case = start(f'{sig.name}-{mode}', mode)

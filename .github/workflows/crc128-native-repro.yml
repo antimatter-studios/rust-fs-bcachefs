@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+      - name: Owned FUSE lifecycle and refusal controls
+        run: bash tests/scripts/guest-build-fixtures-cleans-up.sh
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
