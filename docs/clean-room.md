@@ -944,15 +944,15 @@ extents btrees is kept as `kernel.<btree>.txt`.
   its root is the root the snapshot's parents lead to; a skiplist entry is
   0, the snapshot, or one of its ancestors. A parent cycle, or a parent the
   snapshots btree does not have, leads to no root, and the walk is
-  bounded. The rules come from S1's prose (9.4.2: a tree of snapshots
-  under `snapshot_tree` entries naming the root snapshot and the master
+  bounded. The rules come from S1's prose (9.4.2: snapshots form trees,
+  each with a `snapshot_tree` entry for its root and its master
   subvolume; 9.4.3 and 9.4.4: a skiplist of ancestors, at or above the
   snapshot; the recovery pass list: a tree's master subvolume is a real
   subvolume) and from the reference checker's findings on damaged images
-  (S3): "snapshot tree
-  points to missing subvolume", "snapshot with bad skiplist pointer" and
-  "snapshot points to missing/incorrect tree". `tests/check_oracle.rs`
-  has the reference judge each damaged image the checker is held to.
+  (S3): "snapshot tree points to missing subvolume", "snapshot with bad
+  skiplist pointer" and "snapshot points to missing/incorrect tree".
+  `tests/check_oracle.rs` has the reference judge each damaged image the
+  checker is held to, a parent cycle included (CI run 38699997306).
 
 ### First differential checker baseline (S3, #164)
 
