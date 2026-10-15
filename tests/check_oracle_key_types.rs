@@ -29,8 +29,9 @@ use std::process::Command;
 use common::fixture;
 use common::plant::{self, empty_root, move_root};
 use fs_bcachefs::bkey::{Bkey, Bpos};
-use fs_bcachefs::btree;
+use fs_bcachefs::btree::{self, btree_id::XATTRS};
 use fs_bcachefs::check::check;
+use fs_bcachefs::inode::ROOT_INO;
 use fs_bcachefs::superblock::Superblock;
 use fs_bcachefs::write::Writer;
 use fs_core::FileDevice;
@@ -238,7 +239,18 @@ fn each_btree_holds_the_key_types_the_reference_lets_it_hold() {
             let img = dir.join(format!("{name}-{}.img", group[0]));
             plant::write_sparse(&src, &img);
             if !rooted.contains(&id) {
-                move_root(&img, empty_root(&img, id), id);
+                if id == XATTRS {
+                    // `default` has no xattrs root. Materialize an empty one
+                    // directly: an xattrs root cannot be borrowed from a
+                    // different btree, and the test is about planting into
+                    // the xattrs btree itself.
+                    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+                    w.set_xattr(ROOT_INO, b"user.donor", b"x").unwrap();
+                    w.remove_xattr(ROOT_INO, b"user.donor").unwrap();
+                    drop(w);
+                } else {
+                    move_root(&img, empty_root(&img, id), id);
+                }
             }
             let keys: Vec<Bkey> = group
                 .iter()
