@@ -1069,8 +1069,16 @@ one whose artifact digest differs. The three classes above reproduce with:
       -f cases=80 -f first_seed=0 -f fixture_run=38714446443 \
       -f fixture_digest=sha256:ea2151e74da19320ae6de32f1a1d332847cf44bb0bf7643af68c4e151aa7ec3c
 
-Ordinary runs keep judging the newest green main run's fixtures, so new
-findings still surface. The artifact expires 2026-10-22T10:01:45Z (seven-day
+Ordinary runs discover the newest available fixtures artifact from a
+completed successful main CI producer. Quick main CI runs produce no
+fixtures: completed red run 38844399625/job/116791515980 at `830f6d7`
+failed by selecting such a run (38795206544). Discovery inventories at most
+100 fixtures artifacts and checks at most 20 distinct producers, excluding
+expired artifacts and incomplete, failed or unrelated producers. No match
+fails with a named fixture-source error. Explicit run/digest and replay
+pins never discover a replacement; the downloaded archive must match its
+selected digest. `tests/differential_fixture_source.py` checks selection
+and strict pin failures in CI. The artifact expires 2026-10-22T10:01:45Z (seven-day
 retention).
 
 A replay dispatch (`gh workflow run differential.yml -f replay=true`) takes

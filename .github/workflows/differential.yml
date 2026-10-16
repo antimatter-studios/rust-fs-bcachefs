@@ -29,7 +29,7 @@ on:
         required: false
         default: ""
       fixture_run:
-        description: "CI run whose fixtures artifact to judge (empty: the newest green main run)"
+        description: "CI run whose fixtures artifact to judge (empty: newest available fixtures from successful completed main CI)"
         required: false
         default: ""
       fixture_digest:
@@ -53,7 +53,9 @@ on:
       - scripts/differential-fuzz.sh
       - scripts/differential-fuzz.py
       - scripts/default74_native_proof.py
+      - scripts/resolve-differential-fixtures.py
       - tests/default74_native_proof.py
+      - tests/differential_fixture_source.py
       - tests/data/default-74-38840695392.patch
       - examples/differential.rs
       - fuzz/differential-baseline.tsv
@@ -85,6 +87,8 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@v4
+      - name: Fixture source selection and explicit-pin rejection controls
+        run: python3 tests/differential_fixture_source.py
       - name: Retained default-74 native read contract and rejection controls
         env:
           GH_TOKEN: ${{ github.token }}
@@ -114,8 +118,11 @@ jobs:
             target
           key: ${{ runner.os }}-differential-cargo-${{ hashFiles('**/Cargo.lock') }}
 
-      # Building them takes the harness VM, so the newest green main run's
-      # are fetched instead, as the nightly fuzz run does. A dispatch may name
+      # Building them takes the harness VM, so available fixtures from a
+      # completed successful main CI producer are fetched. Quick main runs
+      # produce none. Discovery inventories at most 100 artifacts and checks
+      # at most 20 distinct producers once; it never polls or retries.
+      # A dispatch may name
       # the run instead, with its artifact's digest, to reproduce a report
       # exactly: the same seeds reach different nodes in rebuilt fixtures.
       # Either way the run, artifact and digests go into the report.
@@ -144,20 +151,15 @@ jobs:
           FIXTURE_DIGEST: ${{ inputs.replay && env.FIXTURE_DIGEST || inputs.fixture_digest }}
         run: |
           set -euo pipefail
-          run="$FIXTURE_RUN"
-          if [ -z "$run" ]; then
-            run="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')"
-          elif [ -z "$FIXTURE_DIGEST" ]; then
-            echo "fixture_run $run needs fixture_digest, so a report names the exact input" >&2; exit 1
+          python3 scripts/resolve-differential-fixtures.py --repo "$GITHUB_REPOSITORY" \
+            --run "$FIXTURE_RUN" --digest "$FIXTURE_DIGEST" > "$RUNNER_TEMP/fixture-source.json"
+          read -r run artifact_id digest < <(python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); print(s["run"],s["artifact_id"],s["digest"])' "$RUNNER_TEMP/fixture-source.json")
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id/zip" > "$RUNNER_TEMP/fixtures.zip"
+          if ! printf '%s  %s\n' "${digest#sha256:}" "$RUNNER_TEMP/fixtures.zip" | sha256sum --check --status; then
+            echo "fixture-source: run $run artifact $artifact_id archive differs from $digest; no fallback" >&2
+            exit 1
           fi
-          [ -n "$run" ] || { echo "no green main run to take the fixtures from" >&2; exit 1; }
-          artifact="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[] | select(.name == "fixtures") | "\(.id) \(.digest)"')"
-          [ -n "$artifact" ] || { echo "run $run has no fixtures artifact (expired?)" >&2; exit 1; }
-          artifact_id="${artifact%% *}"; digest="${artifact#* }"
-          if [ -n "$FIXTURE_DIGEST" ] && [ "$digest" != "$FIXTURE_DIGEST" ]; then
-            echo "run $run fixtures artifact is $digest, not the expected $FIXTURE_DIGEST" >&2; exit 1
-          fi
-          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name fixtures --dir "$RUNNER_TEMP/fixtures"
+          unzip -q "$RUNNER_TEMP/fixtures.zip" -d "$RUNNER_TEMP/fixtures"
           tarball="$(sha256sum "$RUNNER_TEMP/fixtures/fixtures.tar.gz" | cut -d' ' -f1)"
           mkdir -p .vm-share
           tar -xzf "$RUNNER_TEMP/fixtures/fixtures.tar.gz" -C .vm-share
