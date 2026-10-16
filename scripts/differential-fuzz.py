@@ -693,6 +693,7 @@ def main():
     how.add_argument("--reference", help="a stand-in, given the image's path (tests)")
     j.add_argument("--jobs", type=int, default=4)
     j.add_argument("--timeout", type=int, default=60)
+    j.add_argument("--version", default="(unknown version)")
     j.add_argument(
         "--keep",
         action="append",
