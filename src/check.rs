@@ -195,6 +195,18 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
         }
     }
 
+    // The snapshot ID lives in the offset, not the snapshot field. The
+    // reference rejects a nonzero snapshot field (default seed 51 in
+    // differential run 38749903964), even when the value's links are valid.
+    for k in trees.get(&SNAPSHOTS).into_iter().flatten() {
+        if k.key_type == KEY_SNAPSHOT && k.pos.snapshot != 0 {
+            r.add(
+                "snapshot_key_snapshot_nonzero",
+                format!("snapshot key {} has a nonzero snapshot field", k.pos),
+            );
+        }
+    }
+
     // Snapshots (#139): each snapshot's parent, from the snapshots btree,
     // and each subvolume's root inode and snapshot. A key is seen by a
     // snapshot when it sits on that snapshot's chain, the nearest one

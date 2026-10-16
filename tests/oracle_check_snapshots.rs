@@ -148,6 +148,34 @@ fn every_snapshot_fixture_is_clean_with_its_snapshot_btrees_present() {
     }
 }
 
+/// The retained default seed 51 in differential run 38749903964: all
+/// snapshot links remain valid, but the key's snapshot field is nonzero.
+#[test]
+fn a_snapshot_key_with_a_nonzero_snapshot_field_is_reported() {
+    let img = scratch("default.img", "snapshot-field-nonzero");
+    let mut k = key_at(&img, SNAPSHOTS, KEY_SNAPSHOT, u32::MAX.into());
+    assert_eq!(
+        k.pos.snapshot, 0,
+        "the control key is not snapshot-versioned"
+    );
+    let value = k.value.clone();
+    k.pos.snapshot = u32::MAX - 1;
+    {
+        let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+        w.insert(SNAPSHOTS, vec![k]).unwrap();
+    }
+    let changed = keys(&img, SNAPSHOTS)
+        .into_iter()
+        .find(|k| k.pos.offset == u64::from(u32::MAX) && k.pos.snapshot == u32::MAX - 1)
+        .expect("the exact retained mutation reached the image");
+    assert_eq!(changed.value, value, "the snapshot links are unchanged");
+    assert_reported(
+        &img,
+        "snapshot_key_snapshot_nonzero",
+        "the retained snapshot key with a nonzero snapshot field",
+    );
+}
+
 /// The measured case (`default.img` seed 19, `block4k.img` seed 19): the
 /// tree's whole value made all ones, so it names subvolume 4294967295.
 /// And on the kernel image, `sv`'s tree naming a subvolume that is not

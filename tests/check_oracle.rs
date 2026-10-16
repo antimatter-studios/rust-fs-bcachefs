@@ -234,6 +234,56 @@ fn where_the_reference_finds_snapshot_damage_this_checker_names_it() {
     }
 }
 
+/// The retained default seed 51 (run 38749903964): the reference names
+/// the nonzero snapshot field even though the snapshot value is unchanged.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_reject_a_snapshot_key_with_a_nonzero_snapshot_field() {
+    use fs_bcachefs::btree;
+    use fs_bcachefs::write::Writer;
+
+    assert!(
+        Path::new("/usr/local/bin/bcachefs-ref").exists(),
+        "the reference checker is not here: run `chore test:vm`"
+    );
+    std::fs::create_dir_all("/share/check-oracle").unwrap();
+    let img = PathBuf::from("/share/check-oracle/snapshot-field-nonzero.img");
+    std::fs::copy(fixture("default.img"), &img).unwrap();
+    let (control_bad, text) = reference_finds_a_problem(&img);
+    assert!(!control_bad, "the unchanged control must be clean:\n{text}");
+    assert!(check(&FileDevice::open(&img).unwrap()).unwrap().clean());
+    let dev = FileDevice::open(&img).unwrap();
+    let sb = Superblock::read(&dev).unwrap();
+    let mut k = btree::walk(&dev, &sb, 9)
+        .unwrap()
+        .into_iter()
+        .find(|k| k.key_type == 22 && k.pos.inode == 0 && k.pos.offset == u64::from(u32::MAX))
+        .expect("the root snapshot key exists");
+    assert_eq!(k.pos.snapshot, 0);
+    k.pos.snapshot = u32::MAX - 1;
+    {
+        let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+        w.insert(9, vec![k]).unwrap();
+    }
+    let (damaged, text) = reference_finds_a_problem(&img);
+    assert!(
+        damaged,
+        "the reference must reject the retained mutation:\n{text}"
+    );
+    assert!(
+        text.contains("nonzero snapshot"),
+        "wrong native finding:\n{text}"
+    );
+    let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+    assert!(
+        ours.problems
+            .iter()
+            .any(|p| p.kind == "snapshot_key_snapshot_nonzero"),
+        "the snapshot field must be named: {:?}\n{text}",
+        ours.problems
+    );
+}
+
 /// The snapshot cases damage their images through the writer: without it
 /// they would vanish, and a case that does not run fails.
 #[cfg(not(feature = "write"))]

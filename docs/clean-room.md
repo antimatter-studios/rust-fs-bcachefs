@@ -954,6 +954,18 @@ extents btrees is kept as `kernel.<btree>.txt`.
   `tests/check_oracle.rs` has the reference judge each damaged image the
   checker is held to, a parent cycle included (CI run 38699997306).
 
+- Snapshot key positions (S3, #219/#220): the retained report from CI run
+  38749903964, job 116473259222, at `cb33c4ea03cbe0c7a6ff720f8a3e7aa2983f079e`
+  records `default.img` seed 51. Its snapshot key at
+  `0:4294967295:4294967294` keeps the root snapshot's value unchanged;
+  the reference rejects its nonzero snapshot field with
+  `bkey_snapshot_nonzero`, while this checker called it clean. The snapshot
+  ID belongs in the offset; the key's snapshot field must be zero.
+  `oracle_check_snapshots.rs` checks the unchanged value and the stored
+  mutation; `check_oracle.rs` requires both a clean native control and
+  the native nonzero-snapshot finding. Current-head CI is still required;
+  no differential baseline entry is added or broadened.
+
 ### First differential checker baseline (S3, #164)
 
 CI run [38579070302](https://github.com/antimatter-studios/rust-fs-bcachefs/actions/runs/38579070302)
