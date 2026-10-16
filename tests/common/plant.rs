@@ -4,16 +4,24 @@
 
 use std::path::Path;
 
-use fs_bcachefs::btree::{flags_id_and_level, flags_with_id_and_level, walk, NodePtr};
-use fs_bcachefs::superblock::{Superblock, FIELD_CLEAN, SB_HEADER_BYTES};
-use fs_core::{BlockRead, FileDevice};
+#[cfg(feature = "write")]
+use fs_bcachefs::btree::{flags_id_and_level, flags_with_id_and_level};
+use fs_bcachefs::btree::{walk, NodePtr};
+use fs_bcachefs::superblock::Superblock;
+#[cfg(feature = "write")]
+use fs_bcachefs::superblock::{FIELD_CLEAN, SB_HEADER_BYTES};
+#[cfg(feature = "write")]
+use fs_core::BlockRead;
+use fs_core::FileDevice;
 use std::io::{Seek, SeekFrom, Write};
 
 mod helpers {
     #![allow(dead_code, unused_imports)]
     include!("../../fuzz/shared/helpers.rs");
 }
-pub use helpers::{restamp_node, restamp_superblock, UNPACKED};
+pub use helpers::UNPACKED;
+#[cfg(feature = "write")]
+pub use helpers::{restamp_node, restamp_superblock};
 
 /// The btrees by id, in the Principles of Operation's list order (S1
 /// 11.3); the reference tools print these names.
@@ -199,10 +207,15 @@ pub fn physical_keys(img: &Path, id: u8) -> usize {
 
 /// Give btree `to`, which records no root, the root of btree `from`: its
 /// clean-field entry in every superblock copy, and the btree id in its
-/// node's header, are renumbered, and each is re-stamped. `from` is left
+/// node's header, are renumbered, and each is re-stamped. Its node usage
+/// and allocation backpointer name the receiving btree too. `from` is left
 /// with no root, which the reference reads as an empty btree (the xattrs
 /// btree of every formatter-made fixture has none).
+#[cfg(feature = "write")]
 pub fn move_root(img: &Path, from: u8, to: u8) {
+    use fs_bcachefs::bkey::Bpos;
+    use fs_bcachefs::write::Writer;
+
     let dev = FileDevice::open(img).unwrap();
     let sb = Superblock::read(&dev).unwrap();
     let roots = sb.btree_roots().unwrap();
@@ -216,6 +229,51 @@ pub fn move_root(img: &Path, from: u8, to: u8) {
         .unwrap_or_else(|| panic!("btree {from} has no root to give"));
     let key = fs_bcachefs::bkey::decode(&root.key, &UNPACKED).unwrap();
     let ptr = NodePtr::from_key(&key).unwrap();
+    assert_eq!(ptr.ptrs.len(), 1, "the donor must have one device pointer");
+    assert_eq!(root.level, 0, "the donor must be a leaf root");
+    assert!(walk(&dev, &sb, from).unwrap().is_empty());
+
+    // S8's kind-6 node usage is indexed by btree id (write_alloc.rs).
+    // The reference moved-root control reports this node's sectors and
+    // count against the old id unless both records are transferred.
+    let usage_pos = |id| Bpos {
+        inode: 6 << 56 | u64::from(id) << 48,
+        offset: 0,
+        snapshot: 0,
+    };
+    let usage = walk(&dev, &sb, ACCOUNTING).unwrap();
+    let mut old_usage = usage
+        .iter()
+        .find(|k| k.pos == usage_pos(from) && k.key_type == 34)
+        .expect("the donor's node usage is recorded")
+        .clone();
+    let expected_usage: Vec<u8> = [u64::from(sb.btree_node_size()), 1, 0]
+        .into_iter()
+        .flat_map(u64::to_le_bytes)
+        .collect();
+    assert_eq!(old_usage.value, expected_usage);
+    assert!(usage.iter().filter(|k| k.pos == usage_pos(to)).all(|k| {
+        k.key_type == 34 && k.value.len() == 24 && k.value.iter().all(|&byte| byte == 0)
+    }));
+    let mut new_usage = old_usage.clone();
+    new_usage.pos = usage_pos(to);
+    old_usage.value.fill(0);
+
+    // The root's allocation backpointer stays at its physical address;
+    // only its owning btree changes (write_nodes.rs).
+    let mut backpointer = walk(&dev, &sb, 13)
+        .unwrap()
+        .into_iter()
+        .find(|k| {
+            k.key_type == 28
+                && k.pos.inode == u64::from(ptr.ptrs[0].dev)
+                && k.pos.offset == ptr.ptrs[0].offset << 16
+                && k.pos.snapshot == 0
+        })
+        .expect("the donor's allocation backpointer is recorded");
+    assert_eq!(backpointer.value.len(), 32);
+    assert_eq!(&backpointer.value[..3], &[from, 1, 3]);
+    backpointer.value[0] = to;
     let node_at = ptr.ptrs[0].offset * 512;
     let mut node = vec![0u8; usize::from(ptr.sectors_written) * 512];
     dev.read_at(node_at, &mut node).unwrap();
@@ -271,4 +329,11 @@ pub fn move_root(img: &Path, from: u8, to: u8) {
         f.write_all(b).unwrap();
     }
     f.sync_all().unwrap();
+    drop(f);
+
+    let mut writer = Writer::open(FileDevice::open_rw(img).unwrap()).unwrap();
+    writer.insert(13, vec![backpointer]).unwrap();
+    writer
+        .insert(ACCOUNTING, vec![old_usage, new_usage])
+        .unwrap();
 }
