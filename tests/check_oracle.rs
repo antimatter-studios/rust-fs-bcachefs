@@ -284,6 +284,67 @@ fn both_checkers_reject_a_snapshot_key_with_a_nonzero_snapshot_field() {
     );
 }
 
+/// A bucket_gens key has no extent size: kernel.img seed 1 in differential
+/// run 38749903964 stored one with a nonzero size, which the reference
+/// rejected (`bkey_size_nonzero`) and this checker called clean.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_reject_a_bucket_gens_key_with_a_nonzero_size() {
+    use fs_bcachefs::btree;
+    use fs_bcachefs::write::Writer;
+
+    assert!(
+        Path::new("/usr/local/bin/bcachefs-ref").exists(),
+        "the reference checker is not here: run `chore test:vm`"
+    );
+    std::fs::create_dir_all("/share/check-oracle").unwrap();
+    let img = PathBuf::from("/share/check-oracle/bucket-gens-size-nonzero.img");
+    std::fs::copy(fixture("kernel.img"), &img).unwrap();
+    let (control_bad, text) = reference_finds_a_problem(&img);
+    assert!(!control_bad, "the unchanged control must be clean:\n{text}");
+    assert!(check(&FileDevice::open(&img).unwrap()).unwrap().clean());
+    let dev = FileDevice::open(&img).unwrap();
+    let sb = Superblock::read(&dev).unwrap();
+    let mut k = btree::walk(&dev, &sb, 14)
+        .unwrap()
+        .into_iter()
+        .find(|k| k.key_type == 30)
+        .expect("a bucket_gens key exists");
+    assert_eq!(k.size, 0);
+    let (pos, value) = (k.pos, k.value.clone());
+    k.size = 1;
+    {
+        let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+        w.insert(14, vec![k]).unwrap();
+    }
+    let dev = FileDevice::open(&img).unwrap();
+    let sb = Superblock::read(&dev).unwrap();
+    let stored = btree::walk(&dev, &sb, 14)
+        .unwrap()
+        .into_iter()
+        .find(|k| k.key_type == 30 && k.pos == pos)
+        .expect("the mutated bucket_gens key is stored");
+    assert_eq!(stored.size, 1, "the size mutation must be stored");
+    assert_eq!(stored.value, value, "the generations must be unchanged");
+    let (damaged, text) = reference_finds_a_problem(&img);
+    assert!(
+        damaged,
+        "the reference must reject the retained mutation:\n{text}"
+    );
+    assert!(
+        text.contains("size_nonzero") || text.contains("nonzero size"),
+        "wrong native finding:\n{text}"
+    );
+    let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+    assert!(
+        ours.problems
+            .iter()
+            .any(|p| p.kind == "bucket_gens_key_size_nonzero"),
+        "the size field must be named: {:?}\n{text}",
+        ours.problems
+    );
+}
+
 /// The snapshot cases damage their images through the writer: without it
 /// they would vanish, and a case that does not run fails.
 #[cfg(not(feature = "write"))]

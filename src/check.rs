@@ -207,6 +207,18 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
         }
     }
 
+    // A bucket_gens key covers 256 buckets by its position alone and has no
+    // extent size. The reference rejects a nonzero size field (kernel.img
+    // seed 1 in differential run 38749903964, `bkey_size_nonzero`).
+    for k in trees.get(&BUCKET_GENS).into_iter().flatten() {
+        if k.key_type == KEY_BUCKET_GENS && k.size != 0 {
+            r.add(
+                "bucket_gens_key_size_nonzero",
+                format!("bucket_gens key {} has nonzero size {}", k.pos, k.size),
+            );
+        }
+    }
+
     // Snapshots (#139): each snapshot's parent, from the snapshots btree,
     // and each subvolume's root inode and snapshot. A key is seen by a
     // snapshot when it sits on that snapshot's chain, the nearest one
