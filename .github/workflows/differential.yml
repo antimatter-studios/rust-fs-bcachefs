@@ -41,6 +41,10 @@ on:
         type: boolean
         required: false
         default: false
+      keep:
+        description: "Case IDs to keep, space-separated (e.g. default-74): each one's patch, mutation and reference output, judged against the fixture_run given"
+        required: false
+        default: ""
   schedule:
     - cron: "30 4 * * *"
   pull_request:
@@ -152,6 +156,7 @@ jobs:
         env:
           CASES: ${{ inputs.replay && env.CASES || inputs.cases || '80' }}
           FIRST_SEED: ${{ inputs.replay && env.FIRST_SEED || inputs.first_seed }}
+          DIFFERENTIAL_KEEP: ${{ inputs.replay && env.DIFFERENTIAL_KEEP || inputs.keep }}
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
@@ -173,13 +178,14 @@ jobs:
         if: always() && inputs.replay
         run: python3 scripts/differential-fuzz.py replay tmp/differential --expect fuzz/differential-replay.tsv
 
-      # Only the replay's named cases, each judged without a crash; a crash
-      # or hang never reaches tmp/differential/kept.
+      # Only the replay's (or the keep input's) named cases, each judged
+      # without a crash; a crash or hang never reaches tmp/differential/kept,
+      # so a named case that crashed fails here rather than going missing.
       - name: Keep the replayed cases
-        if: always() && inputs.replay
+        if: always() && (inputs.replay || inputs.keep != '')
         uses: actions/upload-artifact@v4
         with:
-          name: differential-replay
+          name: ${{ inputs.replay && 'differential-replay' || 'differential-kept' }}
           path: |
             tmp/differential/kept/
             fuzz/differential-replay.tsv
