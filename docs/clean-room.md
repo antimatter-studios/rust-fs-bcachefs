@@ -1086,6 +1086,36 @@ its class. The kept cases are uploaded as the `differential-replay` artifact
 for 30 days. The fixture image plus the patch rebuilds the mutated image, so
 whole images are not stored.
 
+## Retained default seed 74: checksum bytes and independent read
+
+Completed red run 38749903964/job/116473259222 and exact replay
+38840695392/job/116779857712 report an extent-data disagreement. Retained
+artifact 12020594852 has SHA-256
+`b43a64bb47570793022dc04e0bd7231b75e3bc8b351e1c3719302a189fda1c34`;
+its patch SHA-256 is
+`ee572579a8b995cbe6a8950a759560baec5297638f12dcc95f0981ab84c68c67`.
+Applied to fixtures artifact 11977252185 from run 38741040375 (archive
+`9f112ded30a1894c5d83948fb2c525ff075afaff74acc3e82b63deb98493007e`),
+only six image bytes differ: 3041280–3041283 (the re-stamped bset checksum)
+and 3041646–3041647 (the extent checksum's upper 16 bits). No file data changed.
+At byte 3041640, the little-endian crc32 entry changes from
+`0x0a2f1ba705000002` to `0x00011ba705000002`. Tag, one-sector sizes,
+zero offset, checksum type 5 (CRC32C), and no compression remain unchanged.
+CRC32C has 32 stored bits here: matching low 16 bits does not validate it.
+
+Existing black-box native artifact 12011667570 from run 38818320145 has
+SHA-256 `ae6ea81e1866f4be19d6ad40c9b1753004db949e12c1948e49fff9a54ea326b0`.
+Its identical patch and reference extent listings corroborate that decoding.
+Reference fsck accepts both images, but its FUSE reader reads the unchanged
+inode 2147483904 at `many/file-0242.txt` with the expected content digest,
+and returns EIO for that same inode on the mutated image. Thus fsck exit 0
+is not a data-integrity verdict. Correlation requires that archive, complete
+physical control/mutated image digests, patch digest, reference version and
+every case field; absent or different evidence preserves the disagreement.
+CI regrades the retained native observations with positive and negative
+controls, and independently reapplies the checked-in exact-byte patch. No
+GPL source was consulted and no writer or checksum validation was changed.
+
 ## Confirmation
 
 No GPL source code (kernel `fs/bcachefs`, `bcachefs-tools`, or any crate or
