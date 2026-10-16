@@ -199,8 +199,11 @@ with tempfile.TemporaryDirectory(prefix='guest-fixture-cleanup-test.') as tmp:
                    BCACHEFS_FIXTURE_WATCHDOG=str(watchdog), BCACHEFS_FIXTURE_STUDY=str(study),
                    FIXTURE_CASE=str(case), FIXTURE_MODE=mode, WATCHDOG_PID='inherited-not-owned')
         with (case / 'log').open('w') as log:
-            proc = subprocess.Popen(['bash', str(script)], env=env, stdout=log,
-                                    stderr=log, start_new_session=True)
+            # Trace to a separate descriptor so native stderr captures keep
+            # their exact bytes even when a command redirects stderr.
+            env['BASH_XTRACEFD'] = str(log.fileno())
+            proc = subprocess.Popen(['bash', '-x', str(script)], env=env, stdout=log,
+                                    stderr=log, pass_fds=(log.fileno(),), start_new_session=True)
         processes.append(proc)
         return proc, case
 
@@ -223,8 +226,13 @@ with tempfile.TemporaryDirectory(prefix='guest-fixture-cleanup-test.') as tmp:
         roots = [Path(e['scratch']) for e in records if e['kind'] == 'allocation']
         assert len(roots) == 1, 'invocation must allocate one private root'
         scratch = roots[0]
-        assert scratch.exists() == retained, ('owned root lifecycle', records)
-        assert (case / 'mount.json').exists() == retained
+        # A failed ownership assertion must retain the supervisor's reason for
+        # keeping scratch; TemporaryDirectory removes this stand-in log on exit.
+        # Keep success quiet and bound failure output without dropping events.
+        diagnostic = dict(case=case.name, events=records,
+                          supervisor_tail='\n'.join((case / 'log').read_text().splitlines()[-80:]))
+        assert scratch.exists() == retained, ('owned root lifecycle', diagnostic)
+        assert (case / 'mount.json').exists() == retained, ('mount lifecycle', diagnostic)
         for e in records:
             if e['kind'] in ('reference', 'copy'):
                 try: os.kill(e['pid'], 0)
