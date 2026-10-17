@@ -76,9 +76,9 @@ fn the_exact_reconcile_dirent_verdict_matches_the_reference() {
         Path::new("/usr/local/bin/bcachefs-ref").exists(),
         "the reference is required: run `chore test:vm`"
     );
-    let dir = Path::new("/share/check-oracle");
-    std::fs::create_dir_all(dir).unwrap();
-    let img = Case(dir.join(format!("targeted-{}.img", std::process::id())));
+    // The run's scratch root: the reference tools' chroot sees it.
+    let scratch = common::ScratchDir::new("check-oracle-reconcile-dirent");
+    let img = Case(scratch.join("targeted.img"));
     common::plant::write_sparse(
         &std::fs::read(common::fixture("default.img")).unwrap(),
         &img.0,

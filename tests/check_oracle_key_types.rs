@@ -27,7 +27,7 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use common::fixture;
@@ -241,8 +241,9 @@ fn each_btree_holds_the_key_types_the_reference_lets_it_hold() {
         .map(|r| r.btree_id)
         .collect();
     // Under /share: the reference tools run in a chroot that sees it.
-    let dir = PathBuf::from("/share/check-oracle/key-types");
-    std::fs::create_dir_all(&dir).unwrap();
+    // The run's scratch root: the reference tools' chroot sees it.
+    let scratch = common::ScratchDir::new("check-oracle-key-types");
+    let dir = scratch.path().to_path_buf();
 
     let types: Vec<u8> = (1..=plant::KEY_TYPES.len() as u8).collect();
     let mut theirs: BTreeMap<u8, BTreeSet<u8>> = BTreeMap::new();

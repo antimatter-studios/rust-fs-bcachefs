@@ -19,15 +19,11 @@ use fs_bcachefs::superblock::Superblock;
 use fs_bcachefs::write::Writer;
 use fs_core::FileDevice;
 
-fn scratch(test: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "rust-fs-bcachefs-check-key-types-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let img = dir.join(format!("{test}.img"));
-    std::fs::copy(fixture("default.img"), &img).unwrap();
-    img
+fn scratch(test: &str) -> common::ScratchImage {
+    let dir = common::ScratchDir::new("check-key-types");
+    let name = format!("{test}.img");
+    std::fs::copy(fixture("default.img"), dir.join(&name)).unwrap();
+    dir.into_image(name)
 }
 
 fn keys(img: &std::path::Path, id: u8) -> Vec<Bkey> {
