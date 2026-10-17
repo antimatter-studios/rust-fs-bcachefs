@@ -102,15 +102,31 @@ const DATA_NEED_DISCARD: u8 = 9;
 const ACCOUNTING: u8 = 20;
 const KEY_ACCOUNTING: u8 = 34;
 const ACCT_DEV_DATA_TYPE: u64 = 3;
-/// The logged_ops btree.
+/// The logged_ops and reconcile_work_phys btrees.
 const LOGGED_OPS: u8 = 17;
-/// The key types a btree may hold, for the btrees whose foreign keys the
-/// reference checker reports as `invalid bkey` (#163): logged_ops holds
-/// logged operations and the inode allocation cursor, accounting only
-/// accounting keys. A deleted key is allowed in every btree.
+const RECONCILE_WORK_PHYS: u8 = 24;
+const KEY_COOKIE: u8 = 3;
+/// The key types the reference lets every btree hold: deleted, whiteout,
+/// error and cookie. It judges a key's type before its value size (an
+/// inode_generation key with no value is refused for its type in
+/// reconcile_work_phys, for its value size in inodes), and of the last
+/// three it refuses none for its type in any btree, only for its value
+/// size, size or snapshot (#163, run 39020187551).
+const KEY_TYPES_ANYWHERE: [u8; 4] = [
+    key_type::DELETED,
+    key_type::WHITEOUT,
+    key_type::ERROR,
+    KEY_COOKIE,
+];
+/// The key types a btree may hold beyond those, for the btrees whose
+/// foreign keys the reference checker reports as `invalid bkey` (#163):
+/// logged_ops holds logged operations and the inode allocation cursor,
+/// accounting only accounting keys, reconcile_work_phys only set keys.
+/// Every other btree is #305.
 const KEY_TYPES_ALLOWED: &[(u8, &[u8])] = &[
-    (LOGGED_OPS, &[key_type::DELETED, 32, 33, 35, 37, 39]),
-    (ACCOUNTING, &[key_type::DELETED, KEY_ACCOUNTING]),
+    (LOGGED_OPS, &[32, 33, 35, 37, 39]),
+    (ACCOUNTING, &[KEY_ACCOUNTING]),
+    (RECONCILE_WORK_PHYS, &[KEY_SET]),
 ];
 /// A dirent's type when it names a subvolume (the lister's `type subvol`).
 const DT_SUBVOL: u8 = 16;
@@ -230,7 +246,7 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
     }
     for (id, allowed) in KEY_TYPES_ALLOWED {
         for k in trees.get(id).into_iter().flatten() {
-            if !allowed.contains(&k.key_type) {
+            if !KEY_TYPES_ANYWHERE.contains(&k.key_type) && !allowed.contains(&k.key_type) {
                 r.add(
                     "invalid_bkey",
                     format!(

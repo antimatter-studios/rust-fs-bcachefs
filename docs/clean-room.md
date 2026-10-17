@@ -1223,6 +1223,32 @@ The same report shows four more refusals, each after one change:
 The inode node case of the same report (a re-stamped node, `default.img`
 seed 44) is still open: the report cuts off the reference's reason.
 
+### The key types a btree holds (S3, #163)
+
+`tests/check_oracle_key_types.rs` plants a key of every type into a copy
+of `default` and reads the reference checker's verdict on each. Its runs
+up to 39020187551 planted eight keys to an image, and the reference named
+only some of the keys it refused: a dirent planted alone into
+reconcile_work_phys is refused with "invalid key type for btree
+reconcile_work_phys (dirent)" (`check_oracle_reconcile_dirent.rs`), and
+drew no verdict among seven others. The matrix now plants one key to an
+image. What those runs show regardless:
+
+- The reference judges a key's type before its value size: an
+  inode_generation key with no value is refused for its type in
+  reconcile_work_phys and other btrees, and with "bad val size (0 < 8)" in
+  inodes.
+- A cookie with no value is refused only for its value size, in every
+  btree, so its type passes everywhere. A whiteout and an error key are
+  refused only for their snapshot ("snapshot == 0", damage) or size
+  ("size == 0", extents, reflink, freespace), never for their type.
+
+The checker lets every btree hold deleted, whiteout, error and cookie
+keys, and judges the types of three btrees beyond them: logged_ops holds
+the logged operations and the inode allocation cursor, accounting the
+accounting key, reconcile_work_phys the `set` key. Which types every other
+btree holds is open (#305).
+
 ### A pinned extent checksum and the reference's data read (S3, S8, #219)
 
 [Run 38783376400](https://github.com/antimatter-studios/rust-fs-bcachefs/actions/runs/38783376400)

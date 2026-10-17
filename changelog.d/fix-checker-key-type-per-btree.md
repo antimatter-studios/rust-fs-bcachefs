@@ -1,6 +1,6 @@
 ### Fixed
 
 - **The checker reports a key of a type its btree does not hold.** A key of
-  a type the reference tools never write into the `logged_ops` or
-  `accounting` btree is a finding, as the reference checker's `invalid bkey`
-  is, rather than passing unchecked.
+  a type the reference checker refuses in the `logged_ops`, `accounting` or
+  `reconcile_work_phys` btree is a finding, as the reference checker's
+  `invalid bkey` is, rather than passing unchecked.
