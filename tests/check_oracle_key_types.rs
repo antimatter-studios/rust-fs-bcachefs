@@ -71,6 +71,29 @@ const JUDGED: &[u8] = &[LOGGED_OPS, ACCOUNTING, RECONCILE_WORK_PHYS];
 /// the reference names.
 const RESIZES: usize = 2;
 
+fn planted_types() -> Vec<u8> {
+    (1..=plant::KEY_TYPES.len() as u8).collect()
+}
+
+#[test]
+fn a_key_type_past_the_documented_names_remains_in_the_matrix() {
+    let types = planted_types();
+    assert_eq!(
+        types.first(),
+        Some(&1),
+        "deleted keys do not survive merging"
+    );
+    assert_eq!(
+        types.last(),
+        Some(&40),
+        "the unnamed boundary type is judged too"
+    );
+    assert_eq!(types.len(), 40);
+    for t in 1..40 {
+        assert!(types.contains(&t), "documented type {t} is missing");
+    }
+}
+
 /// What the reference wrote, across its fixtures.
 #[derive(Default)]
 struct Written {
@@ -309,7 +332,7 @@ fn each_judged_btree_holds_the_key_types_the_reference_lets_it_hold() {
     let scratch = common::ScratchDir::new("check-oracle-key-types");
     let dir = scratch.path().to_path_buf();
 
-    let types: Vec<u8> = (1..=plant::KEY_TYPES.len() as u8).collect();
+    let types = planted_types();
     let mut theirs: BTreeMap<u8, BTreeSet<u8>> = BTreeMap::new();
     let mut ours: BTreeMap<u8, BTreeSet<u8>> = BTreeMap::new();
     // Keys the reference refused for something other than their type: whether

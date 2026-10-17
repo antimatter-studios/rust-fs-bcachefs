@@ -1484,6 +1484,37 @@ mod tests {
     use super::*;
     use crate::bkey::Bpos;
 
+    #[test]
+    fn judged_key_types_match_the_recorded_reference_verdicts() {
+        // Non-crashing, one-key images judged in run 39037096192's
+        // guest suite. These are type verdicts, not value validation.
+        for (id, accepted) in [
+            (17, vec![0, 1, 2, 3, 25, 32, 33, 35, 37, 39, 40]),
+            (20, vec![0, 1, 2, 3, 25, 34, 40]),
+            (24, vec![0, 1, 2, 3, 25, 40]),
+        ] {
+            let allowed = KEY_TYPES_ALLOWED
+                .iter()
+                .find(|(tree, _)| *tree == id)
+                .unwrap()
+                .1;
+            for t in 0..=40 {
+                assert_eq!(
+                    KEY_TYPES_ANYWHERE.contains(&t) || allowed.contains(&t),
+                    accepted.contains(&t),
+                    "btree {id}, key type {t}: recorded reference verdict differs"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_reconcile_tree_name_matches_the_reference_diagnostic() {
+        // Run 39037096192 prints this name when refusing the exact dirent.
+        assert_eq!(journal::btree_name(24), "reconcile_work_phys");
+        assert_eq!(journal::btree_name(255), "btree255");
+    }
+
     /// A key at `0:offset`, as the snapshot btrees file theirs.
     fn key(key_type: u8, offset: u64, value: Vec<u8>) -> Bkey {
         Bkey {
