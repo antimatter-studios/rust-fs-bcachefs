@@ -1,22 +1,23 @@
-//! Which key types each btree holds, as the reference checker judges it
-//! (#163), INSIDE the harness guest only (`chore test:vm`); anywhere else it
-//! fails naming that. Nothing skips.
+//! Which key types each btree this checker judges holds, as the reference
+//! checker judges it (#163), INSIDE the harness guest only (`chore
+//! test:vm`); anywhere else it fails naming that. Nothing skips.
 //!
-//! Every btree of a copy of `default` is planted with a key of every type
-//! S1 names, and one past them, eight to an image. A btree `default`
-//! records no root for is first given the root of a btree that holds no keys.
-//! Each planted key sits at its own position after the btree's last key,
-//! and carries the value of a key of its type the reference wrote into a
+//! Each judged btree of a copy of `default` is planted with a key of every
+//! type S1 names, and one past them, one key to an image. A btree
+//! `default` records no root for is first given the root of a btree that
+//! holds no keys. The planted key sits after the btree's last key, and
+//! carries the value of a key of its type the reference wrote into a
 //! fixture where one has, so that a type the btree holds is not refused for
-//! its value instead. The reference checker's verdict on each planted key
+//! its value instead. The reference checker's verdict on the planted key
 //! is read from its printed output, and nothing else of it, and this
 //! checker must report `invalid_bkey` for exactly the keys the reference
 //! refuses. The pairs the reference itself writes, across the fixtures,
 //! are printed beside any disagreement.
-//! Only a refusal the reference gives for the key's own type counts. A
-//! key it refuses for its value size or snapshot leaves that type
-//! unresolved, and an unresolved type fails the test rather than passing
-//! as accepted.
+//! Only a refusal the reference gives for the key's own type counts. A key
+//! it refuses for its value size is planted once more with a zeroed value
+//! of the size it names; a key it still refuses for anything but its type
+//! leaves that type unresolved, and an unresolved type fails the test
+//! rather than passing as accepted.
 //!
 //! A case on which the reference crashes or hangs is counted and never
 //! described (#164's disclosure rule): the test fails naming only the
@@ -31,11 +32,10 @@ use std::path::Path;
 use std::process::Command;
 
 use common::fixture;
-use common::plant::{self, empty_root, move_root};
+use common::plant::{self, empty_root, move_root, ACCOUNTING, LOGGED_OPS, RECONCILE_WORK_PHYS};
 use fs_bcachefs::bkey::{Bkey, Bpos};
-use fs_bcachefs::btree::{self, btree_id::XATTRS};
-use fs_bcachefs::check::check;
-use fs_bcachefs::inode::ROOT_INO;
+use fs_bcachefs::btree;
+use fs_bcachefs::check::{check, Report};
 use fs_bcachefs::superblock::Superblock;
 use fs_bcachefs::write::Writer;
 use fs_core::FileDevice;
@@ -56,13 +56,20 @@ const MADE_BY_THE_REFERENCE: &[&str] = &[
     "kernel-prealloc",
 ];
 
-/// Planted keys to an image: few enough that a checker which reports a
-/// run of one kind of error briefly still names each.
-const PER_IMAGE: usize = 8;
+/// The btrees whose key types this checker judges: the three in which the
+/// reference checker's `invalid bkey` showed up in #163's differential.
+/// Every other btree is #305.
+const JUDGED: &[u8] = &[LOGGED_OPS, ACCOUNTING, RECONCILE_WORK_PHYS];
 
-/// The reference's output on a planted image the test shows in full when
-/// it fails, so what its verdicts look like is in the log.
-const SHOWN: &[&str] = &["logged_ops", "accounting", "reconcile_work_phys"];
+/// Planted keys are judged one to an image. With eight to an image the
+/// reference named only some of the keys it refuses (run 39020187551): of a
+/// dirent planted into reconcile_work_phys among seven other keys it said
+/// nothing, while the same dirent planted alone is refused for its type
+/// (`check_oracle_reconcile_dirent.rs`, the same run).
+///
+/// Times a key refused for its value size is planted again, at the size
+/// the reference names.
+const RESIZES: usize = 2;
 
 /// What the reference wrote, across its fixtures.
 #[derive(Default)]
@@ -219,13 +226,70 @@ fn crashed(status: std::process::ExitStatus) -> bool {
     }
 }
 
+/// The value size the reference asks of a key it refused for its value
+/// size: `N` in its "bad val size (n < N)".
+fn wanted_val_size(said: &str) -> Option<usize> {
+    let rest = said.split("bad val size (").nth(1)?;
+    let (_, rest) = rest.split_once(" < ")?;
+    rest.split(')').next()?.trim().parse().ok()
+}
+
+/// What became of one planted image.
+enum Judged {
+    /// The reference crashed or hung rather than judged.
+    Crashed,
+    /// The reference's printed output, and this checker's report.
+    Seen(String, Report),
+}
+
+/// A copy of `src` at `img`, with `key` planted into btree `id` (given a
+/// root first if `default` records none), judged by both checkers. The
+/// image is removed whatever happens. An `Err` names what failed.
+fn judge(src: &[u8], img: &Path, rooted: bool, id: u8, key: &Bkey) -> Result<Judged, String> {
+    plant::write_sparse(src, img);
+    let judged = plant_and_run(img, rooted, id, key);
+    std::fs::remove_file(img).unwrap();
+    judged
+}
+
+fn plant_and_run(img: &Path, rooted: bool, id: u8, key: &Bkey) -> Result<Judged, String> {
+    if !rooted {
+        move_root(img, empty_root(img, id), id);
+    }
+    let planted = catch_unwind(AssertUnwindSafe(|| {
+        let mut w = Writer::open(FileDevice::open_rw(img).unwrap())?;
+        w.insert(id, vec![key.clone()])
+    }));
+    match planted {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => return Err(format!("the writer refused: {e}")),
+        Err(_) => return Err("the writer panicked".into()),
+    }
+    let report = match catch_unwind(AssertUnwindSafe(|| check(&FileDevice::open(img).unwrap()))) {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => return Err(format!("this checker refused: {e}")),
+        Err(_) => return Err("this checker panicked".into()),
+    };
+    let out = Command::new("timeout")
+        .args(["300", "bcachefs-ref", "fsck", "-n"])
+        .arg(img)
+        .output()
+        .unwrap();
+    if crashed(out.status) {
+        return Ok(Judged::Crashed);
+    }
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    Ok(Judged::Seen(text, report))
+}
+
 fn names_of(types: &BTreeSet<u8>) -> String {
     let v: Vec<String> = types.iter().map(|&t| plant::type_name(t)).collect();
     format!("[{}]", v.join(" "))
 }
 
 #[test]
-fn each_btree_holds_the_key_types_the_reference_lets_it_hold() {
+fn each_judged_btree_holds_the_key_types_the_reference_lets_it_hold() {
     assert!(
         Path::new("/usr/local/bin/bcachefs-ref").exists(),
         "the reference checker is not here: this runs inside the harness guest (`chore test:vm`)"
@@ -254,12 +318,15 @@ fn each_btree_holds_the_key_types_the_reference_lets_it_hold() {
     let mut unresolved: BTreeMap<u8, BTreeSet<u8>> = BTreeMap::new();
     let mut said: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut failures = Vec::new();
-    let mut shown = Vec::new();
+    // Per btree, the reference's output on the first image whose verdict
+    // this checker does not share or which is left unresolved.
+    let mut shown: BTreeMap<u8, Vec<String>> = BTreeMap::new();
     let mut crashes = 0;
     let mut ratelimited = false;
-    for (id, name) in plant::BTREES.iter().enumerate() {
-        let id = id as u8;
-        let last = if rooted.contains(&id) {
+    for &id in JUDGED {
+        let name = plant::BTREES[usize::from(id)];
+        let has_root = rooted.contains(&id);
+        let last = if has_root {
             btree::walk(&default, &sb, id)
                 .unwrap()
                 .last()
@@ -268,115 +335,82 @@ fn each_btree_holds_the_key_types_the_reference_lets_it_hold() {
             None
         };
         let snapshot = written.snapshot.get(&id).copied().unwrap_or(0);
-        for group in types.chunks(PER_IMAGE) {
-            let img = dir.join(format!("{name}-{}.img", group[0]));
-            plant::write_sparse(&src, &img);
-            if !rooted.contains(&id) {
-                if id == XATTRS {
-                    // `default` has no xattrs root. Materialize an empty one
-                    // directly: an xattrs root cannot be borrowed from a
-                    // different btree, and the test is about planting into
-                    // the xattrs btree itself.
-                    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
-                    w.set_xattr(ROOT_INO, b"user.donor", b"x").unwrap();
-                    w.remove_xattr(ROOT_INO, b"user.donor").unwrap();
-                    drop(w);
-                } else {
-                    move_root(&img, empty_root(&img, id), id);
-                }
-            }
-            let keys: Vec<Bkey> = group
-                .iter()
-                .map(|&t| Bkey {
-                    key_type: t,
-                    size: 0,
-                    version_hi: 0,
-                    version_lo: 0,
-                    pos: planted_at(last, snapshot, t),
-                    value: written.values.get(&t).cloned().unwrap_or_default(),
-                })
-                .collect();
-            let planted = catch_unwind(AssertUnwindSafe(|| {
-                let mut w = Writer::open(FileDevice::open_rw(&img).unwrap())?;
-                w.insert(id, keys.clone())
-            }));
-            match planted {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => {
-                    failures.push(format!("{name} {group:?}: the writer refused: {e}"));
-                    std::fs::remove_file(&img).unwrap();
-                    continue;
-                }
-                Err(_) => {
-                    failures.push(format!("{name} {group:?}: the writer panicked"));
-                    std::fs::remove_file(&img).unwrap();
-                    continue;
-                }
-            }
-            let report =
-                match catch_unwind(AssertUnwindSafe(|| check(&FileDevice::open(&img).unwrap()))) {
-                    Ok(Ok(r)) => r,
-                    Ok(Err(e)) => {
-                        failures.push(format!("{name} {group:?}: this checker refused: {e}"));
-                        std::fs::remove_file(&img).unwrap();
-                        continue;
+        for &t in &types {
+            let mut key = Bkey {
+                key_type: t,
+                size: 0,
+                version_hi: 0,
+                version_lo: 0,
+                pos: planted_at(last, snapshot, t),
+                value: written.values.get(&t).cloned().unwrap_or_default(),
+            };
+            let p = key.pos.to_string();
+            let img = dir.join(format!("{name}-{t}.img"));
+            for attempt in 0..=RESIZES {
+                let (text, report) = match judge(&src, &img, has_root, id, &key) {
+                    Ok(Judged::Seen(text, report)) => (text, report),
+                    Ok(Judged::Crashed) => {
+                        crashes += 1;
+                        break;
                     }
-                    Err(_) => {
-                        failures.push(format!("{name} {group:?}: this checker panicked"));
-                        std::fs::remove_file(&img).unwrap();
-                        continue;
+                    Err(e) => {
+                        failures.push(format!("{name} {}: {e}", plant::type_name(t)));
+                        break;
                     }
                 };
-            let out = Command::new("timeout")
-                .args(["300", "bcachefs-ref", "fsck", "-n"])
-                .arg(&img)
-                .output()
-                .unwrap();
-            std::fs::remove_file(&img).unwrap();
-            if crashed(out.status) {
-                crashes += 1;
-                continue;
-            }
-            let text = String::from_utf8_lossy(&out.stdout).into_owned()
-                + &String::from_utf8_lossy(&out.stderr);
-            ratelimited |= text.to_lowercase().contains("ratelimit");
-            let lines: Vec<&str> = text.lines().collect();
-            if group[0] == 1 && SHOWN.contains(name) {
-                shown.push(format!("## the reference on {name}, types {group:?}"));
-                shown.extend(lines.iter().take(40).map(|l| l.chars().take(240).collect()));
-            }
-            let at: Vec<String> = keys.iter().map(|k| k.pos.to_string()).collect();
-            for (k, p) in keys.iter().zip(&at) {
-                let others: Vec<String> = at.iter().filter(|o| *o != p).cloned().collect();
-                let (rejected, text) = verdict(&lines, p, &others);
-                let open = !rejected && text.is_some();
-                if rejected {
-                    theirs.entry(id).or_default().insert(k.key_type);
-                }
-                if open {
-                    unresolved.entry(id).or_default().insert(k.key_type);
-                }
-                if let Some(text) = text {
-                    let text = replace_word(&text, &plant::type_name(k.key_type), "<type>");
+                ratelimited |= text.to_lowercase().contains("ratelimit");
+                let lines: Vec<&str> = text.lines().collect();
+                let (rejected, text) = verdict(&lines, &p, &[]);
+                // A value-size refusal is not a verdict on the type yet:
+                // the key is planted again with a zeroed value of the size
+                // the reference names.
+                let wanted = text
+                    .as_deref()
+                    .filter(|_| !rejected)
+                    .and_then(wanted_val_size)
+                    .filter(|&n| n > key.value.len());
+                if let Some(text) = &text {
+                    let text = replace_word(text, &plant::type_name(t), "<type>");
                     let e = said
                         .entry(text)
-                        .or_insert((0, format!("{name} {}", plant::type_name(k.key_type))));
+                        .or_insert((0, format!("{name} {}", plant::type_name(t))));
                     e.0 += 1;
                 }
-                if !open
-                    && report.problems.iter().any(|q| {
-                        q.kind == "invalid_bkey" && q.detail.contains(&format!("key {p} "))
-                    })
-                {
-                    ours.entry(id).or_default().insert(k.key_type);
+                if let Some(n) = wanted.filter(|_| attempt < RESIZES) {
+                    key.value = vec![0; n.next_multiple_of(8)];
+                    continue;
                 }
+                let open = !rejected && text.is_some();
+                let reported = report
+                    .problems
+                    .iter()
+                    .any(|q| q.kind == "invalid_bkey" && q.detail.contains(&format!("key {p} ")));
+                if rejected {
+                    theirs.entry(id).or_default().insert(t);
+                }
+                if open {
+                    unresolved.entry(id).or_default().insert(t);
+                } else if reported {
+                    ours.entry(id).or_default().insert(t);
+                }
+                if open || rejected != reported {
+                    shown.entry(id).or_insert_with(|| {
+                        std::iter::once(format!(
+                            "## the reference on {name}, type {}",
+                            plant::type_name(t)
+                        ))
+                        .chain(lines.iter().take(40).map(|l| l.chars().take(240).collect()))
+                        .collect()
+                    });
+                }
+                break;
             }
         }
     }
 
     let mut disagree = Vec::new();
-    for (id, name) in plant::BTREES.iter().enumerate() {
-        let id = id as u8;
+    for &id in JUDGED {
+        let name = plant::BTREES[usize::from(id)];
         let t = theirs.get(&id).cloned().unwrap_or_default();
         let o = ours.get(&id).cloned().unwrap_or_default();
         if t != o {
@@ -419,7 +453,7 @@ fn each_btree_holds_the_key_types_the_reference_lets_it_hold() {
                 names_of(t)
             )
         }));
-        msg.extend(shown);
+        msg.extend(shown.into_values().flatten());
         panic!("{}", msg.join("\n"));
     }
 }
@@ -481,4 +515,20 @@ fn a_key_refused_for_its_type_is_counted() {
 #[test]
 fn a_key_the_reference_does_not_name_is_not_refused() {
     assert_eq!(verdict(OBSERVED, "0:261:0", &[]), (false, None));
+}
+
+#[test]
+fn a_key_refused_for_its_value_size_is_planted_again_at_the_size_named() {
+    let (_, said) = verdict(OBSERVED, "0:259:0", &["0:260:0".to_string()]);
+    assert_eq!(
+        said.as_deref().and_then(wanted_val_size),
+        Some(8),
+        "{said:?}"
+    );
+    let (_, said) = verdict(OBSERVED, "0:260:0", &["0:259:0".to_string()]);
+    assert_eq!(
+        said.as_deref().and_then(wanted_val_size),
+        None,
+        "a type refusal names no value size: {said:?}"
+    );
 }
