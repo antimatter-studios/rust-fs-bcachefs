@@ -121,12 +121,14 @@ const KEY_TYPES_ANYWHERE: [u8; 4] = [
 /// The key types a btree may hold beyond those, for the btrees whose
 /// foreign keys the reference checker reports as `invalid bkey` (#163):
 /// logged_ops holds logged operations and the inode allocation cursor,
-/// accounting only accounting keys, reconcile_work_phys only set keys.
+/// accounting holds accounting keys, and all three hold set keys.
+/// Run 39037096192 also reports no type refusal for unnamed type 40 in
+/// these three btrees; no other unnamed type has been judged.
 /// Every other btree is #305.
 const KEY_TYPES_ALLOWED: &[(u8, &[u8])] = &[
-    (LOGGED_OPS, &[32, 33, 35, 37, 39]),
-    (ACCOUNTING, &[KEY_ACCOUNTING]),
-    (RECONCILE_WORK_PHYS, &[KEY_SET]),
+    (LOGGED_OPS, &[KEY_SET, 32, 33, 35, 37, 39, 40]),
+    (ACCOUNTING, &[KEY_SET, KEY_ACCOUNTING, 40]),
+    (RECONCILE_WORK_PHYS, &[KEY_SET, 40]),
 ];
 /// A dirent's type when it names a subvolume (the lister's `type subvol`).
 const DT_SUBVOL: u8 = 16;
