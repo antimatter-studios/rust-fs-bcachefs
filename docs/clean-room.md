@@ -1750,6 +1750,51 @@ The same report shows four more refusals, each after one change:
 The inode node case of the same report (a re-stamped node, `default.img`
 seed 44) is still open: the report cuts off the reference's reason.
 
+### An accounting key's own fields (S3, #219)
+
+The differential baseline's three `node` classes of #219 had the reference
+checker refuse an `nr_inodes`, a `replicas` and a `dev_data_type`
+accounting key on read ("invalid bkey in btree_node btree=accounting"),
+with the reason cut off by the report's signature. A guest probe on
+2026-10-27 changed one field of the first key of each kind on
+`default.img` and on `kernel.img`, committed it through the writer (a
+`deleted` key at the old position when the position moved) and read
+`bcachefs-ref fsck -n`. Both fixtures answered alike:
+
+- `nr_inodes` (`[kind]`) at snapshot 1, at offset 1 or `1 << 63`, or with
+  inode `0xff` or `1 << 48` set; `replicas btree: 1/1 [0]` (`[kind, data
+  type, nr_devs, nr_required, devs]`) at snapshot 1, at offset 1, or with
+  inode `0xff` or `1 << 16` (the byte after its one device) set; and
+  `dev_data_type` (`[kind, dev, data type]`) at snapshot 1, at offset 1,
+  or with inode `0xff` or `1 << 32` (the byte after its data type) set:
+  each "junk at end of accounting key" (`accounting_key_junk_at_end`).
+  The position is read as the byte string inode, offset, snapshot, each
+  big-endian, and any nonzero byte after the kind's fields is reported.
+- `replicas`: nr_devs 0 (`1/0 []`) was "accounting key replicas entry
+  with nr_devs=0"; nr_required above nr_devs (`2/1 [0]`, `5/1 [0]`) was
+  "bad nr_required"; two devices `[0 0]` was "unsorted devs" (all
+  `accounting_replicas_bad`). The checker reports devices that are not in
+  strictly increasing order. nr_required 0 was refused differently
+  ("accounting not marked in superblock replicas", at accounting_read),
+  as were devices 1 and 254 ("insufficient devices online") and `1/2
+  [0 1]` ("accounting entry points to invalid device 1"); none of those is
+  judged by the key's own fields here.
+- Values: none on `nr_inodes` or `replicas` was "bad val size (0 < 8)";
+  four counters on each of the three kinds was "accounting key with 4
+  counters, should be N" (N 1, 1 and 3), five on `dev_data_type` "with 5
+  counters, should be 3" (`accounting_key_counters_bad`). Three counters
+  on `nr_inodes` and `replicas` and one on `dev_data_type` were accepted,
+  so the checker reports more than three counters, or none on the two
+  kinds where none was seen refused. An empty `dev_data_type` was not
+  tried and is not judged.
+- `dev_data_type` naming device 5 or 254 was "accounting entry points to
+  invalid device" at accounting_read, and data type 255 or 20 was refused
+  later in the run; this checker already reports those as an accounting
+  mismatch.
+
+No other kind of accounting key was changed this way, and none of these
+rules is applied to one.
+
 ### subvolume_children entries and their parent (S3, #219, #382)
 
 Our own walker reads two `set` keys in `kernel.img`'s subvolume_children
