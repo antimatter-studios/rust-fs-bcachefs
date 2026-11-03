@@ -135,7 +135,8 @@ tasks:
       # #422 adds one unit case to the measured 124.
       # #487 adds four unit cases to that 125: 129 measured 2026-11-03,
       # tmp/logs/unit.log.
-      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored unit 129'
+      # #507 adds two unit cases; 132 executed locally on 2026-11-03.
+      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored unit 132'
       # The key-type matrix's reference-output parser cases (#163) need no
       # fixture, so they run here and fail in minutes rather than after the
       # fixture build. The filter keeps the fixture-reading matrix test in
@@ -180,7 +181,9 @@ tasks:
       # passing (#131), and a merge queue group that moves the lockfile would
       # be refused the same way.
       - 'cargo test --locked --release --features write --test "oracle_*" --test capi --no-run --quiet'
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:oracle oracle 720 45000 -- scripts/test-scratch-run.sh cargo test --locked --release --features write --test "oracle_*" --test capi'
+      # MEASURED 2026-11-03 (#507): 293 passing cases, 721 lines / 38,410
+      # bytes, including the new four-case binary. Keep room for another binary.
+      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:oracle oracle 760 45000 -- scripts/test-scratch-run.sh cargo test --locked --release --features write --test "oracle_*" --test capi'
       # Run 38997027177 executed 215 oracle cases; #253/#254 add two,
       # and #218's planted-dirent regressions add three.
       # #247 adds the primary-only bucket-size regression to this tier.
@@ -203,7 +206,8 @@ tasks:
       # #422 and #423 add three oracle cases to that 280.
       # #487 adds six oracle cases to that 283: 289 measured 2026-11-03,
       # tmp/logs/oracle.log.
-      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored oracle 289'
+      # #507 adds four host cases to the measured 289-case baseline.
+      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored oracle 293'
 
   test:scripts:
     desc: The shell tests (tests/scripts/*.sh), every one by glob
@@ -328,7 +332,9 @@ tasks:
       # times encoded longer and shorter, and the times alone.
       # #487 adds four unit, six host oracle and seven live-reference cases
       # to that 540.
-      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored vm 557'
+      # #507 adds two unit, four host and four live-reference cases.
+      # Baseline: 564 executed on 2026-11-03, tmp/logs/vm.log.
+      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored vm 567'
 
   # The command-line tools as installed. MEASURED 2026-10-06 (macOS arm64,
   # the eight formatter-made sets): 11 lines / 510 bytes, 2498 checks;
@@ -505,7 +511,8 @@ tasks:
       # #452's two unit cases also run in this default-feature tier.
       # The three unit cases of #465, #469 and #473 run in this tier too.
       # The unit case of #422 runs in this tier too.
-      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored coverage 211'
+      # #507 adds two default-feature unit cases.
+      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored coverage 213'
 
   check:semver:
     desc: Refuse a public-API break the version in Cargo.toml does not declare
