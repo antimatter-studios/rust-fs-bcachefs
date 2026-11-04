@@ -164,7 +164,8 @@ tasks:
       # #589 adds one unit case.
       # #521 adds three snapshot claim cases.
       # #563 adds four stale-backpointer cases.
-      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored unit 148'
+      # #575 adds two extent pointer flag cases.
+      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored unit 150'
       # The key-type matrix's reference-output parser cases (#163) need no
       # fixture, so they run here and fail in minutes rather than after the
       # fixture build. The filter keeps the fixture-reading matrix test in
