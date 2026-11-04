@@ -186,6 +186,48 @@ with tempfile.TemporaryDirectory(prefix="fixture-key-guard-") as tmp:
     original = key()
     check(re.fullmatch(r"[0-9a-f]{64}", original), f"the key is not a sha256: {original}")
 
+    manifest = key("--manifest")
+    git_reader = scratch / "git"
+    git_reader.write_text('''#!/usr/bin/env python3
+import os
+import signal
+import subprocess
+import sys
+
+real = os.environ["FIXTURE_KEY_REAL_GIT"]
+if sys.argv[1:] != ["show", "HEAD:" + os.environ["FIXTURE_KEY_BLOB"]]:
+    os.execv(real, [real, *sys.argv[1:]])
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+result = subprocess.run([real, *sys.argv[1:]], capture_output=True)
+sys.stdout.buffer.write(result.stdout)
+sys.stderr.buffer.write(result.stderr)
+if result.returncode:
+    sys.exit(result.returncode)
+if os.environ["FIXTURE_KEY_PRODUCER"] == "fail":
+    sys.stdout.buffer.flush()
+    os.execv(real, [real, "show", "HEAD:missing-fixture-key-input"])
+suffix = b"\\nGENERATION=999\\n" if os.environ["FIXTURE_KEY_BLOB"] == "scripts/fixture-key.sh" else b"\\n  fixtures:\\n    ignored: true\\n"
+sys.stdout.buffer.write(suffix)
+for chunk in range(128):
+    sys.stdout.buffer.write(b"#" + b" padding" * 8192 + b"\\n")
+sys.stdout.buffer.flush()
+''')
+    git_reader.chmod(0o755)
+    reader_env = dict(os.environ, PATH=str(scratch) + os.pathsep + os.environ["PATH"],
+                      FIXTURE_KEY_REAL_GIT=shutil.which("git"))
+    for blob in ["scripts/fixture-key.sh", "chores.yml", ".github/workflows/ci.yml"]:
+        for arguments, expected in [( ("--manifest",), manifest), ((), original)]:
+            result = run("bash", "scripts/fixture-key.sh", *arguments, cwd=tree,
+                         env=dict(reader_env, FIXTURE_KEY_BLOB=blob, FIXTURE_KEY_PRODUCER="pad"))
+            check(result.returncode == 0 and result.stdout.strip() == expected,
+                  f"{blob}: a producer larger than the pipe changed {arguments or 'the key'} "
+                  f"(status {result.returncode}): {result.stderr!r}")
+            result = run("bash", "scripts/fixture-key.sh", *arguments, cwd=tree,
+                         env=dict(reader_env, FIXTURE_KEY_BLOB=blob, FIXTURE_KEY_PRODUCER="fail"))
+            check(result.returncode == 128 and "missing-fixture-key-input" in result.stderr,
+                  f"{blob}: a real git show failure was not preserved for {arguments or 'the key'} "
+                  f"(status {result.returncode}): {result.stderr!r}")
+
     def mutated(name, change, ask=True):
         """The key with `name` changed and committed; then back to base."""
         path = tree / name
