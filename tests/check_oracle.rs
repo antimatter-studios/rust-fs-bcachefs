@@ -1412,6 +1412,132 @@ fn both_checkers_reject_a_per_snapshot_key_count_out_of_step() {
     );
 }
 
+/// A per-snapshot counter's btree is 32 bits after its snapshot id. Nightly
+/// differential run 42217255346 copied kernel-rootsnap.img's extents counter
+/// one inode up, which sets the btree's third byte: the reference read the
+/// copy as "btree=(unknown btree 65536)", which holds nothing, and wanted 0.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_reject_a_per_snapshot_counter_of_a_btree_with_no_id() {
+    use fs_bcachefs::btree;
+    use fs_bcachefs::write::Writer;
+
+    const ACCOUNTING: u8 = 20;
+    let extents_counter = 0x05ff_ffff_ff00_0000 | (u64::from(btree_id::EXTENTS) << 16);
+    assert!(
+        Path::new("/usr/local/bin/bcachefs-ref").exists(),
+        "the reference checker is not here: run `chore test:vm`"
+    );
+    let dir = ScratchDir::new("check-snapshot-accounting-btree");
+    assert_seen_by_reference(&dir);
+    let img = dir.into_image("snapshot-accounting-btree.img");
+    common::copy_sparse(fixture("default.img"), &img);
+
+    let (bad, text) = reference_finds_a_problem(&img);
+    assert!(!bad, "the unchanged fixture must be clean:\n{text}");
+    assert!(check(&FileDevice::open(&img).unwrap()).unwrap().clean());
+
+    let dev = FileDevice::open(&img).unwrap();
+    let sb = Superblock::read(&dev).unwrap();
+    let counter = btree::walk(&dev, &sb, ACCOUNTING)
+        .unwrap()
+        .into_iter()
+        .find(|k| k.pos.inode == extents_counter && k.value.len() >= 8 && k.value[..8] != [0; 8])
+        .expect("the fixture counts its extents in the all-ones snapshot");
+    let mut moved = counter.clone();
+    moved.pos.inode += 1;
+    let mut writer = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    writer.insert(ACCOUNTING, vec![moved]).unwrap();
+    drop(writer);
+
+    let (bad, text) = reference_finds_a_problem(&img);
+    assert!(
+        bad && text.contains("accounting mismatch for snapshot")
+            && text.contains("btree=(unknown btree 65536)"),
+        "{text}"
+    );
+    let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+    assert!(
+        ours.problems
+            .iter()
+            .any(|p| p.kind == "accounting_mismatch" && p.detail.contains("unknown btree 65536")),
+        "the extents counter copied to btree 65536 was not reported: {:?}\n{text}",
+        ours.problems
+    );
+}
+
+/// An inode_v3 value is read through its last field and no further (#435):
+/// the reference calls each of these clean, and so must this checker.
+///
+/// - the file's `dir` and `dir_offset` re-encoded as 0, the bytes they took
+///   left behind them: the shape nightly differential run 42217255346 made
+///   by setting one value word of a file inode to 1;
+/// - the file's field count set to 0, every varint byte left behind.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_read_an_inode_v3_value_through_its_last_field_only() {
+    use fs_bcachefs::btree;
+    use fs_bcachefs::inode::{varint_encode, InodeV3Raw, FIELD_NAMES};
+    use fs_bcachefs::write::Writer;
+    use fs_bcachefs::Filesystem;
+
+    const INODES: u8 = 1;
+    const FILE: &str = "/many/file-0200.txt";
+    assert!(
+        Path::new("/usr/local/bin/bcachefs-ref").exists(),
+        "the reference checker is not here: run `chore test:vm`"
+    );
+    let field = |name: &str| 8 + FIELD_NAMES.iter().position(|&n| n == name).unwrap();
+    type Change = fn(&mut Vec<u8>, usize, usize);
+    let cases: [(&str, &str, Change); 2] = [
+        ("dir and dir_offset 0", FILE, |v, dir, dir_offset| {
+            let mut raw = InodeV3Raw::parse(v).unwrap();
+            raw.varints[dir] = 0;
+            raw.varints[dir_offset] = 0;
+            let mut head = v[..48].to_vec();
+            for &x in &raw.varints {
+                varint_encode(x, &mut head);
+            }
+            assert!(head.len() < v.len());
+            v[..head.len()].copy_from_slice(&head);
+        }),
+        ("no fields", FILE, |v, _, _| {
+            let flags = u64::from_le_bytes(v[16..24].try_into().unwrap()) & !(0xff << 24);
+            v[16..24].copy_from_slice(&flags.to_le_bytes());
+        }),
+    ];
+    for (what, path, change) in cases {
+        let dir = ScratchDir::new("check-inode-v3-tail");
+        assert_seen_by_reference(&dir);
+        let img = dir.into_image("inode-v3-tail.img");
+        common::copy_sparse(fixture("default.img"), &img);
+        let (bad, text) = reference_finds_a_problem(&img);
+        assert!(!bad, "the unchanged fixture must be clean:\n{text}");
+        assert!(check(&FileDevice::open(&img).unwrap()).unwrap().clean());
+
+        let inum = Filesystem::open(FileDevice::open(&img).unwrap())
+            .unwrap()
+            .lookup(path)
+            .unwrap();
+        let dev = FileDevice::open(&img).unwrap();
+        let sb = Superblock::read(&dev).unwrap();
+        let mut k = btree::walk(&dev, &sb, INODES)
+            .unwrap()
+            .into_iter()
+            .find(|k| k.pos.offset == inum && k.pos.inode == 0)
+            .expect("the inode's key");
+        change(&mut k.value, field("dir"), field("dir_offset"));
+        let mut writer = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+        writer.insert(INODES, vec![k]).unwrap();
+        drop(writer);
+
+        let (bad, text) = reference_finds_a_problem(&img);
+        assert!(!bad, "{what}: the reference finds a problem:\n{text}");
+        let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+        assert!(ours.clean(), "{what}: {:?}", ours.problems);
+    }
+}
+
 /// #247's primary-only mutation, with equal-sequence backup controls and
 /// a newer-primary control. Ask the actual checker before comparing ours.
 #[test]

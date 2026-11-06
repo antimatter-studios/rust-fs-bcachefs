@@ -4568,6 +4568,52 @@ mod tests {
         }
     }
 
+    /// A per-snapshot counter's btree is 32 bits, little-endian in the
+    /// position after the snapshot id. Nightly differential run 42217255346
+    /// copied kernel-rootsnap.img's extents counter of snapshot 4294967293
+    /// one inode up; the reference read the copy as "btree=(unknown btree
+    /// 65536)" and wanted 0 0 0 for its 2 keys and 112 bytes.
+    #[test]
+    fn a_per_snapshot_counter_of_a_btree_with_no_id_is_named() {
+        const SNAPSHOT: u32 = u32::MAX - 2;
+        let mut extent = key(key_type::EXTENT, 0, vec![0; 16]);
+        extent.pos.snapshot = SNAPSHOT;
+        let mut second = extent.clone();
+        second.pos.offset += 8;
+        let at = (ACCT_SNAPSHOT_BTREE << 56) | (u64::from(SNAPSHOT.swap_bytes()) << 24);
+        let counter = |inode: u64| {
+            let mut v = 2u64.to_le_bytes().to_vec();
+            v.extend(112u64.to_le_bytes());
+            v.extend(0u64.to_le_bytes());
+            let mut k = key(KEY_ACCOUNTING, 0, v);
+            k.pos = Bpos {
+                inode,
+                offset: 0,
+                snapshot: 0,
+            };
+            k
+        };
+        let trees = |acct: Vec<Bkey>| {
+            BTreeMap::from([
+                (btree_id::EXTENTS, vec![extent.clone(), second.clone()]),
+                (ACCOUNTING, acct),
+            ])
+        };
+
+        let mut clean = Report::default();
+        check_snapshot_accounting(&trees(vec![counter(at)]), &mut clean);
+        assert!(clean.clean(), "{clean:?}");
+
+        let mut report = Report::default();
+        check_snapshot_accounting(&trees(vec![counter(at), counter(at + 1)]), &mut report);
+        assert_eq!(report.problems.len(), 1, "{report:?}");
+        assert_eq!(report.problems[0].kind, "accounting_mismatch");
+        assert!(
+            report.problems[0].detail.contains("unknown btree 65536"),
+            "{report:?}"
+        );
+    }
+
     #[test]
     fn a_reconcile_key_with_no_work_behind_it_is_reported() {
         // The bgcompress image's reconcile word, and a ptr to sector 10889

@@ -549,6 +549,34 @@ mod tests {
         assert!(varint(&[0xff, 1]).is_err());
         assert!(varint(&[0x03]).is_err());
     }
+
+    /// Bytes after an inode_v3 value's last field are not read (#435). The
+    /// reference checker calls clean an inode whose field count is 0, and
+    /// nightly differential run 42217255346's file inode, whose word at value
+    /// byte 96 was set to 1: its varints then end at byte 102 with `dir` and
+    /// `dir_offset` 0, and the old bytes of `dir_offset` stay behind them.
+    #[test]
+    fn an_inode_v3_value_is_read_through_its_last_field_and_no_further() {
+        let fields = 21u64;
+        let raw = InodeV3Raw {
+            journal_seq: 29,
+            hash_seed: 0x235d_a33b_ce05_1ad7,
+            flags: 0o100644 << 36 | 3 << 32 | fields << 24 | 0x30_0000,
+            sectors: 1,
+            size: 10,
+            version: 0,
+            varints: (0..fields + 4).map(|i| i * 3).collect(),
+        };
+        let mut value = raw.encode();
+        value.extend_from_slice(&[0xff, 0x57, 0x20, 0x4c, 0xc0, 0xbf, 0x27, 0x3c]);
+        let read = InodeV3Raw::parse(&value).expect("bytes after the last field");
+        assert_eq!(read.varints, raw.varints);
+
+        let mut none = raw.encode();
+        none[16..24].copy_from_slice(&(raw.flags & !(0xff << 24)).to_le_bytes());
+        let read = InodeV3Raw::parse(&none).expect("no fields");
+        assert!(read.varints.is_empty());
+    }
 }
 
 /// Encode a varint: the inverse of [`varint`]. The shortest length `n` (1 to
