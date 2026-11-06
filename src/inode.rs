@@ -686,11 +686,9 @@ impl InodeV3Raw {
             varints.push(val);
             p += len;
         }
-        if v[p..].iter().any(|&b| b != 0) {
-            return Err(Error::Corrupt(
-                "inode_v3 has bytes after its last field".into(),
-            ));
-        }
+        // Bytes after the last field are not read: the reference checker
+        // calls an inode clean with a nonzero byte there, or with no fields
+        // and every varint byte left behind (#435).
         Ok(InodeV3Raw {
             journal_seq: le64(v, 0),
             hash_seed: le64(v, 8),

@@ -2101,9 +2101,19 @@ fn check_snapshot_accounting(trees: &BTreeMap<u8, Vec<Bkey>>, r: &mut Report) {
         .filter(|k| k.key_type == KEY_ACCOUNTING && k.pos.inode >> 56 == ACCT_SNAPSHOT_BTREE)
     {
         let snapshot = (((k.pos.inode >> 24) & 0xffff_ffff) as u32).swap_bytes();
-        let id = ((k.pos.inode >> 16) & 0xff) as u8;
-        let Some(keys) = trees.get(&id) else {
-            continue;
+        // The btree is 32 bits, little-endian after the snapshot id: the
+        // position's bytes 5 to 8, the last of them the offset's top byte.
+        let pos = accounting_position_bytes(k);
+        let btree = u32::from_le_bytes([pos[5], pos[6], pos[7], pos[8]]);
+        // An id past a byte names no btree, so the btree holds nothing: the
+        // reference wants 0 for "(unknown btree 65536)" (run 42217255346).
+        // A smaller id this check has no keys of is not judged.
+        let (name, keys) = match u8::try_from(btree) {
+            Ok(id) => match trees.get(&id) {
+                Some(keys) => (journal::btree_name(id), keys.as_slice()),
+                None => continue,
+            },
+            Err(_) => (format!("(unknown btree {btree})"), &[][..]),
         };
         let held = keys
             .iter()
@@ -2116,13 +2126,9 @@ fn check_snapshot_accounting(trees: &BTreeMap<u8, Vec<Bkey>>, r: &mut Report) {
             r.add(
                 "accounting_mismatch",
                 format!(
-                    "snapshot {snapshot} btree {}: it holds {} keys, {} bytes; the \
+                    "snapshot {snapshot} btree {name}: it holds {} keys, {} bytes; the \
                      accounting says {}, {}",
-                    journal::btree_name(id),
-                    want[0],
-                    want[1],
-                    have[0],
-                    have[1]
+                    want[0], want[1], have[0], have[1]
                 ),
             );
         }
