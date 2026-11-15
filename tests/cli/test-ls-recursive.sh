@@ -26,7 +26,7 @@ jcheck 'plain ls has no recursive fields' 'all(.[]; (has("path") or has("depth")
 check 'depth 1 is plain ls' test "$(jq -c '[.[]|select(.depth == 1)|del(.path,.depth)]|sort_by(.name)' "$SANDBOX/tree.json")" = "$(jq -c 'sort_by(.name)' "$SANDBOX/root.json")"
 count="$(jq length "$SANDBOX/tree.json")"
 depth="$(jq 'map(.depth)|max' "$SANDBOX/tree.json")"
-for args in 'ls --recursive' tree "ls -R --max-depth $depth --limit $count"; do
+for args in 'ls --recursive' tree "ls --recursive --max-depth $depth --limit $count"; do
     read -r -a words <<<"$args"
     fs.bcachefs "$img" "${words[@]}" / >"$SANDBOX/again" 2>"$SANDBOX/err"
     check "$args succeeds, including an exact fit" test $? -eq 0
@@ -34,7 +34,7 @@ for args in 'ls --recursive' tree "ls -R --max-depth $depth --limit $count"; do
 done
 for spec in 'max-depth 2' 'max-depth 0' 'limit 2' 'limit 0'; do
     read -r bound value <<<"$spec"
-    fs.bcachefs "$img" ls -R "--$bound" "$value" / >"$SANDBOX/partial" 2>"$SANDBOX/err"
+    fs.bcachefs "$img" ls --recursive "--$bound" "$value" / >"$SANDBOX/partial" 2>"$SANDBOX/err"
     check "$spec exits 1" test $? -eq 1
     if [ "$bound" = limit ]; then n="$value"; else n="$(jq --argjson d "$value" '[.[].depth > $d]|index(true)' "$SANDBOX/tree.json")"; fi
     stopped="$(jq -r --argjson n "$n" '.[$n].path' "$SANDBOX/tree.json")"
