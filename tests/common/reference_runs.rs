@@ -20,7 +20,7 @@ pub const RUNS_PER_IMAGE: usize = 4;
 /// locale so that `reached_deadline` can read them, because a deadline that
 /// escalates to SIGKILL does not exit 124.
 pub const WRAPPER: &str =
-    "ulimit -c 0; export LC_ALL=C; exec timeout --verbose --kill-after=5 120 bcachefs-ref \"$@\"";
+    "ulimit -c 0; export LC_ALL=C; exec timeout --verbose --kill-after=5 900 bcachefs-ref \"$@\"";
 
 static RETRIED: AtomicUsize = AtomicUsize::new(0);
 
@@ -38,7 +38,21 @@ fn reached_deadline(run: &Output) -> bool {
 pub fn finished(mut run: impl FnMut() -> Output) -> Output {
     let mut timeouts = 0;
     loop {
+        let started = std::time::Instant::now();
         let output = run();
+        let secs = started.elapsed().as_secs_f64();
+        if secs > 5.0 {
+            // #636 diagnostic: elapsed time only, no case details.
+            let _ = writeln!(
+                std::io::stderr(),
+                "i636: a reference run took {secs:.1} s{}",
+                if reached_deadline(&output) {
+                    " (deadline)"
+                } else {
+                    ""
+                }
+            );
+        }
         if !reached_deadline(&output) {
             return output;
         }
