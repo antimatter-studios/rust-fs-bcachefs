@@ -8,7 +8,9 @@
 set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-SCRIPT="$REPO/scripts/s1-overlap.py"
+# S1_OVERLAP_SCRIPT is for guard-matches-survive-long-output.sh, which stands
+# in a checker that prints more than a pipe holds.
+SCRIPT="${S1_OVERLAP_SCRIPT:-$REPO/scripts/s1-overlap.py}"
 
 fails=0
 ok() { echo "ok    $*"; }

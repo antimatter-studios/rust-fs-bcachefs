@@ -27,8 +27,11 @@ trap 'rm -rf "$tmp"' EXIT
 
 # A QEMU that ignores SIGTERM, as the hung guest's did. An ignored signal
 # stays ignored across exec, so its sleep ignores SIGTERM too.
+# BOOT_GUARD_START_DELAY holds the stand-in back before it has started, as a
+# loaded host does. Only kernel-oracle-boot-guard-names-a-late-start.sh sets it.
 cat >"$tmp/qemu" <<'EOF'
 #!/usr/bin/env bash
+sleep "${BOOT_GUARD_START_DELAY:-0}"
 trap '' TERM
 echo started >"$(dirname "$0")/started"
 sleep 20

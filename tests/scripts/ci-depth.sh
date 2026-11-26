@@ -81,20 +81,35 @@ for selected in ["write-study-lifecycle", "crc128-native", None]:
         raise AssertionError((selected, "an unsafe dispatch default was accepted"))
 check_dispatch_default(doc)
 
-for event, ref, decision in [
-    ("pull_request", "refs/pull/1/merge", "false"),
-    ("merge_group", "refs/heads/gh-readonly-queue/main/pr-1", "true"),
-    ("workflow_dispatch", "refs/heads/ci/oracle-red", "true"),
-    ("push", "refs/heads/main", "false"),
-    ("push", "refs/tags/v1.0.0", "true"),
-    ("unexpected", "", "true"),
+# A pull request titled "red:" holds only its failing test (#410). Its run is
+# the red evidence and its required check, so it must run the full pipeline:
+# a quick run would skip the failing oracle regression and pass ci-ok. The
+# prefix is matched as the concurrency expression's startsWith matches it,
+# ignoring case, and only as a prefix.
+for event, ref, title, decision in [
+    ("pull_request", "refs/pull/1/merge", "fix: the run-end bound is checked", "false"),
+    ("pull_request", "refs/pull/1/merge", "red: the run-end bound is checked", "true"),
+    ("pull_request", "refs/pull/1/merge", "Red: the run-end bound is checked", "true"),
+    ("pull_request", "refs/pull/1/merge", "fix: a red: title is classified", "false"),
+    ("pull_request", "refs/pull/1/merge", "reduced: the run is shorter", "false"),
+    ("pull_request", "refs/pull/1/merge", '$(exit 7) "quoted" `title`', "false"),
+    ("merge_group", "refs/heads/gh-readonly-queue/main/pr-1", "", "true"),
+    ("workflow_dispatch", "refs/heads/ci/oracle-red", "", "true"),
+    ("push", "refs/heads/main", "", "false"),
+    ("push", "refs/heads/main", "red: not a pull request", "false"),
+    ("push", "refs/tags/v1.0.0", "", "true"),
+    ("unexpected", "", "", "true"),
 ]:
     with tempfile.TemporaryDirectory() as tmp:
         output = Path(tmp) / "output"
-        env = dict(os.environ, EVENT=event, REF=ref, GITHUB_OUTPUT=str(output))
+        env = dict(os.environ, EVENT=event, REF=ref, TITLE=title, GITHUB_OUTPUT=str(output))
         result = subprocess.run(["bash", "-c", planner], env=env, capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
-        assert output.read_text().splitlines() == ["code=" + decision], (event, result.stdout)
+        assert output.read_text().splitlines() == ["code=" + decision], (event, title, result.stdout)
+planner_env = next(s for s in jobs["changes"]["steps"] if s.get("id") == "c")["env"]
+assert planner_env.get("TITLE") == "${{ github.event.pull_request.title }}", (
+    "the planner must be given the pull request's title through its environment", planner_env)
+assert "github.event" not in planner, "an event value must never be spliced into the planner's script"
 
 def verdict(code, results, event=None, reproducer=None):
     event = event or ("workflow_dispatch" if code == "true" else "pull_request")
