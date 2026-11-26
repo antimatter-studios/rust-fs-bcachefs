@@ -3641,3 +3641,17 @@ btree, in every snapshot, and compares a cleanly shut down filesystem's counter
 with that number. That this count is the reference's is held by every fixture
 checking clean, and by `check_oracle.rs`, which changes and removes the key in the
 guest and requires both checkers to report it. No GPL source was read.
+
+## A metadata bucket's data type (#576)
+
+Seen on a copy of `default.img` with the third superblock copy's layout offset
+moved down by 64 sectors in every copy, each re-stamped. The reference checker
+1.39.7 exited 9 and printed "bucket 0:2015 gen 0 has wrong data_type: got free,
+should be sb" for the bucket the copy moved into, which had no alloc key (S3,
+black box). No GPL source was read.
+
+The checker therefore requires an alloc key of data type sb, journal or btree
+for each bucket the superblock copies, the journal or a btree node hold, under
+the conditions of "A bucket's sector counters". `tests/check_oracle.rs` changes
+and removes the key of one bucket of each type in the guest and requires the
+reference to print the same line this checker does.
