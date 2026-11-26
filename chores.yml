@@ -267,8 +267,9 @@ tasks:
       # #380 adds fifteen bucket counter cases.
       # #575 adds two extent pointer flag cases.
       # #228's nightly adds one, a per-snapshot counter's btree field.
-      # #744 adds two unit cases.
-      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored unit 174'
+      # #576 adds five bucket data type unit cases, one oracle case and one
+      # native reference case.
+      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored unit 177'
       # The key-type matrix's reference-output parser cases (#163) need no
       # fixture, so they run here and fail in minutes rather than after the
       # fixture build. The filter keeps the fixture-reading matrix test in
@@ -330,8 +331,7 @@ tasks:
           cargo test --no-fail-fast --locked --features write --test oracle_fuzz_whole_image || status=$?
           exit "$status"
         ' || status=$?
-        bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored oracle 319 || { [ "$status" -ne 0 ] || status=1; }
-        exit "$status"
+        bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored oracle 320 || { [ "$status" -ne 0 ] || status=1; }        exit "$status"
       # Run 38997027177 executed 215 oracle cases; #253/#254 add two,
       # and #218's planted-dirent regressions add three.
       # #247 adds the primary-only bucket-size regression to this tier.
@@ -544,8 +544,7 @@ tasks:
       # #563 adds four unit and three live-reference stale-backpointer cases.
       # #380 adds twenty bucket counter cases: fifteen unit, three oracle and
       # two against the live reference.
-      # #744 adds three cases: two unit and one against the live reference.
-      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored vm 653'
+      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored vm 657'
 
   # The command-line tools as installed. MEASURED 2026-10-06 (macOS arm64,
   # the eight formatter-made sets): 11 lines / 510 bytes, 2498 checks;
@@ -746,8 +745,7 @@ tasks:
       # #614 adds its six extent checksum unit cases to this tier too.
       # #563 adds its four stale-backpointer unit cases to this tier too.
       # #380 adds fifteen default-feature unit cases.
-      # #744 adds two default-feature unit cases.
-      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored coverage 252'
+      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored coverage 255'
 
   check:semver:
     desc: Refuse a public-API break the version in Cargo.toml does not declare
