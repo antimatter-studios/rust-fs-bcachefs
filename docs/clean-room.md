@@ -3663,3 +3663,17 @@ in dirents by that name. `tests/check_oracle.rs` repeats the change on
 `kernel.img` in the guest, and a control with the value removed, which neither
 checker may call a value-size problem. Other btrees were not probed for this
 rule, so they are not judged. No GPL source was read.
+
+## A metadata bucket's data type (#576)
+
+Seen on a copy of `default.img` with the third superblock copy's layout offset
+moved down by 64 sectors in every copy, each re-stamped. The reference checker
+1.39.7 exited 9 and printed "bucket 0:2015 gen 0 has wrong data_type: got free,
+should be sb" for the bucket the copy moved into, which had no alloc key (S3,
+black box). No GPL source was read.
+
+The checker therefore requires an alloc key of data type sb, journal or btree
+for each bucket the superblock copies, the journal or a btree node hold, under
+the conditions of "A bucket's sector counters". `tests/check_oracle.rs` changes
+and removes the key of one bucket of each type in the guest and requires the
+reference to print the same line this checker does.
