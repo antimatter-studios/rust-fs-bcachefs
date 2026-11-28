@@ -1056,3 +1056,97 @@ pub(crate) fn copy_window(
     out[(from - win_start) as usize..(to - win_start) as usize]
         .copy_from_slice(&data[(from - data_start) as usize..(to - data_start) as usize]);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypt::{extent_nonce, MasterKey, CSUM_CHACHA20_POLY1305_80};
+    use crate::extent::{Crc, Ptr};
+
+    const VERSION: u64 = 7;
+    const SECTORS: u32 = 4;
+
+    /// A four-sector encrypted extent at sector 0, of which `len` sectors
+    /// from `skip` are live, with its plaintext and its stored bytes. This
+    /// checks the reader against itself; the reference's own extents are
+    /// read by tests/oracle_encrypted_reads.rs.
+    fn sealed(skip: u64, len: u64) -> (MasterKey, DataExtent, Vec<u8>, Vec<u8>) {
+        let key = MasterKey::new([0x5a; 32]);
+        let mut crc = Crc {
+            compressed_size: SECTORS,
+            uncompressed_size: SECTORS,
+            offset: skip as u32,
+            nonce: 0,
+            csum_type: CSUM_CHACHA20_POLY1305_80,
+            compression_type: compression::NONE,
+            csum_hi: 0,
+            csum_lo: 0,
+        };
+        let plain: Vec<u8> = (0..SECTORS * 512).map(|i| (i / 7) as u8).collect();
+        let mut stored = plain.clone();
+        let nonce = extent_nonce(&crc, 0, VERSION).unwrap();
+        key.apply(nonce, &mut stored).unwrap();
+        let mac = key.mac(nonce, &stored).unwrap();
+        crc.csum_lo = u64::from_le_bytes(mac[..8].try_into().unwrap());
+        crc.csum_hi = u64::from(u16::from_le_bytes(mac[8..10].try_into().unwrap()));
+        let extent = DataExtent {
+            file_start: 0,
+            len,
+            ptr: Ptr {
+                dev: 0,
+                offset: 0,
+                gen: 0,
+                flags: 0,
+            },
+            crc: Some(crc),
+            skip,
+        };
+        (key, extent, plain, stored)
+    }
+
+    fn live(key: &MasterKey, extent: &DataExtent, stored: &[u8]) -> Result<Vec<u8>> {
+        let decrypt = Decrypt {
+            key,
+            version_hi: 0,
+            version_lo: VERSION,
+        };
+        extent_bytes(extent, Some(decrypt), stored.len() as u64, |at, buf| {
+            let at = at as usize;
+            buf.copy_from_slice(&stored[at..at + buf.len()]);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn a_partly_live_encrypted_extent_reads_its_live_sectors() {
+        for (skip, len) in [(0, 2), (1, 2), (3, 1)] {
+            let (key, extent, plain, stored) = sealed(skip, len);
+            let want = &plain[skip as usize * 512..(skip + len) as usize * 512];
+            let got = live(&key, &extent, &stored)
+                .unwrap_or_else(|e| panic!("{len} sectors from {skip}: {e}"));
+            assert_eq!(got, want, "{len} sectors from {skip}");
+        }
+    }
+
+    #[test]
+    fn a_change_in_a_dead_sector_of_an_encrypted_extent_is_refused_by_the_mac() {
+        let (key, extent, _, mut stored) = sealed(1, 2);
+        stored[3 * 512] ^= 1;
+        match live(&key, &extent, &stored) {
+            Err(Error::BadChecksum {
+                what: "extent data MAC",
+                ..
+            }) => {}
+            other => panic!("not refused by the MAC: {:?}", other.map(|d| d.len())),
+        }
+    }
+
+    #[test]
+    fn a_live_range_past_an_encrypted_extent_s_data_is_corrupt() {
+        let (key, extent, _, stored) = sealed(3, 2);
+        match live(&key, &extent, &stored) {
+            Err(Error::Corrupt(m)) if m.contains("live range") => {}
+            other => panic!("not refused as corrupt: {:?}", other.map(|d| d.len())),
+        }
+    }
+}
