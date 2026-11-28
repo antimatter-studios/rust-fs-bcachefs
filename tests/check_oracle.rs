@@ -207,6 +207,90 @@ fn reference_on_key_field(image: &Path) -> (i32, String) {
     (status.unwrap(), text)
 }
 
+/// Nightly differential run 46013685297 (#744): one bit flipped in a bset's
+/// 16-byte checksum field, past the four bytes its crc32c fills (byte 5). The
+/// reference reported a btree node read error and this checker called the image
+/// clean. Byte 12 asks the same of the field's second half. The change is made
+/// in the last record of the extents root.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_reject_a_bset_checksum_field_changed_past_its_sum() {
+    for byte in [5, 12] {
+        let image = ScratchDir::new("check-oracle").into_image("checksum-field.img");
+        common::copy_sparse(fixture("aged.img"), &image);
+        let (status, text) = reference_on_key_field(&image);
+        assert_eq!(status, 0, "the unchanged control:\n{text}");
+        assert!(check(&FileDevice::open(&image).unwrap()).unwrap().clean());
+
+        let at = last_record_of_the_extents_root(&image) + byte;
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&*image)
+            .unwrap();
+        let mut value = [0u8];
+        file.seek(SeekFrom::Start(at)).unwrap();
+        file.read_exact(&mut value).unwrap();
+        value[0] ^= 0x80;
+        file.seek(SeekFrom::Start(at)).unwrap();
+        file.write_all(&value).unwrap();
+        drop(file);
+
+        let (_, text) = reference_on_key_field(&image);
+        assert!(
+            text.contains("btree node read error") && text.contains("checksum error"),
+            "byte {byte}: the reference must report the record:\n{text}"
+        );
+        let ours = check(&FileDevice::open(&image).unwrap()).unwrap();
+        assert!(
+            ours.problems
+                .iter()
+                .any(|problem| problem.detail.contains("checksum")),
+            "byte {byte}: {ours:?}\n{text}"
+        );
+    }
+}
+
+/// The byte offset on the device of the last record (the header's, or a later
+/// `btree_node_entry`) of the extents btree's root node.
+#[cfg(feature = "write")]
+fn last_record_of_the_extents_root(image: &Path) -> u64 {
+    let device = FileDevice::open(image).unwrap();
+    let superblock = Superblock::read(&device).unwrap();
+    let root = superblock
+        .btree_roots()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.btree_id == btree_id::EXTENTS)
+        .expect("an extents root");
+    let key = bkey::decode(
+        &root.key,
+        &BkeyFormat {
+            key_u64s: 5,
+            nr_fields: 6,
+            bits: [0; 6],
+            field_offset: [0; 6],
+        },
+    )
+    .unwrap();
+    let ptr = NodePtr::from_key(&key).unwrap();
+    let offset = ptr.ptrs[0].offset * 512;
+    let mut node = vec![0u8; usize::from(ptr.sectors_written) * 512];
+    device.read_at(offset, &mut node).unwrap();
+    let block = (usize::from(superblock.block_size) * 512).max(512);
+    // A record's bset follows its 16-byte checksum; the first one's follows
+    // the node header, at byte 136. A bset is 24 bytes, its u64s at byte 22.
+    let (mut record, mut bset, mut last) = (0, 136, 0);
+    let seq = node[136..144].to_vec();
+    while bset + 24 <= node.len() && node[bset..bset + 8] == seq[..] {
+        last = record;
+        let u64s = u16::from_le_bytes([node[bset + 22], node[bset + 23]]);
+        record = (bset + 24 + usize::from(u64s) * 8).div_ceil(block) * block;
+        bset = record + 16;
+    }
+    offset + last as u64
+}
+
 #[cfg(feature = "write")]
 #[test]
 fn both_checkers_agree_on_a_snapshot_reserved_pad_field() {
