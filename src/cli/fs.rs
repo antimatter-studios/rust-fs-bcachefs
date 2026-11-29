@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
@@ -58,6 +58,12 @@ fn read_command() -> Cmd {
                 .value_parser(value_parser!(u64))
                 .global(true)
                 .help("Byte offset of the filesystem in TARGET (default 0), for a partition inside a whole-disk image"),
+        )
+        .arg(
+            Arg::new("passphrase-stdin")
+                .long("passphrase-stdin")
+                .action(ArgAction::SetTrue)
+                .help("Read the passphrase from standard input for a read-only command"),
         )
         .after_help(
             "--offset applies to the filesystem device on every verb, including experimental writes; it never seeks within a file.\n\nExamples:\n  fs.bcachefs --offset 1048576 whole-disk.img info\n  fs.bcachefs whole-disk.img read /hello.txt --offset 1048576\n  fs.bcachefs whole-disk.img write /hello.txt --from hello.txt --offset 1048576",
@@ -216,6 +222,17 @@ fn run(m: &ArgMatches) -> Result<Outcome, CliError> {
             "{verb}: not implemented by this driver"
         )));
     }
+    let passphrase_stdin = m.get_flag("passphrase-stdin");
+    if passphrase_stdin
+        && !matches!(
+            m.subcommand_name(),
+            Some("get" | "info" | "ls" | "tree" | "stat" | "export" | "read")
+        )
+    {
+        return Err(CliError::usage(
+            "--passphrase-stdin requires a read-only command",
+        ));
+    }
     let target = Target::new(target, offset);
     // Validate the window before dispatch, including every write preflight.
     let dev = target.open()?;
@@ -231,7 +248,7 @@ fn run(m: &ArgMatches) -> Result<Outcome, CliError> {
             if sb.never_started() {
                 return get(&sb, capacity_of(&sb)?, None, key);
             }
-            let fs = open(dev)?;
+            let fs = open(dev, passphrase_stdin)?;
             let usage = fs.usage().map_err(failed)?;
             get(
                 fs.superblock(),
@@ -242,13 +259,13 @@ fn run(m: &ArgMatches) -> Result<Outcome, CliError> {
         }
         Some((verb @ ("ls" | "tree"), sub)) if verb == "tree" || sub.get_flag("recursive") => {
             ls_recursive(
-                &open(dev)?,
+                &open(dev, passphrase_stdin)?,
                 sub,
                 Format::of(m, &std::env::args_os().collect::<Vec<_>>()),
             )
         }
         Some(("ls", sub)) => {
-            let fs = open(dev)?;
+            let fs = open(dev, passphrase_stdin)?;
             let path = sub.get_one::<OsString>("path").expect("defaulted");
             let path = path
                 .to_str()
@@ -262,7 +279,7 @@ fn run(m: &ArgMatches) -> Result<Outcome, CliError> {
             Ok(Outcome::report(Json::Arr(rows)))
         }
         Some(("stat", sub)) => stat(
-            &open(dev)?,
+            &open(dev, passphrase_stdin)?,
             sub.get_one::<OsString>("path")
                 .expect("required")
                 .as_bytes(),
@@ -271,7 +288,7 @@ fn run(m: &ArgMatches) -> Result<Outcome, CliError> {
             let request = transfer::ExportRequest::from_matches(sub)?;
             let tree = transfer::TreeOptions::from_matches(sub)?;
             let xattrs = transfer::XattrOptions::from_matches(sub)?;
-            let fs = open(dev)?;
+            let fs = open(dev, passphrase_stdin)?;
             // Attributes need a published host file to land on, which only
             // the tree transfer gives, a single file included.
             if tree.recursive || xattrs.preserve_xattrs {
@@ -299,7 +316,7 @@ fn run(m: &ArgMatches) -> Result<Outcome, CliError> {
             super::import::run(&target, image, sub)
         }
         Some(("read", sub)) => {
-            let fs = open(dev)?;
+            let fs = open(dev, passphrase_stdin)?;
             let path = sub.get_one::<String>("path").expect("required");
             read(&fs, path, sub.get_one("output"))
         }
@@ -985,8 +1002,25 @@ fn failed(e: fs_bcachefs::Error) -> CliError {
 
 /// Opening looks nothing up by path, so a structure missing there is
 /// damage, an ordinary failure, not a missing path.
-fn open(dev: Device) -> Result<Filesystem<Device>, CliError> {
-    Filesystem::open(dev).map_err(opening)
+fn open(dev: Device, passphrase_stdin: bool) -> Result<Filesystem<Device>, CliError> {
+    if !passphrase_stdin {
+        return Filesystem::open(dev).map_err(opening);
+    }
+    const MAX_PASSPHRASE_BYTES: u64 = 4096;
+    let mut passphrase = Vec::new();
+    std::io::stdin()
+        .take(MAX_PASSPHRASE_BYTES + 2)
+        .read_to_end(&mut passphrase)
+        .map_err(|e| CliError::usage(format!("reading the passphrase from stdin: {e}")))?;
+    if passphrase.last() == Some(&b'\n') {
+        passphrase.pop();
+    }
+    if passphrase.len() as u64 > MAX_PASSPHRASE_BYTES {
+        return Err(CliError::usage(
+            "the passphrase from stdin exceeds 4096 bytes",
+        ));
+    }
+    Filesystem::open_with_passphrase(dev, &passphrase).map_err(opening)
 }
 
 fn opening(e: fs_bcachefs::Error) -> CliError {

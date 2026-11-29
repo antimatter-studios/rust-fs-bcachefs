@@ -36,6 +36,9 @@ typedef int (*fs_bcachefs_dirent_cb)(void *ctx, const uint8_t *name, size_t name
 
 /* Open an image or device read-only. NULL on failure. */
 fs_bcachefs_fs *fs_bcachefs_mount(const char *path);
+
+/* Open read-only with a NUL-terminated passphrase, or NULL if missing. */
+fs_bcachefs_fs *fs_bcachefs_mount_with_passphrase(const char *path, const char *passphrase);
 /* Close a handle; NULL is a no-op. */
 void fs_bcachefs_umount(fs_bcachefs_fs *fs);
 /* Stat an absolute path, not following a final symlink. 0 or -1. */

@@ -154,7 +154,7 @@ pub(crate) fn bucket_ranges(sb: &Superblock) -> Result<Vec<(u64, u64)>> {
 /// an error, because a ring holds stale and torn writes by design. One
 /// whose checksum holds but whose sub-entries do not parse is an error.
 pub fn read_entries(dev: &dyn BlockRead, sb: &Superblock) -> Result<Vec<Jset>> {
-    scan(dev, sb)?
+    scan(dev, sb, None)?
         .into_iter()
         .map(|(j, damage)| match damage {
             Some(e) => Err(e),
@@ -167,7 +167,11 @@ pub fn read_entries(dev: &dyn BlockRead, sb: &Superblock) -> Result<Vec<Jset>> {
 /// parse beside its header (its `entries` empty) rather than as the error:
 /// whether that damage matters depends on where the entry is, which only
 /// the whole journal tells (#165).
-fn scan(dev: &dyn BlockRead, sb: &Superblock) -> Result<Vec<(Jset, Option<Error>)>> {
+fn scan(
+    dev: &dyn BlockRead,
+    sb: &Superblock,
+    master_key: Option<&crate::crypt::MasterKey>,
+) -> Result<Vec<(Jset, Option<Error>)>> {
     let members = sb.members()?;
     let m = members
         .get(sb.dev_idx as usize)
@@ -178,7 +182,12 @@ fn scan(dev: &dyn BlockRead, sb: &Superblock) -> Result<Vec<(Jset, Option<Error>
     }
     let block = (sb.block_size as usize * 512).max(512);
     let magic = jset_magic(&sb.uuid);
-    let key = sb.crypt()?.and_then(|c| c.master_key());
+    let unsealed_key = if master_key.is_none() {
+        sb.crypt()?.and_then(|c| c.master_key())
+    } else {
+        None
+    };
+    let key = master_key.or(unsealed_key.as_ref());
     let mut found: BTreeMap<u64, (Jset, Option<Error>)> = BTreeMap::new();
     for (start, nr) in bucket_ranges(sb)? {
         for bucket in start..start.saturating_add(nr) {
@@ -189,7 +198,7 @@ fn scan(dev: &dyn BlockRead, sb: &Superblock) -> Result<Vec<(Jset, Option<Error>
             dev.read_at(base, &mut buf)?;
             let mut at = 0usize;
             while at + JSET_HEADER <= buf.len() {
-                let Some((j, damage)) = parse_jset_checked(&buf[at..], magic, key.as_ref())? else {
+                let Some((j, damage)) = parse_jset_checked(&buf[at..], magic, key)? else {
                     break;
                 };
                 let len = j.bytes.div_ceil(block) * block;
@@ -486,7 +495,15 @@ pub struct Replay {
 /// Collect what replaying the journal applies: the entries from the newest
 /// flush entry's `last_seq` to that entry, in order.
 pub fn replay(dev: &dyn BlockRead, sb: &Superblock) -> Result<Replay> {
-    let scanned = scan(dev, sb)?;
+    replay_keyed(dev, sb, None)
+}
+
+pub(crate) fn replay_keyed(
+    dev: &dyn BlockRead,
+    sb: &Superblock,
+    master_key: Option<&crate::crypt::MasterKey>,
+) -> Result<Replay> {
+    let scanned = scan(dev, sb, master_key)?;
     let newest = scanned
         .iter()
         .map(|(j, _)| j)
