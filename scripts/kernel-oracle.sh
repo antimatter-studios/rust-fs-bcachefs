@@ -13,7 +13,7 @@
 # reference module for it with DKMS (apt.bcachefs.org, pinned to the tools'
 # version; its source is built in the container and never leaves it, S10 in
 # docs/clean-room.md), and formats the image with the packaged reference
-# formatter. The kernel, the module and what it needs, a static busybox, the
+# formatter inside the guest. The kernel, the module and what it needs, a static busybox, the
 # deterministic tree (scripts/fixture-tree.py) and kernel-oracle-init.sh go
 # into an initramfs; QEMU boots it under KVM with the image as a virtio disk.
 # The init loads the module, mounts the image, writes the tree, a hard
@@ -235,22 +235,6 @@ build_step build-run "$BUILD_LIMIT" - \
     # The option commands as the reference tool describes them (#81).
     { bcachefs set-file-option --help; bcachefs get-file-option --help; } \
         >/work/options-help.txt 2>&1 || true
-    truncate -s 64M /work/kernel.img
-    bcachefs format -q /work/kernel.img
-    truncate -s 64M /work/kernel-reuse.img
-    bcachefs format -q /work/kernel-reuse.img
-    truncate -s 64M /work/kernel-rootsnap.img
-    bcachefs format -q /work/kernel-rootsnap.img
-    truncate -s 64M /work/kernel-prealloc.img
-    bcachefs format -q /work/kernel-prealloc.img
-    truncate -s 64M /work/kernel-written.img
-    if bcachefs format -q --compression=gzip /work/kernel-written.img \
-        >/work/written.format.txt 2>&1; then
-        echo ok >/work/written.format.status
-    else
-        echo "failed ($(head -c 200 /work/written.format.txt | tr "\n" " "))" \
-            >/work/written.format.status
-    fi
     chmod -R a+rwX /work
 '
 build_step build-commit "$TOOL_LIMIT" /dev/null \
@@ -258,6 +242,10 @@ build_step build-commit "$TOOL_LIMIT" /dev/null \
 build_step build-remove "$CLEANUP_LIMIT" /dev/null docker rm rust-fs-bcachefs-ko
 kver="$(cat "$work/kver")"
 echo "kernel-oracle: kernel $kver; modules: $(tr '\n' ' ' <"$work/root/modules.order")"
+
+for image in kernel kernel-reuse kernel-rootsnap kernel-written kernel-prealloc; do
+    truncate -s 64M "$work/$image.img"
+done
 
 (cd "$work/root" && find . | cpio -o -H newc --quiet | gzip -1) >"$work/initrd.gz"
 
@@ -296,7 +284,6 @@ esac
 # state a mounted filesystem has; this crate's tools (chore cli:install)
 # now write a compressible file into it, and a second boot, which does
 # nothing else, reads it back through the module.
-record written-format "$(cat "$work/written.format.status" 2>/dev/null || echo missing)"
 writer="${KERNEL_ORACLE_WRITER:-$here/tmp/cli/bin/rust-fs-bcachefs}"
 if [ -x "$writer" ]; then
     ln -sf "$writer" "$work/fs.bcachefs"
@@ -328,7 +315,7 @@ case "$first" in
         ;;
 esac
 
-# The init's lines carry `ORACLE `, on the second serial port (#134); a
+# The init's lines, including written-format, carry `ORACLE ` on the second serial port (#134); a
 # manifest line carries `ORACLE M`.
 sed -n 's/\r$//; s/^.*ORACLE \([a-z][a-z0-9_.=-]*\): /\1: /p' "$work/oracle.log" >>"$OUT/kernel.txt"
 sed -n 's/\r$//; s/^.*ORACLE \(judge\.[a-z0-9_.=-]*\): /\1: /p' "$work/judge.log" >>"$OUT/kernel.txt" 2>/dev/null || true
