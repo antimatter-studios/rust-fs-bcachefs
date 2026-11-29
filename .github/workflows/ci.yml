@@ -229,8 +229,7 @@ jobs:
       # nothing, and it runs after a failing tier too, when the names of what
       # failed matter most. A missing or incomplete log fails the step. Only
       # tiers that print one line per test are listed: the --quiet unit tiers
-      # print dots, and the guest's log interleaves a test's output with its
-      # outcome line (#752).
+      # print dots (#752).
       # The sizes it prints last are what the build and the fixtures hold on
       # this runner's disk at the end of the job.
       - name: List every test's outcome
@@ -682,6 +681,9 @@ jobs:
           ls -1 .vm-share/fixtures | wc -l | xargs echo "fixture files:"
       - name: chore test:vm
         run: chore test:vm
+      - name: List every guest test's outcome
+        if: ${{ !cancelled() }}
+        run: python3 scripts/test-outcomes.py list "tmp/logs/vm.log" "tmp/logs/vm-outcomes.tsv"
       - name: Keep the tier logs
         # A tier keeps its whole run in tmp/logs/<tier>.log and prints a
         # verdict naming it; the runner is thrown away minutes later.
@@ -689,7 +691,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tier-logs-suite-in-vm
-          path: tmp/logs/*.log
+          path: |
+            tmp/logs/*.log
+            tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
   cli-gate:
