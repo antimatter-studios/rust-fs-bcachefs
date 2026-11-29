@@ -58,7 +58,7 @@ if grep -qw oracle=judge /proc/cmdline; then
             continue
         fi
         status=0
-        timeout -k 5 "$limit" bcachefs fsck -n "$device" >/tmp/fsck.out 2>&1 || status=$?
+        timeout -s KILL "$limit" bcachefs fsck -n "$device" >/tmp/fsck.out 2>&1 || status=$?
         say "F $name $status $(base64 -w 0 /tmp/fsck.out)"
         case "$status" in 124|137) stopped=1 ;; esac
     done
@@ -74,7 +74,7 @@ if grep -qw oracle=judge /proc/cmdline; then
             continue
         fi
         status=0
-        timeout -k 5 "$limit" bcachefs list -b "$tree" "$device" >/tmp/list.out 2>&1 || status=$?
+        timeout -s KILL "$limit" bcachefs list -b "$tree" "$device" >/tmp/list.out 2>&1 || status=$?
         say "L $name $tree $status"
         base64 /tmp/list.out | sed 's/^/ORACLE D /' >&3
         say "L end"
