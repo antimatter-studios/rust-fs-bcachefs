@@ -30,7 +30,7 @@ else
     say "module: not loaded (insmod failed:${failed:- none})"
 fi
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-    [ -b /dev/vda ] && [ -b /dev/vdb ] && [ -b /dev/vdc ] && [ -b /dev/vdd ] && [ -b /dev/vde ] && break
+    [ -b /dev/vda ] && { grep -qw oracle=judge /proc/cmdline || { [ -b /dev/vdb ] && [ -b /dev/vdc ] && [ -b /dev/vdd ] && [ -b /dev/vde ]; }; } && break
     sleep 1
 done
 
