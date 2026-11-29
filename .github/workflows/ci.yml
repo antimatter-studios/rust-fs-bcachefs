@@ -199,14 +199,17 @@ jobs:
         with:
           toolchain: 1.95.0
           components: rustfmt, clippy
-      - name: Cache cargo
+      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
+      # program of the run that saved it, and this job restored it before
+      # building its own beside it, on a work volume with a 10 GiB limit (#751).
+      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
+      - name: Cache cargo's downloads
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-unit-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-unit-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
       # The unit tier must prove it needs no fixture.
       - name: No fixtures are present
         run: |
@@ -282,14 +285,17 @@ jobs:
         with:
           toolchain: 1.95.0
           components: rustfmt, clippy
-      - name: Cache cargo
+      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
+      # program of the run that saved it, and this job restored it before
+      # building its own beside it, on a work volume with a 10 GiB limit (#751).
+      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
+      - name: Cache cargo's downloads
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-lint-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-lint-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
       # The licence gate (scripts/licenses.sh) needs cargo-deny; a prebuilt
       # binary, not a 5-minute `cargo install`.
       - name: Install cargo-deny
@@ -453,14 +459,17 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.95.0
-      - name: Cache cargo
+      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
+      # program of the run that saved it, and this job restored it before
+      # building its own beside it, on a work volume with a 10 GiB limit (#751).
+      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
+      - name: Cache cargo's downloads
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-oracle-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-oracle-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
       - uses: actions/download-artifact@v4
         with:
           name: fixtures
@@ -538,14 +547,17 @@ jobs:
           toolchain: 1.95.0
           components: rustfmt, clippy
           targets: aarch64-apple-darwin
-      - name: Cache cargo
+      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
+      # program of the run that saved it, and this job restored it before
+      # building its own beside it, on a work volume with a 10 GiB limit (#751).
+      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
+      - name: Cache cargo's downloads
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-aarch64-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-aarch64-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
       - uses: actions/download-artifact@v4
         with:
           name: fixtures
@@ -706,14 +718,17 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.95.0
-      - name: Cache cargo
+      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
+      # program of the run that saved it, and this job restored it before
+      # building its own beside it, on a work volume with a 10 GiB limit (#751).
+      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
+      - name: Cache cargo's downloads
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cli-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cli-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
       - uses: actions/download-artifact@v4
         with:
           name: fixtures
@@ -841,14 +856,17 @@ jobs:
           toolchain: 1.95.0
           components: llvm-tools-preview
       - uses: taiki-e/install-action@cargo-llvm-cov
-      - name: Cache cargo
+      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
+      # program of the run that saved it, and this job restored it before
+      # building its own beside it, on a work volume with a 10 GiB limit (#751).
+      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
+      - name: Cache cargo's downloads
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-coverage-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-coverage-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
       - uses: actions/download-artifact@v4
         with:
           name: fixtures
