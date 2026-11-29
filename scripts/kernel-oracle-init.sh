@@ -29,7 +29,10 @@ if grep -qw bcachefs /proc/filesystems; then
 else
     say "module: not loaded (insmod failed:${failed:- none})"
 fi
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -b /dev/vda ] && break; sleep 1; done
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    [ -b /dev/vda ] && { grep -qw oracle=judge /proc/cmdline || [ -b /dev/vde ]; } && break
+    sleep 1
+done
 
 # THE JUDGE BOOT (#141): the only disk is the gzip filesystem this crate
 # wrote into after the first boot; read its file back and stop.
@@ -44,6 +47,18 @@ if grep -qw oracle=judge /proc/cmdline; then
     sync
     poweroff -f
 fi
+
+# Format the virtio disks in the guest: the runner need not provide loop
+# devices. A failure remains visible in the oracle record and later mounts.
+bcachefs format -q /dev/vda 2>/tmp/format.err || say "format: failed ($(head -c 200 /tmp/format.err))"
+bcachefs format -q /dev/vdb 2>/tmp/format.err || say "reuse-format: failed ($(head -c 200 /tmp/format.err))"
+bcachefs format -q /dev/vdc 2>/tmp/format.err || say "rootsnap-format: failed ($(head -c 200 /tmp/format.err))"
+if bcachefs format -q --compression=gzip /dev/vdd 2>/tmp/format.err; then
+    say "written-format: ok"
+else
+    say "written-format: failed ($(head -c 200 /tmp/format.err))"
+fi
+bcachefs format -q /dev/vde 2>/tmp/format.err || say "prealloc-format: failed ($(head -c 200 /tmp/format.err))"
 
 # Reconcile off, so the work the background_compression=zstd file queues is
 # still queued at unmount: the reconcile_work keys the checker's tests change
