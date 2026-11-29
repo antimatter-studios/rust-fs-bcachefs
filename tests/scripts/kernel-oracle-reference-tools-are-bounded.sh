@@ -4,10 +4,8 @@
 # (#500). Runs 41575010746 and 41586917472 stopped a hung first boot at its
 # limit, then printed nothing until the job's 45-minute limit cancelled them
 # with a docker process still running, and the console logs were never
-# uploaded. Stopping the docker client does not stop its container: a
-# container's first process ignores SIGTERM unless it installs a handler, so
-# the stand-in here ignores SIGTERM too, and goes on running until it is
-# removed by name.
+# uploaded. The guest stand-in also reports stopped checker and lister calls;
+# the container stand-in ignores SIGTERM until removed by name.
 #
 # The whole script runs, under a watchdog, in a sandbox copy of scripts/ with
 # stand-ins for QEMU, docker and this crate's writer. The copy differs in one
@@ -61,15 +59,42 @@ mkdir "$stubs"
 cat >"$stubs/qemu-system-x86_64" <<'EOF'
 #!/usr/bin/env bash
 : >"$KO_STATE/booted"
-judge=
+judge= skip=
 for arg in "$@"; do
     case "$arg" in
-        *oracle=judge*) judge=1 ;;
+        *oracle=judge*) judge=1; case "$arg" in *oracle_skip_tools=1*) skip=1 ;; esac ;;
         file:*) echo "ORACLE kernel: stand-in" >"${arg#file:}" ;;
     esac
 done
 if [ -n "$judge" ]; then
     : >"$KO_STATE/judge-booted"
+    [ "$KO_DOCKER" != judge-hang ] || exit 124
+    log="$KO_REPO/tmp/kernel-oracle/judge.log"
+    stopped="$skip"
+    for image in kernel kernel-reuse kernel-rootsnap kernel-written kernel-prealloc; do
+        if [ -n "$stopped" ]; then
+            echo "ORACLE F $image not-run" >>"$log"
+        elif [ "$KO_DOCKER" = hang ]; then
+            echo "ORACLE F $image 137" >>"$log"
+            stopped=1
+        elif [ "$KO_DOCKER" = fsck-errors ]; then
+            echo "ORACLE F $image 1 c3RhbmQtaW4gY2hlY2tlcg==" >>"$log"
+        else
+            echo "ORACLE F $image 0 Y2xlYW4=" >>"$log"
+        fi
+    done
+    for spec in kernel-prealloc:extents kernel-prealloc:inodes kernel-written:inodes \
+        kernel:reflink kernel:subvolumes kernel:snapshots kernel:snapshot_trees kernel:inodes kernel:dirents kernel:extents; do
+        image=${spec%%:*}; tree=${spec#*:}
+        if [ -n "$stopped" ]; then
+            echo "ORACLE L $image $tree not-run" >>"$log"
+        elif [ "$KO_DOCKER" = list-hang ]; then
+            echo "ORACLE L $image $tree 137" >>"$log"
+            stopped=1
+        else
+            printf 'ORACLE L %s %s 0\nORACLE D bGlzdGluZw==\nORACLE L end\n' "$image" "$tree" >>"$log"
+        fi
+    done
     exit 0
 fi
 if [ -n "${KO_CONSOLE:-}" ]; then
@@ -248,7 +273,7 @@ for output in kernel.fsck kernel-reuse.fsck kernel-rootsnap.fsck kernel-written.
     [ -s "$out/$output.txt" ] || fail "$name: $output.txt is empty or missing"
 done
 
-for build_call in run term commit remove remove-stale; do
+for build_call in run term remove remove-stale; do
     scenario "hung-build-$build_call" 0 "build-$build_call" none
     if [ -n "$fin" ]; then
         exits 1
@@ -262,6 +287,10 @@ for build_call in run term commit remove remove-stale; do
         no_container_left
     fi
 done
+# The tools image is no longer committed: no device operation runs in Docker.
+scenario hung-build-commit 0 build-commit none
+exits 0
+! grep -q '^commit ' "$state/docker.calls" || fail "$name: committed an unnecessary tools image"
 
 build_limit="$(sed -n 's/^BUILD_LIMIT="${KERNEL_ORACLE_BUILD_LIMIT:-\([0-9][0-9]*\)}"$/\1/p' "$REPO/scripts/kernel-oracle.sh")"
 case "$build_limit" in
@@ -288,14 +317,12 @@ if [ -n "$fin" ]; then
     exits 1
     recorded "boot: "
     recorded "judge: not booted"
-    recorded "fsck: stopped"
+    recorded "fsck: not run"
     recorded "reuse-fsck: not run"
     named "first boot"
-    named "fsck"
     no_container_left
     [ -e "$state/judge-booted" ] && fail "$name: the judge boot ran after a hung first boot"
-    tools="$(grep -c ':tools bcachefs ' "$state/docker.calls")"
-    [ "$tools" -eq 1 ] || fail "$name: $tools reference tool calls, not 1: after one is stopped the rest are not run"
+    ! grep -q ':tools bcachefs ' "$state/docker.calls" || fail "$name: a reference tool ran in Docker"
 fi
 [ -s "$out/kernel.console.txt" ] || fail "$name: kernel.console.txt is empty or missing"
 
@@ -310,14 +337,26 @@ if [ -n "$fin" ]; then
     [ -e "$state/judge-booted" ] || fail "$name: the judge boot did not run"
 fi
 
-# A hung first boot alone fails the build, and the tools still judge its image.
+scenario hung-list 0 list-hang none
+exits 1
+recorded "fsck: clean"
+recorded "kernel-prealloc.extents: stopped"
+recorded "kernel-prealloc.inodes: not run"
+named "kernel-prealloc.extents"
+
+scenario hung-judge 0 judge-hang none
+exits 1
+recorded "fsck: not run"
+named "judge boot exited 124"
+
+# A hung first boot fails the build and its images are not judged.
 scenario hung-boot 124 answers none
 if [ -n "$fin" ]; then
     exits 1
     recorded "boot: "
     recorded "judge: not booted"
-    recorded "fsck: clean"
-    recorded "prealloc-fsck: clean"
+    recorded "fsck: not run"
+    recorded "prealloc-fsck: not run"
     named "first boot"
 fi
 
@@ -348,7 +387,7 @@ if [ -n "$fin" ]; then
     named "vdb"
     recorded "boot: .*reference kernel module hung"
     recorded "judge: not booted"
-    recorded "fsck: clean"
+    recorded "fsck: not run"
     [ -e "$state/judge-booted" ] && fail "$name: the judge boot ran after a hung first boot"
 fi
 
@@ -360,14 +399,12 @@ if [ -n "$fin" ]; then
     named "first boot"
 fi
 
-# A docker daemon that has stopped answering: the removal of the container and
-# of the image hang as well.
+# A daemon that stops answering after a hung first boot is no longer called.
 scenario wedged-daemon 124 wedged none
 if [ -n "$fin" ]; then
     exits 1
-    recorded "fsck: stopped"
+    recorded "fsck: not run"
     named "first boot"
-    named "fsck"
 fi
 
 # This crate's writer runs on the image a hung guest left, ahead of the tools.

@@ -16,5 +16,8 @@ for disk in ('vda', 'vdb', 'vdc', 'vdd', 'vde'):
     assert re.search(r'bcachefs format[^\n]*/dev/' + disk + r'\b', guest), f'{disk} is not formatted in the guest'
 assert re.search(r'bcachefs format[^\n]*--compression=gzip[^\n]*/dev/vdd\b', guest), 'written image loses gzip format'
 assert 'written-format:' in guest and 'written-format' in host, 'written format result is not recorded'
+assert 'bcachefs fsck -n "$device"' in guest, 'checker does not run on guest devices'
+assert 'bcachefs list -b "$tree" "$device"' in guest, 'lister does not run on guest devices'
+assert not re.search(r'bcachefs\s+(?:fsck|list)\b', host), 'checker or lister runs on the host'
 PY
 echo 'PASS  kernel oracle formats its virtio disks inside the guest'

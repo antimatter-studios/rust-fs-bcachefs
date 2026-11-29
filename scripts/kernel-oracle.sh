@@ -44,16 +44,10 @@ record() { echo "$1: $2" >>"$OUT/kernel.txt"; }
 # shellcheck source=scripts/kernel-oracle-boot.sh
 source "$here/scripts/kernel-oracle-boot.sh"
 
-# EVERY CALL AFTER THE BOOTS HAS A LIMIT (#500). Two fixtures jobs stopped a
-# hung first boot at its limit, then printed nothing until the job's own limit
-# cancelled them, with a docker process still running. Green run 41579678461
-# took 9.5 s for the judge boot and all 15 reference tool calls together, so 60 s
-# is far past a working call. Once a call is stopped the rest are not run, which
-# is also what keeps the limits inside the job's: a daemon that has stopped
-# answering would otherwise cost every call its limit. The worst case after a
-# hung boot is 315 s for the boot, 75 s for the call and 45 s each to remove its
-# container and the image: 8 minutes. The slowest job measured reaches the boots
-# about 33 minutes in, of its 45 (ci.yml).
+# Every boot, writer call and guest reference tool call has a limit (#500).
+# Green run 41579678461 took 9.5 s for the judge boot and the reference tools
+# together; a stopped call prevents later calls, and the judge boot has its own
+# 120 s limit even if a guest tool cannot be killed.
 # The module build took about 100 s in green run 41579678461 (#502), mostly
 # network and DKMS. A 300 s limit leaves three times that measurement.
 BUILD_LIMIT="${KERNEL_ORACLE_BUILD_LIMIT:-300}"
@@ -234,6 +228,7 @@ boot 300 -enable-kvm -machine q35,accel=kvm -cpu host -m 1G -smp 2 \
 # says whose hang it was (#514); that changes what the failure says, not that
 # the build fails.
 first_failure=
+: >"$work/judge.log"
 case "$first" in
     124 | 137)
         hang="$(python3 "$here/scripts/kernel-oracle-hang.py" "$work/console.log" "$work/oracle.log")" ||
@@ -271,6 +266,7 @@ case "$first" in
         echo "kernel-oracle: booting it again to read what this crate wrote"
         skip_tools=0
         [ -z "$stopped" ] || skip_tools=1
+        judge_status=0
         boot 120 -enable-kvm -machine q35,accel=kvm -cpu host -m 1G -smp 1 \
             -kernel "$work/vmlinuz" -initrd "$work/initrd.gz" \
             -append "console=ttyS0,115200 panic=-1 rdinit=/init oracle=judge oracle_tool_limit=$TOOL_LIMIT oracle_skip_tools=$skip_tools" \
@@ -280,8 +276,11 @@ case "$first" in
             -drive "file=$work/kernel-rootsnap.img,if=virtio,format=raw" \
             -drive "file=$work/kernel-prealloc.img,if=virtio,format=raw" \
             -display none -serial "file:$work/judge-console.log" -serial "file:$work/judge.log" \
-            -no-reboot ||
-            echo "kernel-oracle: qemu exited $? (judge)" >&2
+            -no-reboot || judge_status=$?
+        if [ "$judge_status" -ne 0 ]; then
+            echo "kernel-oracle: qemu exited $judge_status (judge)" >&2
+            first_failure="${first_failure:+$first_failure; }the judge boot exited $judge_status"
+        fi
         ;;
 esac
 
