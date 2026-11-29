@@ -44,6 +44,23 @@ if grep -qw oracle=judge /proc/cmdline; then
     else
         say "judge.read: mount failed ($(head -c 200 /tmp/judge.err))"
     fi
+    # Check the unmounted disks in this guest, including the image just
+    # written by the host. A stopped checker prevents subsequent checks.
+    limit=$(sed -n 's/.* oracle_tool_limit=\([0-9]*\).*/\1/p' /proc/cmdline)
+    limit=${limit:-60}
+    stopped=
+    for spec in kernel:/dev/vdb kernel-reuse:/dev/vdc kernel-rootsnap:/dev/vdd kernel-written:/dev/vda kernel-prealloc:/dev/vde; do
+        name=${spec%%:*}
+        device=${spec#*:}
+        if [ -n "$stopped" ]; then
+            say "F $name not-run"
+            continue
+        fi
+        status=0
+        timeout -k 5 "$limit" bcachefs fsck -n "$device" >/tmp/fsck.out 2>&1 || status=$?
+        say "F $name $status $(base64 -w 0 /tmp/fsck.out)"
+        case "$status" in 124|137) stopped=1 ;; esac
+    done
     sync
     poweroff -f
 fi

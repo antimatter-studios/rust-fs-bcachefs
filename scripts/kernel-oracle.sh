@@ -114,17 +114,6 @@ reference_tool() {
     return "$status"
 }
 
-# judge_image KEY IMAGE: the reference checker's verdict on IMAGE, in KEY.
-judge_image() {
-    local status=0
-    reference_tool "$1" "$OUT/$2.fsck.txt" fsck -n "/work/$2.img" || status=$?
-    case "$status" in
-        0) record "$1" clean ;;
-        124) ;;
-        *) record "$1" "errors ($2.fsck.txt)" ;;
-    esac
-}
-
 # list_btree BTREE IMAGE: the reference lister's view of BTREE in IMAGE.
 list_btree() {
     reference_tool "$2.$1" "$OUT/$2.$1.txt" list -b "$1" "/work/$2.img" || true
@@ -307,8 +296,12 @@ case "$first" in
         echo "kernel-oracle: booting it again to read what this crate wrote"
         boot 120 -enable-kvm -machine q35,accel=kvm -cpu host -m 1G -smp 1 \
             -kernel "$work/vmlinuz" -initrd "$work/initrd.gz" \
-            -append "console=ttyS0,115200 panic=-1 rdinit=/init oracle=judge" \
+            -append "console=ttyS0,115200 panic=-1 rdinit=/init oracle=judge oracle_tool_limit=$TOOL_LIMIT" \
             -drive "file=$work/kernel-written.img,if=virtio,format=raw" \
+            -drive "file=$work/kernel.img,if=virtio,format=raw" \
+            -drive "file=$work/kernel-reuse.img,if=virtio,format=raw" \
+            -drive "file=$work/kernel-rootsnap.img,if=virtio,format=raw" \
+            -drive "file=$work/kernel-prealloc.img,if=virtio,format=raw" \
             -display none -serial "file:$work/judge-console.log" -serial "file:$work/judge.log" \
             -no-reboot ||
             echo "kernel-oracle: qemu exited $? (judge)" >&2
@@ -343,22 +336,33 @@ entries.sort(key=lambda e: e["path"])
 json.dump({"entries": entries}, sys.stdout, indent=1)
 ' >"$OUT/kernel.json"
 
-judge_image fsck kernel
+# Extract checker output and status from the guest's dedicated serial port.
+for spec in fsck:kernel reuse-fsck:kernel-reuse rootsnap-fsck:kernel-rootsnap written-fsck:kernel-written prealloc-fsck:kernel-prealloc; do
+    key="${spec%%:*}"
+    image="${spec#*:}"
+    line="$(sed -n "s/\r$//; s/^.*ORACLE F $image //p" "$work/judge.log" 2>/dev/null | tail -n 1)"
+    status="${line%% *}"
+    data="${line#* }"
+    [ "$data" != "$line" ] || data=
+    case "$status" in
+        0) printf '%s' "$data" | base64 -d >"$OUT/$image.fsck.txt"; record "$key" clean ;;
+        124|137) stopped="the reference checker's fsck ($key)"; record "$key" "$STOPPED" ;;
+        not-run) record "$key" "$NOT_RUN" ;;
+        '') record "$key" "not run: the judge guest did not report a result" ;;
+        *) printf '%s' "$data" | base64 -d >"$OUT/$image.fsck.txt"; record "$key" "errors ($image.fsck.txt)" ;;
+    esac
+done
 cp --sparse=always "$work/kernel.img" "$OUT/kernel.img"
 # The reused bucket (#94): judged by the reference checker like the first.
-judge_image reuse-fsck kernel-reuse
 cp --sparse=always "$work/kernel-reuse.img" "$OUT/kernel-reuse.img"
 # The snapshotted root (#138): judged by the reference checker like the
 # others.
-judge_image rootsnap-fsck kernel-rootsnap
 cp --sparse=always "$work/kernel-rootsnap.img" "$OUT/kernel-rootsnap.img"
 # What this crate wrote (#141): judged by the reference checker too.
-judge_image written-fsck kernel-written
 cp --sparse=always "$work/kernel-written.img" "$OUT/kernel-written.img"
 # The preallocated files (#158): judged by the reference checker, and the
 # lister's view of their extents, which says what kind of pointer the
 # module made for space a file holds but never wrote.
-judge_image prealloc-fsck kernel-prealloc
 cp --sparse=always "$work/kernel-prealloc.img" "$OUT/kernel-prealloc.img"
 for b in extents inodes; do
     list_btree "$b" kernel-prealloc
