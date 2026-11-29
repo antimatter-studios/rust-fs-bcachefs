@@ -450,9 +450,8 @@ all eight fixture sets.
   wrote no tree (it reports no files written, where with `--no_passphrase`
   it reports 313), and a guard in the build now fails when the image holds
   fewer than half of `encrypted`'s non-zero 4K blocks. The crypt field
-  bytes above were read from the superblocks-only image; that
-  `set-passphrase` writes the same layout is #273's to confirm on the new
-  image. `tests/oracle_encrypted_passphrase.rs` requires the image to be
+  bytes above were first read from the superblocks-only image. The
+  complete image has the same layout, confirmed below. `tests/oracle_encrypted_passphrase.rs` requires the image to be
   marked clean and the reference mount, unlocked from the passphrase file,
   to read the source tree from it.
 - The superblock printer will not print this image without its
@@ -465,6 +464,19 @@ all eight fixture sets.
   has not been observed and is refused. Checked by
   `tests/oracle_refused.rs` on both images, against the printer: it reads
   the unsealed one and refuses the sealed one for want of a passphrase.
+
+- **Passphrase key and seal (#699).** The `encrypted-passphrase.img` in CI
+  run 46254203269 has a crypt field starting with eight zero bytes and the
+  little-endian words 14, 3, 4, 0. Candidate scrypt calculations on the
+  recorded passphrase tested those numbers as work factors, directly and
+  as exponents, with empty, fixed ASCII, and UUID-derived salts. Using
+  `N = 2^14`, `r = 2^3`, `p = 2^4` and the seven bytes `bcache\0`
+  yielded a 32-byte key. OpenSSL ChaCha20 with IV words
+  `[0, 0, LE32(uuid[0..4]), LE32(uuid[4..8])]`, using the internal UUID,
+  decoded the first eight sealed bytes to the known magic. Decrypting all
+  40 bytes with the same keystream yielded a key that passes the btree
+  and extent MACs and reads every file to the independent source SHA-256.
+  Unobserved parameter combinations are refused before deriving a key.
 
 ### Encryption: btree nodes (`src/crypt.rs`, `src/btree.rs`) -- documented scheme, observed layout
 
@@ -612,6 +624,18 @@ all eight fixture sets.
   (0 to 15) and one of the uncompressed or compressed size, less one or
   times 512, each shifted 0 to 31 bits. An LZ4 extent stays refused until
   its nonce is found.
+- **LZ4 extent nonces (#699).** In the fixture from CI run 46254203269,
+  the 4 KiB overwrite of `/text` has known bytes. Compressing those bytes
+  with the independent LZ4 library gives a 37-byte block. Candidate shifts
+  of the sizes and compression type in the uncompressed nonce matched its
+  ciphertext only when the uncompressed sector count occupied word 0 at
+  bit 22 and the compression type (3) occupied word 3 at bit 24.
+  `[uncompressed_sectors << 22, version, 0, 0x1300_0000]` reproduces all
+  nine LZ4 MACs in that image (including a split extent listed twice).
+  The reader authenticates before decompressing and applies the live
+  offset to the plaintext. Other compressed types, LZ4 CRC nonce offsets,
+  and a sector count that cannot fit above bit 22 are refused.
+
 - **A nonce offset (#331)** advances the block counter. S4: the
   `encrypted-compressed.img` of merge-queue run 39806426452 (2026-10-22)
   held the partly overwritten extent of #329 narrowed by the reference: key
@@ -640,9 +664,12 @@ all eight fixture sets.
   refuses an extent with no MAC (S1 9.1.4: every data pointer carries
   one), and outside one an encrypted extent, for want of a key. It refuses
   what has not been observed rather than give it a guessed nonce: a
-  compressed extent, a nonce offset, a version of 2^32 or more, a checksum
-  type other than 3 or 4, and an extent of which only part is live (one partly
-  overwritten, #275).
+  compressed extent outside the observed LZ4 layout or a version of 2^32 or more. It accepts checksum types
+  3 and 4. For partly overwritten incompressible data (#699), the MAC covers
+  the entire range named by the crc entry. The reader decrypts that range
+  with the crc nonce offset and then selects the live sectors with the crc
+  data offset. The oracle compares the surviving bytes of the reference's
+  overwritten random file against its mounted SHA-256.
 - Checked: `tests/oracle_encrypted.rs` reads every file of `encrypted.img`
   against the SHA-256 in `encrypted.json`, which the fixture build writes
   from the tree it formats the image from. In the test VM the reference
@@ -1281,6 +1308,7 @@ layout's last copy moved); #576 tracks that. On a filesystem that was not
 shut down cleanly nothing here is judged, as for the other allocation checks. No
 reference source was read.
 
+
 ## Open questions
 
 Facts this reader needs that neither documentation nor black-box observation
@@ -1372,8 +1400,8 @@ has settled yet. Each needs a fixture that exercises it, not a guess.
    byte layouts are still to be learned by computation over known
    plaintext: #159, broken down into #270 to #277. The crypt field's
    layout is observed (#270, "Encryption: the crypt field" above); the
-   scrypt parameters' place in it, the salt and how the master key is
-   sealed are #273's, learned from `encrypted-passphrase`. The btree
+   scrypt parameters, salt and key seal are measured on `encrypted-passphrase`
+   under "Encryption: the crypt field". The btree
    nodes' nonce, MAC and encrypted bytes are observed (#271, "Encryption:
    btree nodes" above), and so are an uncompressed data extent's (#272,
    "Encryption: data extents" above); a compressed or partly overwritten
