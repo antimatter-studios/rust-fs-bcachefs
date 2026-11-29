@@ -280,7 +280,7 @@ fn last_record_of_the_extents_root(image: &Path) -> u64 {
     let block = (usize::from(superblock.block_size) * 512).max(512);
     // A record's bset follows its 16-byte checksum; the first one's follows
     // the node header, at byte 136. A bset is 24 bytes, its u64s at byte 22.
-    let (mut record, mut bset, mut last) = (0, 136, 0);
+    let (mut record, mut bset, mut last) = (0usize, 136usize, 0usize);
     let seq = node[136..144].to_vec();
     while bset + 24 <= node.len() && node[bset..bset + 8] == seq[..] {
         last = record;
