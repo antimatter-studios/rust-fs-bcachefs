@@ -442,8 +442,9 @@ fn mount_lifecycle_failed_startup_cleans_owned_directory() {
         let pid = std::fs::read_to_string(tools.root.join("daemon-startup-fail")).unwrap();
         assert!(!Command::new("kill")
             .args(["-0", &pid])
-            .status()
+            .output()
             .unwrap()
+            .status
             .success());
     });
 }
