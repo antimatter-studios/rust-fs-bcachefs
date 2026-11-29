@@ -87,36 +87,20 @@ build_step() {
     return "$status"
 }
 
-# reference_tool KEY OUTPUT ARGS... runs the reference tool in its container and
-# returns the tool's status. A call that gave no answer is recorded under KEY
-# and returns 124. Stopping the docker client does not stop the container, whose
-# first process ignores SIGTERM unless it installs a handler, so the container is
-# removed by name.
-reference_tool() {
-    local key="$1" output="$2" status=0
-    shift 2
-    if [ -n "$stopped" ]; then
-        record "$key" "$NOT_RUN"
-        return 124
-    fi
-    timeout -k "$KILL_AFTER" "$TOOL_LIMIT" docker run --rm --name "$TOOL_CONTAINER" \
-        -v "$work:/work" rust-fs-bcachefs-ko:tools \
-        bcachefs "$@" >"$output" 2>&1 || status=$?
-    case "$status" in
-        124 | 137)
-            stopped="the reference tool's $1 ($key)"
-            record "$key" "$STOPPED"
-            timeout -k "$KILL_AFTER" "$CLEANUP_LIMIT" docker rm -f "$TOOL_CONTAINER" \
-                >/dev/null 2>&1 || true
-            return 124
-            ;;
-    esac
-    return "$status"
-}
-
 # list_btree BTREE IMAGE: the reference lister's view of BTREE in IMAGE.
 list_btree() {
-    reference_tool "$2.$1" "$OUT/$2.$1.txt" list -b "$1" "/work/$2.img" || true
+    local tree="$1" image="$2" status
+    status="$(sed -n "s/\r$//; s/^.*ORACLE L $image $tree //p" "$work/judge.log" 2>/dev/null | tail -n 1)"
+    case "$status" in
+        124|137) stopped="the reference lister's list ($image.$tree)"; record "$image.$tree" "$STOPPED" ;;
+        not-run) record "$image.$tree" "$NOT_RUN" ;;
+        '') record "$image.$tree" "not run: the judge guest did not report a result" ;;
+        *) awk -v start="ORACLE L $image $tree $status" '
+            index($0, start) { copying=1; next }
+            /ORACLE L end/ { copying=0 }
+            copying { sub(/^.*ORACLE D /, ""); sub(/\r$/, ""); print }
+        ' "$work/judge.log" | base64 -d >"$OUT/$image.$tree.txt" ;;
+    esac
 }
 
 # write_file KEY PATH: this crate's writer puts written.txt at PATH. It runs on
@@ -226,8 +210,6 @@ build_step build-run "$BUILD_LIMIT" - \
         >/work/options-help.txt 2>&1 || true
     chmod -R a+rwX /work
 '
-build_step build-commit "$TOOL_LIMIT" /dev/null \
-    docker commit rust-fs-bcachefs-ko rust-fs-bcachefs-ko:tools
 build_step build-remove "$CLEANUP_LIMIT" /dev/null docker rm rust-fs-bcachefs-ko
 kver="$(cat "$work/kver")"
 echo "kernel-oracle: kernel $kver; modules: $(tr '\n' ' ' <"$work/root/modules.order")"
@@ -294,9 +276,11 @@ case "$first" in
         ;;
     *)
         echo "kernel-oracle: booting it again to read what this crate wrote"
+        skip_tools=0
+        [ -z "$stopped" ] || skip_tools=1
         boot 120 -enable-kvm -machine q35,accel=kvm -cpu host -m 1G -smp 1 \
             -kernel "$work/vmlinuz" -initrd "$work/initrd.gz" \
-            -append "console=ttyS0,115200 panic=-1 rdinit=/init oracle=judge oracle_tool_limit=$TOOL_LIMIT" \
+            -append "console=ttyS0,115200 panic=-1 rdinit=/init oracle=judge oracle_tool_limit=$TOOL_LIMIT oracle_skip_tools=$skip_tools" \
             -drive "file=$work/kernel-written.img,if=virtio,format=raw" \
             -drive "file=$work/kernel.img,if=virtio,format=raw" \
             -drive "file=$work/kernel-reuse.img,if=virtio,format=raw" \
@@ -381,7 +365,6 @@ cp "$work/options-help.txt" "$OUT/kernel.options-help.txt" 2>/dev/null || true
 for b in reflink subvolumes snapshots snapshot_trees inodes dirents extents; do
     list_btree "$b" kernel
 done
-timeout -k "$KILL_AFTER" "$CLEANUP_LIMIT" docker rmi rust-fs-bcachefs-ko:tools >/dev/null 2>&1 || true
 echo "kernel-oracle: $(tr '\n' ';' <"$OUT/kernel.txt")"
 
 # A hang fails the build here, and not in tests/oracle_kernel.rs: the job after
