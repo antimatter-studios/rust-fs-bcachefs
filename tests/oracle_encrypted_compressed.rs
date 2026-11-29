@@ -18,7 +18,6 @@ use fs_bcachefs::btree;
 use fs_bcachefs::crypt;
 use fs_bcachefs::extent::{compression, DataExtent};
 use fs_bcachefs::superblock::Superblock;
-use fs_bcachefs::Error;
 use fs_core::{BlockRead, FileDevice};
 use std::collections::HashMap;
 
@@ -166,8 +165,8 @@ fn every_extent_key_version_agrees_with_the_lister() {
 /// An incompressible extent (#356, part of #330) is encrypted with the
 /// nonce an uncompressed one is: its MAC, which the reference
 /// implementation wrote, verifies under it, and a wrong nonce would match
-/// an 80-bit MAC with probability 2^-80. An LZ4 extent's nonce has not
-/// been found, so it is still refused, naming its compression type.
+/// an 80-bit MAC with probability 2^-80. LZ4 extents verify with their
+/// separate nonce and decompress to the expected number of sectors.
 #[test]
 fn incompressible_encrypted_extents_verify_with_the_uncompressed_nonce() {
     let dev = FileDevice::open(fixture("encrypted-compressed.img")).unwrap();
@@ -194,10 +193,16 @@ fn incompressible_encrypted_extents_verify_with_the_uncompressed_nonce() {
                 got.unwrap_or_else(|err| panic!("{pos} (version {ver}): {err}"));
                 incompressible += 1;
             }
-            compression::LZ4 => match got {
-                Err(Error::Unsupported(m)) if m.contains("compression type") => lz4 += 1,
-                other => panic!("{pos}: an LZ4 extent was not refused: {other:?}"),
-            },
+            compression::LZ4 => {
+                got.unwrap_or_else(|err| panic!("{pos} (version {ver}): {err}"));
+                fs_bcachefs::compress::decompress(
+                    c.compression_type,
+                    &data,
+                    c.uncompressed_size as usize * 512,
+                )
+                .unwrap_or_else(|err| panic!("{pos} (version {ver}): {err}"));
+                lz4 += 1;
+            }
             t => panic!("{pos}: compression type {t}, which the image was not built with"),
         }
     }

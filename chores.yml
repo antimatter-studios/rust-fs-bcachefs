@@ -332,7 +332,7 @@ tasks:
           cargo test --no-fail-fast --locked --features write --test oracle_fuzz_whole_image || status=$?
           exit "$status"
         ' || status=$?
-        bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored oracle 323 || { [ "$status" -ne 0 ] || status=1; }
+        bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored oracle 327 || { [ "$status" -ne 0 ] || status=1; }
         exit "$status"
       # Run 38997027177 executed 215 oracle cases; #253/#254 add two,
       # and #218's planted-dirent regressions add three.
@@ -365,6 +365,7 @@ tasks:
       # tmp/logs/oracle.log.
       # #690 adds nine salvage cases (tests/oracle_salvage.rs).
       # #690 adds three conformance cases (tests/oracle_conformance.rs).
+      # #699 adds four encrypted read cases (tests/oracle_encrypted_reads.rs).
 
   test:scripts:
     desc: The shell tests (tests/scripts/*.sh), every one by glob
