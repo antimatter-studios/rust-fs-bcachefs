@@ -646,7 +646,19 @@ session_ends ends-killed 0 KILL 137
 # The guest suite goes through it, and CI uploads where the console is kept.
 sed -n '/^  test:vm:$/,/^  [a-z:_-]*:$/p' "$REPO/chores.yml" | grep -F 'scripts/guest-session.sh' >/dev/null ||
     fail "chores.yml: test:vm does not run through scripts/guest-session.sh"
-sed -n '/^  suite-in-vm:$/,/^  cli:$/p' "$REPO/.github/workflows/ci.yml" | grep -F 'path: tmp/logs/*.log' >/dev/null ||
+python3 - "$REPO/.github/workflows/ci.yml" <<'PY' ||
+import sys
+import yaml
+
+with open(sys.argv[1], encoding="utf-8") as source:
+    workflow = yaml.safe_load(source)
+steps = workflow["jobs"]["suite-in-vm"]["steps"]
+assert any(
+    step.get("uses", "").startswith("actions/upload-artifact@")
+    and "tmp/logs/*.log" in step.get("with", {}).get("path", "").splitlines()
+    for step in steps
+)
+PY
     fail "ci.yml: suite-in-vm does not upload tmp/logs/*.log, where the console is kept"
 
 [ "$fails" -eq 0 ] || exit 1
