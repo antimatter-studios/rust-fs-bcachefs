@@ -218,12 +218,35 @@ jobs:
         run: chore test:unit
       - name: chore test:scripts
         run: chore test:scripts
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors count tests; these lists name
+      # them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step. Only
+      # tiers that print one line per test are listed: the --quiet unit tiers
+      # print dots, and the guest's log interleaves a test's output with its
+      # outcome line (#752).
+      # The sizes it prints last are what the build and the fixtures hold on
+      # this runner's disk at the end of the job.
+      - name: List every test's outcome
+        if: ${{ !cancelled() }}
+        run: |
+          set -u
+          status=0
+          for tier in unit-key-type-parser; do
+            python3 scripts/test-outcomes.py list "tmp/logs/$tier.log" "tmp/logs/$tier-outcomes.tsv" || status=1
+          done
+          du -sh target target/*/deps target/llvm-cov-target/*/deps .vm-share tmp 2>/dev/null || true
+          exit "$status"
       - name: Keep the tier logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: tier-logs-unit
-          path: tmp/logs/*.log
+          path: |
+            tmp/logs/*.log
+            tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
   lint-gate:
@@ -453,12 +476,35 @@ jobs:
           ls -l .vm-share/fixtures
       - name: chore test:oracle
         run: chore test:oracle
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors count tests; these lists name
+      # them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step. Only
+      # tiers that print one line per test are listed: the --quiet unit tiers
+      # print dots, and the guest's log interleaves a test's output with its
+      # outcome line (#752).
+      # The sizes it prints last are what the build and the fixtures hold on
+      # this runner's disk at the end of the job.
+      - name: List every test's outcome
+        if: ${{ !cancelled() }}
+        run: |
+          set -u
+          status=0
+          for tier in oracle; do
+            python3 scripts/test-outcomes.py list "tmp/logs/$tier.log" "tmp/logs/$tier-outcomes.tsv" || status=1
+          done
+          du -sh target target/*/deps target/llvm-cov-target/*/deps .vm-share tmp 2>/dev/null || true
+          exit "$status"
       - name: Keep the tier logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: tier-logs-oracle
-          path: tmp/logs/*.log
+          path: |
+            tmp/logs/*.log
+            tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
   test-arm64-gate:
@@ -532,6 +578,27 @@ jobs:
         run: chore test:unit
       - name: chore test:oracle
         run: chore test:oracle
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors count tests; these lists name
+      # them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step. Only
+      # tiers that print one line per test are listed: the --quiet unit tiers
+      # print dots, and the guest's log interleaves a test's output with its
+      # outcome line (#752).
+      # The sizes it prints last are what the build and the fixtures hold on
+      # this runner's disk at the end of the job.
+      - name: List every test's outcome
+        if: ${{ !cancelled() }}
+        run: |
+          set -u
+          status=0
+          for tier in oracle unit-key-type-parser; do
+            python3 scripts/test-outcomes.py list "tmp/logs/$tier.log" "tmp/logs/$tier-outcomes.tsv" || status=1
+          done
+          du -sh target target/*/deps target/llvm-cov-target/*/deps .vm-share tmp 2>/dev/null || true
+          exit "$status"
       - name: Keep the tier logs
         # A tier keeps its whole run in tmp/logs/<tier>.log and prints a
         # verdict naming it; the runner is thrown away minutes later.
@@ -539,7 +606,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tier-logs-aarch64
-          path: tmp/logs/*.log
+          path: |
+            tmp/logs/*.log
+            tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
   suite-in-vm-gate:
@@ -676,6 +745,12 @@ jobs:
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
           tarball="$(bash ../rust-fs-core/scripts/package-cli.sh "$version" linux-x86_64 | tail -n 1)"
           tar -tvzf "$tarball"
+      # What the build and the fixtures hold on this runner's disk at the end
+      # of the job. This tier runs shell scripts, not libtest, so there is no
+      # per-test list to write.
+      - name: Show what the job holds on disk
+        if: ${{ !cancelled() }}
+        run: du -sh target target/*/deps .vm-share tmp 2>/dev/null || true
       - name: Keep the tier logs
         # A tier keeps its whole run in tmp/logs/<tier>.log and prints a
         # verdict naming it; the runner is thrown away minutes later.
@@ -789,12 +864,35 @@ jobs:
       - name: chore coverage
         id: tier
         run: chore coverage
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors count tests; these lists name
+      # them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step. Only
+      # tiers that print one line per test are listed: the --quiet unit tiers
+      # print dots, and the guest's log interleaves a test's output with its
+      # outcome line (#752).
+      # The sizes it prints last are what the build and the fixtures hold on
+      # this runner's disk at the end of the job.
+      - name: List every test's outcome
+        if: ${{ !cancelled() }}
+        run: |
+          set -u
+          status=0
+          for tier in coverage; do
+            python3 scripts/test-outcomes.py list "tmp/logs/$tier.log" "tmp/logs/$tier-outcomes.tsv" || status=1
+          done
+          du -sh target target/*/deps target/llvm-cov-target/*/deps .vm-share tmp 2>/dev/null || true
+          exit "$status"
       - name: Keep the tier logs
         if: always() && steps.tier.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
           name: tier-logs-coverage
-          path: tmp/logs/*.log
+          path: |
+            tmp/logs/*.log
+            tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
   ci-ok-gate:
