@@ -30,7 +30,7 @@ else
     say "module: not loaded (insmod failed:${failed:- none})"
 fi
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-    [ -b /dev/vda ] && { grep -qw oracle=judge /proc/cmdline || [ -b /dev/vde ]; } && break
+    [ -b /dev/vda ] && [ -b /dev/vdb ] && [ -b /dev/vdc ] && [ -b /dev/vdd ] && [ -b /dev/vde ] && break
     sleep 1
 done
 
@@ -49,6 +49,7 @@ if grep -qw oracle=judge /proc/cmdline; then
     limit=$(sed -n 's/.* oracle_tool_limit=\([0-9]*\).*/\1/p' /proc/cmdline)
     limit=${limit:-60}
     stopped=
+    grep -qw oracle_skip_tools=1 /proc/cmdline && stopped=1
     for spec in kernel:/dev/vdb kernel-reuse:/dev/vdc kernel-rootsnap:/dev/vdd kernel-written:/dev/vda kernel-prealloc:/dev/vde; do
         name=${spec%%:*}
         device=${spec#*:}
@@ -59,6 +60,24 @@ if grep -qw oracle=judge /proc/cmdline; then
         status=0
         timeout -k 5 "$limit" bcachefs fsck -n "$device" >/tmp/fsck.out 2>&1 || status=$?
         say "F $name $status $(base64 -w 0 /tmp/fsck.out)"
+        case "$status" in 124|137) stopped=1 ;; esac
+    done
+    for spec in kernel-prealloc:/dev/vde:extents kernel-prealloc:/dev/vde:inodes kernel-written:/dev/vda:inodes \
+        kernel:/dev/vdb:reflink kernel:/dev/vdb:subvolumes kernel:/dev/vdb:snapshots \
+        kernel:/dev/vdb:snapshot_trees kernel:/dev/vdb:inodes kernel:/dev/vdb:dirents kernel:/dev/vdb:extents; do
+        name=${spec%%:*}
+        rest=${spec#*:}
+        device=${rest%%:*}
+        tree=${rest#*:}
+        if [ -n "$stopped" ]; then
+            say "L $name $tree not-run"
+            continue
+        fi
+        status=0
+        timeout -k 5 "$limit" bcachefs list -b "$tree" "$device" >/tmp/list.out 2>&1 || status=$?
+        say "L $name $tree $status"
+        base64 /tmp/list.out | sed 's/^/ORACLE D /' >&3
+        say "L end"
         case "$status" in 124|137) stopped=1 ;; esac
     done
     sync
