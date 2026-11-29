@@ -90,6 +90,10 @@ build_step() {
 # and returns 124. Stopping the docker client does not stop the container, whose
 # first process ignores SIGTERM unless it installs a handler, so the container is
 # removed by name.
+#
+# The tool's two streams are collected apart and written to OUTPUT whole, stdout
+# first (#703). It reports progress on stderr in parts, so into one file a key it
+# listed can land inside a progress line, in a different place each build.
 reference_tool() {
     local key="$1" output="$2" status=0
     shift 2
@@ -99,7 +103,8 @@ reference_tool() {
     fi
     timeout -k "$KILL_AFTER" "$TOOL_LIMIT" docker run --rm --name "$TOOL_CONTAINER" \
         -v "$work:/work" rust-fs-bcachefs-ko:tools \
-        bcachefs "$@" >"$output" 2>&1 || status=$?
+        bcachefs "$@" >"$output" 2>"$work/reference-tool.stderr" || status=$?
+    cat "$work/reference-tool.stderr" >>"$output"
     case "$status" in
         124 | 137)
             stopped="the reference tool's $1 ($key)"
