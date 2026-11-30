@@ -28,12 +28,12 @@ git -C "$r" add -A
 
 out="$(python3 "$SCRIPT" check --root "$r" --hashes "$work/h.bin" 2>&1)"
 status=$?
-if [ "$status" -ne 0 ] && printf '%s' "$out" | grep -q 'copied.rs:1-2: 8 words'; then
+if [ "$status" -ne 0 ] && grep -qF 'copied.rs:1-2: 8 words' <<<"$out"; then
     ok "eight copied words are caught, across lines and punctuation"
 else
     fail "eight copied words were not caught (status $status): $out"
 fi
-if printf '%s' "$out" | grep -q 'short.md'; then
+if grep -qF 'short.md' <<<"$out"; then
     fail "seven shared words were reported: $out"
 else
     ok "seven shared words are not"
