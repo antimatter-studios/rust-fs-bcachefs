@@ -25,7 +25,7 @@ permissions:
 # `rust-deps-pinned` pre-commit hook refuses a lock that names a version
 # no workflow pins, which is what catches them being raised apart.
 env:
-  FS_CORE_REF: v0.5.0
+  FS_CORE_REF: b81193d2ea2691f18f01ddec697466332493d03f
 
 jobs:
   verify-tag-gate:
@@ -96,7 +96,7 @@ jobs:
       attestations: write
     uses: antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml@6d39ad1f2ba4695ea1cc17b2f5a0d4a02206c106 # v0.5.0
     with:
-      core-ref: v0.5.0
+      core-ref: b81193d2ea2691f18f01ddec697466332493d03f
       toolchain: 1.95.0
 
   publish-gate:
@@ -152,7 +152,7 @@ jobs:
       # match rather than about a stale pin.
       - name: clone rust-fs-core sibling
         shell: bash
-        run: git clone --depth 1 --branch "$FS_CORE_REF" https://github.com/antimatter-studios/rust-fs-core.git ../rust-fs-core
+        run: git init ../rust-fs-core && git -C ../rust-fs-core fetch https://github.com/antimatter-studios/rust-fs-core.git "$FS_CORE_REF" && git -C ../rust-fs-core checkout FETCH_HEAD
 
       # A version already on crates.io cannot be published again, and a
       # re-tag — or a first release published by hand before trusted
