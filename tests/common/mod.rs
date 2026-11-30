@@ -67,6 +67,87 @@ pub fn copy_sparse(src: impl AsRef<std::path::Path>, dst: impl AsRef<std::path::
     to.set_len(len).unwrap();
 }
 
+/// An image file read and changed in place at byte offsets. A test that
+/// damages an image copies the fixture with `copy_sparse` and patches the
+/// copy here: only the bytes it reads or writes are ever in memory, never the
+/// image, which libtest would otherwise hold once per test running at once.
+pub struct ImageFile {
+    file: std::fs::File,
+    path: PathBuf,
+}
+
+impl ImageFile {
+    /// The most `read` returns: a structure, never an image.
+    pub const READ_LIMIT: usize = 16 << 20;
+
+    /// Open `path` to read and write in place.
+    pub fn open(path: impl AsRef<std::path::Path>) -> ImageFile {
+        let path = path.as_ref().to_path_buf();
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap_or_else(|e| panic!("cannot open {}: {e}", path.display()));
+        ImageFile { file, path }
+    }
+
+    /// The image's length in bytes.
+    pub fn size_bytes(&self) -> u64 {
+        self.file.metadata().unwrap().len()
+    }
+
+    /// The `len` bytes at `at`, at most `READ_LIMIT`.
+    pub fn read(&self, at: u64, len: usize) -> Vec<u8> {
+        use std::io::{Read, Seek, SeekFrom};
+        assert!(
+            len <= Self::READ_LIMIT,
+            "{}: a read of {len} bytes is an image, not a structure",
+            self.path.display()
+        );
+        let mut out = vec![0u8; len];
+        let mut f = &self.file;
+        f.seek(SeekFrom::Start(at)).unwrap();
+        f.read_exact(&mut out).unwrap_or_else(|e| {
+            panic!("{}: reading {len} bytes at {at}: {e}", self.path.display())
+        });
+        out
+    }
+
+    /// Write `bytes` at `at`, inside the image.
+    pub fn write(&self, at: u64, bytes: &[u8]) {
+        use std::io::{Seek, SeekFrom, Write};
+        assert!(
+            at.checked_add(bytes.len() as u64)
+                .is_some_and(|end| end <= self.size_bytes()),
+            "{}: a write of {} bytes at {at} runs past the end",
+            self.path.display(),
+            bytes.len()
+        );
+        let mut f = &self.file;
+        f.seek(SeekFrom::Start(at)).unwrap();
+        f.write_all(bytes)
+            .unwrap_or_else(|e| panic!("{}: writing at {at}: {e}", self.path.display()));
+    }
+
+    /// The byte at `at`.
+    pub fn byte(&self, at: u64) -> u8 {
+        self.read(at, 1)[0]
+    }
+
+    /// Flip the bits of `mask` in the byte at `at`.
+    pub fn xor(&self, at: u64, mask: u8) {
+        self.write(at, &[self.byte(at) ^ mask]);
+    }
+
+    /// Read `len` bytes at `at`, change them with `edit`, and write them
+    /// back.
+    pub fn update(&self, at: u64, len: usize, edit: impl FnOnce(&mut [u8])) {
+        let mut b = self.read(at, len);
+        edit(&mut b);
+        self.write(at, &b);
+    }
+}
+
 /// Keep an owned sparse snapshot of an image for a later no-write check.
 pub fn sparse_snapshot(src: impl AsRef<std::path::Path>, tag: &str) -> ScratchImage {
     let snapshot = ScratchDir::new(tag).into_image("snapshot.img");

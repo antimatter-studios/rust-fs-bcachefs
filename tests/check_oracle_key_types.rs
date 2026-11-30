@@ -426,8 +426,8 @@ enum Judged {
 /// A copy of `src` at `img`, with `key` planted into btree `id` (given a
 /// root first if `default` records none), judged by both checkers. The
 /// image is removed whatever happens. An `Err` names what failed.
-fn judge(src: &[u8], img: &Path, rooted: bool, id: u8, key: &Bkey) -> Result<Judged, String> {
-    plant::write_sparse(src, img);
+fn judge(src: &Path, img: &Path, rooted: bool, id: u8, key: &Bkey) -> Result<Judged, String> {
+    common::copy_sparse(src, img);
     let judged = plant_and_run(img, rooted, id, key);
     std::fs::remove_file(img).unwrap();
     judged
@@ -472,7 +472,7 @@ fn each_judged_btree_holds_the_key_types_the_reference_lets_it_hold() {
         "the reference checker is not here: this runs inside the harness guest (`chore test:vm`)"
     );
     let written = written();
-    let src = std::fs::read(fixture("default.img")).unwrap();
+    let src = fixture("default.img");
     let default = FileDevice::open(fixture("default.img")).unwrap();
     let sb = Superblock::read(&default).unwrap();
     let rooted: BTreeSet<u8> = sb
@@ -664,8 +664,7 @@ fn logged_op_truncate_in_freespace_is_rejected_by_both_checkers() {
 
     let dir = common::ScratchDir::new("check-freespace-logged-op-truncate");
     let img = dir.join("aged-1659445.img");
-    let bytes = std::fs::read(source).unwrap();
-    let (text, report) = match judge(&bytes, &img, true, FREESPACE, &key).unwrap() {
+    let (text, report) = match judge(&source, &img, true, FREESPACE, &key).unwrap() {
         Judged::Seen(text, report) => (text, report),
         Judged::Crashed => panic!("the reference checker crashed on the recorded mutation"),
     };
@@ -709,8 +708,7 @@ fn lru_in_freespace_is_rejected_by_both_checkers() {
 
     let dir = common::ScratchDir::new("check-freespace-lru-key");
     let img = dir.join("kernel-1659510.img");
-    let bytes = std::fs::read(source).unwrap();
-    let (text, report) = match judge(&bytes, &img, true, FREESPACE, &key).unwrap() {
+    let (text, report) = match judge(&source, &img, true, FREESPACE, &key).unwrap() {
         Judged::Seen(text, report) => (text, report),
         Judged::Crashed => panic!("the reference checker crashed on the recorded mutation"),
     };
@@ -761,8 +759,7 @@ fn lru_in_xattrs_is_rejected_by_both_checkers() {
 
     let dir = common::ScratchDir::new("check-xattrs-lru-key");
     let img = dir.join("aged-1659510.img");
-    let bytes = std::fs::read(source).unwrap();
-    let (text, report) = match judge(&bytes, &img, true, XATTRS, &key).unwrap() {
+    let (text, report) = match judge(&source, &img, true, XATTRS, &key).unwrap() {
         Judged::Seen(text, report) => (text, report),
         Judged::Crashed => panic!("the reference checker crashed on the recorded mutation"),
     };
@@ -815,8 +812,7 @@ fn inode_v3_in_logged_ops_is_rejected_by_both_checkers() {
 
     let dir = common::ScratchDir::new("check-logged-ops-inode-v3");
     let img = dir.join("kernel-1659466.img");
-    let bytes = std::fs::read(source).unwrap();
-    let (text, report) = match judge(&bytes, &img, true, LOGGED_OPS, &key).unwrap() {
+    let (text, report) = match judge(&source, &img, true, LOGGED_OPS, &key).unwrap() {
         Judged::Seen(text, report) => (text, report),
         Judged::Crashed => panic!("the reference checker crashed on the recorded mutation"),
     };
@@ -868,8 +864,7 @@ fn a_short_logged_op_truncate_value_is_rejected_by_both_checkers() {
 
     let dir = common::ScratchDir::new("check-logged-ops-truncate-value-size");
     let img = dir.join("kernel-43591206493.img");
-    let bytes = std::fs::read(source).unwrap();
-    let (text, report) = match judge(&bytes, &img, true, LOGGED_OPS, &key).unwrap() {
+    let (text, report) = match judge(&source, &img, true, LOGGED_OPS, &key).unwrap() {
         Judged::Seen(text, report) => (text, report),
         Judged::Crashed => panic!("the reference checker crashed on the recorded mutation"),
     };

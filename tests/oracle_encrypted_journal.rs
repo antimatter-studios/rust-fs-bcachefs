@@ -58,9 +58,10 @@ fn entries(img: &Path) -> Vec<journal::Jset> {
 }
 
 /// The checksum type in the flags of the jset at `sector` of `img`.
-fn csum_type(img: &[u8], sector: u64) -> u32 {
-    let at = sector as usize * 512 + 36;
-    u32::from_le_bytes(img[at..at + 4].try_into().unwrap()) & 0xf
+fn csum_type(img: &FileDevice, sector: u64) -> u32 {
+    let mut flags = [0u8; 4];
+    fs_core::BlockRead::read_at(img, sector * 512 + 36, &mut flags).unwrap();
+    u32::from_le_bytes(flags) & 0xf
 }
 
 /// Every entry the reference lists is encrypted: its checksum is the
@@ -69,7 +70,7 @@ fn csum_type(img: &[u8], sector: u64) -> u32 {
 /// clear.
 #[test]
 fn every_listed_entry_is_encrypted() {
-    let img = std::fs::read(common::fixture(IMG)).unwrap();
+    let img = FileDevice::open(common::fixture(IMG)).unwrap();
     for (seq, _, _, _, sector) in reference_headers() {
         assert_eq!(
             csum_type(&img, sector),
@@ -175,12 +176,10 @@ fn an_encrypted_entry_whose_mac_does_not_verify_is_not_read() {
     for h in [body, mac] {
         assert!(clean.iter().any(|j| j.seq == h.0), "entry {} unread", h.0);
     }
-    for (h, at, what) in [(body, 100usize, "its encrypted body"), (mac, 3, "its MAC")] {
+    for (h, at, what) in [(body, 100u64, "its encrypted body"), (mac, 3, "its MAC")] {
         let dir = ScratchDir::new("encrypted-journal-mac");
         let path = dir.copy_fixture(IMG);
-        let mut img = std::fs::read(&path).unwrap();
-        img[h.4 as usize * 512 + at] ^= 0x20;
-        common::plant::write_sparse(&img, &path);
+        common::ImageFile::open(&path).xor(h.4 * 512 + at, 0x20);
         assert!(
             !entries(&path).iter().any(|j| j.seq == h.0),
             "entry {} read with a byte of {what} changed",

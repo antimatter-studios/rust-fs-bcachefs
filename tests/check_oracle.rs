@@ -721,7 +721,7 @@ fn assert_seen_by_reference(dir: &ScratchDir) {
 /// A damaged copy of the fixture in a private scratch directory, removed
 /// when the returned image is dropped, which the reference tools' chroot
 /// sees at the same path.
-fn damaged(name: &str, damage: impl FnOnce(&mut Vec<u8>, u64)) -> ScratchImage {
+fn damaged(name: &str, damage: impl FnOnce(&common::ImageFile, u64)) -> ScratchImage {
     assert!(
         Path::new("/usr/local/bin/bcachefs-ref").exists(),
         "the reference checker is not here: this runs inside the harness guest (`chore test:vm`)"
@@ -745,12 +745,11 @@ fn damaged(name: &str, damage: impl FnOnce(&mut Vec<u8>, u64)) -> ScratchImage {
     )
     .unwrap();
     let node = NodePtr::from_key(&k).unwrap().ptrs[0].offset * 512;
-    let mut b = std::fs::read(&src).unwrap();
-    damage(&mut b, node);
     let dir = ScratchDir::new("check-oracle");
     assert_seen_by_reference(&dir);
     let file = format!("{name}.img");
-    common::plant::write_sparse(&b, &dir.join(&file));
+    common::copy_sparse(&src, dir.join(&file));
+    damage(&common::ImageFile::open(dir.join(&file)), node);
     dir.into_image(file)
 }
 
@@ -1974,15 +1973,15 @@ fn both_checkers_agree_when_superblock_bucket_sizes_differ() {
 #[test]
 fn where_the_reference_finds_damage_this_checker_does_too() {
     let cases = [
-        damaged("node-header", |b, node| b[(node + 40) as usize] ^= 0xff),
+        damaged("node-header", |b, node| b.xor(node + 40, 0xff)),
         damaged("node-first-bset", |b, node| {
             // Find the first bset that holds keys and damage its first key.
-            let at = node as usize;
+            let at = node;
             let mut off = 512;
-            while u16::from_le_bytes([b[at + off + 16 + 22], b[at + off + 16 + 23]]) == 0 {
+            while u16::from_le_bytes(b.read(at + off + 16 + 22, 2).try_into().unwrap()) == 0 {
                 off += 512;
             }
-            b[at + off + 16 + 24 + 8] ^= 0xff;
+            b.xor(at + off + 16 + 24 + 8, 0xff);
         }),
     ];
     for img in &cases {
