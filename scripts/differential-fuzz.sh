@@ -71,7 +71,7 @@ cleanup() {
 }
 trap cleanup EXIT
 echo "differential: installing the reference tools $REF_VERSION in a Debian 13 container"
-docker run -d --name "$ctr" --memory 6g -v "$out:/work" debian:trixie sleep infinity >/dev/null
+docker run -d --security-opt seccomp=unconfined --name "$ctr" --memory 6g -v "$out:/work" debian:trixie sleep infinity >/dev/null
 bash scripts/differential-reference-install.sh "$ctr" "$REF_VERSION" "$out/reference-install.log" || exit 1
 
 # DIFFERENTIAL_KEEP names cases (space-separated) whose patch, mutation and
