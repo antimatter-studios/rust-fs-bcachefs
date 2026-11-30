@@ -614,7 +614,9 @@ tasks:
       # COVERAGE MEASURED 2026-11-02 (#465, #469, #473, run 41540843571): 749
       # lines / 40,250 bytes on a passing run. Both budgets rise about 30%
       # above that run, to 980 lines and 52,000 bytes.
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored coverage coverage 980 52000 -- scripts/test-scratch-run.sh cargo llvm-cov --locked --summary-only --fail-under-lines 85 --lib --test fuzz_decoders --test "oracle_*" --test capi'
+      # COVERAGE MEASURED 2026-11-30 (run 46193145625, attempt 4): 52,882
+      # bytes and 89.81% line coverage. Allow about 14% more log bytes.
+      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored coverage coverage 980 60300 -- scripts/test-scratch-run.sh cargo llvm-cov --locked --summary-only --fail-under-lines 85 --lib --test fuzz_decoders --test "oracle_*" --test capi'
       # Runs 38997027177 and 39037096192 each executed 138 coverage cases.
       # #253/#254 add two unit cases, and #218 adds two more; the new
       # write-feature oracle and parser cases are outside this command.

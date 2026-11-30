@@ -550,7 +550,10 @@ jobs:
       runner: ${{ steps.pick.outputs.runner }}
     steps:
       - id: pick
-        run: runner-gate pick linux-x64-kvm
+        # The Ryzen pool can fall below the harness's boot requirement
+        # (6,528 MiB available for the 4 GiB guest and host reserve).
+        # GitHub-hosted Ubuntu also provides KVM, as used by the fixtures job.
+        run: echo 'runner=ubuntu-latest' >> "$GITHUB_OUTPUT"
 
   # The whole suite compiled and run INSIDE the harness guest: the path a
   # Mac takes for the Linux tests. No Rust on the runner; the guest installs
