@@ -3,7 +3,7 @@
 //! whole file; the whole-file read is itself compared with the reference's
 //! SHA-256 in `tests/oracle_fs.rs`, so this ties the windows to the oracle.
 
-mod common;
+use crate::common;
 
 use common::{fixture, manifest, SETS};
 use fs_bcachefs::Filesystem;

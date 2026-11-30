@@ -4,9 +4,7 @@
 //! itself, in the guest.
 #![cfg(feature = "write")]
 
-mod common;
-#[path = "common/replicas_accounting.rs"]
-mod replicas_accounting;
+use crate::common::replicas_accounting;
 
 use fs_bcachefs::check::check;
 use fs_core::FileDevice;

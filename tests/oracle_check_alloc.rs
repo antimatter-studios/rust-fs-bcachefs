@@ -21,13 +21,10 @@
 //!   (tests/common/freespace.rs).
 #![cfg(feature = "write")]
 
-#[path = "common/backpointer.rs"]
-mod backpointer;
-#[path = "common/bucket_counters.rs"]
-mod bucket_counters;
-mod common;
-#[path = "common/freespace.rs"]
-mod freespace;
+use crate::common;
+use crate::common::backpointer;
+use crate::common::bucket_counters;
+use crate::common::freespace;
 
 use common::fixture;
 use fs_bcachefs::bkey::{key_type, Bkey, Bpos};

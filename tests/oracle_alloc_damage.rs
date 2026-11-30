@@ -7,7 +7,7 @@
 //! `default`'s alloc root is flipped without recomputing its checksum, and
 //! every file must still read as the reference recorded it.
 
-mod common;
+use crate::common;
 
 use common::{fixture, manifest};
 use fs_bcachefs::bkey::{self, BkeyFormat};

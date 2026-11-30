@@ -3,9 +3,7 @@
 //! checker itself, in the guest.
 #![cfg(feature = "write")]
 
-mod common;
-#[path = "common/nr_inodes.rs"]
-mod nr_inodes;
+use crate::common::nr_inodes;
 
 use fs_bcachefs::check::check;
 use fs_core::FileDevice;

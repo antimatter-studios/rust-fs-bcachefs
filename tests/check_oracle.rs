@@ -3,37 +3,26 @@
 //! it fails naming that. Nothing skips. Wherever the reference finds a
 //! problem, this crate's checker must find one too.
 
+use crate::common;
 #[cfg(feature = "write")]
-#[path = "common/alloc_v4.rs"]
-mod alloc_v4;
+use crate::common::alloc_v4;
 #[cfg(feature = "write")]
-#[path = "common/backpointer.rs"]
-mod backpointer;
+use crate::common::backpointer;
 #[cfg(feature = "write")]
-#[path = "common/bucket_counters.rs"]
-mod bucket_counters;
-mod common;
+use crate::common::bucket_counters;
 #[cfg(feature = "write")]
-#[path = "common/freespace.rs"]
-mod freespace;
-#[path = "common/journal_length.rs"]
-mod journal_length;
+use crate::common::freespace;
+use crate::common::journal_length;
 #[cfg(feature = "write")]
-#[path = "common/key_field_bytes.rs"]
-mod key_field_bytes;
+use crate::common::key_field_bytes;
 #[cfg(feature = "write")]
-#[path = "common/nr_inodes.rs"]
-mod nr_inodes;
+use crate::common::nr_inodes;
 #[cfg(feature = "write")]
-#[path = "common/replicas_accounting.rs"]
-mod replicas_accounting;
+use crate::common::replicas_accounting;
 #[cfg(feature = "write")]
-#[path = "common/subvolume_states.rs"]
-mod subvolume_states;
-#[path = "common/superblock_copy.rs"]
-mod superblock_copy;
-#[path = "common/superblock_field.rs"]
-mod superblock_field;
+use crate::common::subvolume_states;
+use crate::common::superblock_copy;
+use crate::common::superblock_field;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

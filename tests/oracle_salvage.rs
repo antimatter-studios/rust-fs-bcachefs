@@ -2,7 +2,7 @@
 //! formatter was fed and the reference lister's view of the same images,
 //! and on copies this test damages so that the strict reader refuses them.
 
-mod common;
+use crate::common;
 
 use common::{fixture, manifest, read_text, SETS};
 use fs_bcachefs::btree::btree_id;

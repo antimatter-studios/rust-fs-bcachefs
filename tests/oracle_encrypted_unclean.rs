@@ -10,7 +10,7 @@
 //! (#338) and the replay (#339) built on it cannot pass on an image that
 //! never exercises them.
 
-mod common;
+use crate::common;
 
 use common::{fixture, fixtures_dir, read_text};
 use fs_bcachefs::superblock::Superblock;

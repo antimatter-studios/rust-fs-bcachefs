@@ -4,7 +4,7 @@
 //! read, and its flags checked against `btree::flags_id_and_level`; a
 //! mismatch prints every distinct `(btree id, level, flags)` seen.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 

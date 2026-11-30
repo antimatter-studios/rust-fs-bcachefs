@@ -14,7 +14,7 @@
 //! key type are judged; the rule is not carried to a pair nobody observed.
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use common::fixture;
 use fs_bcachefs::bkey::{key_type, Bkey};

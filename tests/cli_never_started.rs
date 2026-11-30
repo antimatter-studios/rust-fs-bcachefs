@@ -7,9 +7,8 @@
 //!
 //! No tool, no fixture, no VM: the unit tier, built with `--features cli`.
 
-mod common;
-#[path = "common/never_started.rs"]
-mod never_started;
+use crate::common;
+use crate::common::never_started;
 
 use std::io::{Seek, SeekFrom, Write};
 use std::process::{Command, Output};

@@ -6,7 +6,7 @@
 //! writer's raw `insert` makes the extent on a fixture copy.
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use common::fixture;
 use fs_bcachefs::bkey::{key_type, Bkey};

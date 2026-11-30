@@ -15,7 +15,7 @@
 //! implementation also reads from the image, and an extent whose MAC does
 //! not verify must be refused.
 
-mod common;
+use crate::common;
 
 use common::{fixture, fixtures_dir, manifest, read_text, ScratchDir};
 use fs_bcachefs::bkey::{self, BkeyFormat};

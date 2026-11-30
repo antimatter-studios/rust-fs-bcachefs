@@ -1,4 +1,4 @@
-use crate::common::{copy_sparse, fixture, ScratchDir, ScratchImage};
+use super::{copy_sparse, fixture, ScratchDir, ScratchImage};
 use fs_bcachefs::bkey::Bpos;
 use fs_bcachefs::btree;
 use fs_bcachefs::superblock::Superblock;

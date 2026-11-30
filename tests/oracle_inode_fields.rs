@@ -6,7 +6,7 @@
 //! every dumped image is decoded here and compared, field by field, with
 //! the reference lister's `bi_<name>=value` lines.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

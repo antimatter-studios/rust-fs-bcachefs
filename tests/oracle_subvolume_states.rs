@@ -1,8 +1,6 @@
 #![cfg(feature = "write")]
 
-mod common;
-#[path = "common/subvolume_states.rs"]
-mod subvolume_states;
+use crate::common::subvolume_states;
 
 use fs_bcachefs::check::{check, Report};
 use fs_core::FileDevice;
