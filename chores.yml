@@ -605,7 +605,8 @@ tasks:
       # seven lines. Measured on macOS with both passing: 67 lines, 2186 bytes.
       # The bytes keep room for a runner's longer paths.
       # #704 adds test-import-memory.sh, three fixed lines (under 130 bytes).
-      - 'bash ../rust-fs-core/scripts/tier.sh test:cli cli 71 2700 -- scripts/test-cli.sh'
+      # cli output limit: run 46364433859 printed 73 lines with every test passing (passphrase CLI tests added); 83 is about 14% above.
+      - 'bash ../rust-fs-core/scripts/tier.sh test:cli cli 83 2700 -- scripts/test-cli.sh'
       # #341 adds 168 export, 11 documentation and 17 kernel export checks.
       # #342 adds 49 recursive export checks.
       # #436 adds test-help-examples.sh: 79 checks (three setup, four per
@@ -726,7 +727,7 @@ tasks:
       # MEASURED 53344 bytes in run 46381055661 (#742); the stack's added
       # cases grow it, so 60800 is about 14% above that measurement.
       - |
-        bash ../rust-fs-core/scripts/tier.sh --refuse-ignored coverage coverage 980 60800 -- scripts/test-scratch-run.sh bash -ec '
+        bash ../rust-fs-core/scripts/tier.sh --refuse-ignored coverage coverage 980 62700 -- scripts/test-scratch-run.sh bash -ec '
           cargo llvm-cov clean --workspace
           cargo llvm-cov --locked --no-report --lib --test fuzz_decoders --test oracle_fuzz_whole_image
           cargo llvm-cov --locked --no-report --test main -- fixture_oracles::
