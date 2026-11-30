@@ -11,7 +11,7 @@
 //! emptied, their backpointers go, and this checker stays clean.
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use common::ScratchDir;
 use fs_bcachefs::bkey::{key_type, Bkey};

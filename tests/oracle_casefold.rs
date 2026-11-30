@@ -12,7 +12,7 @@
 //! never exercises the layout. The reference mount finds `HELLO.txt` as
 //! `Hello.TXT` in such a directory (casefold.txt), and so must this reader.
 
-mod common;
+use crate::common;
 
 use common::{fixture, manifest, read_text, Entry};
 use fs_bcachefs::check::check;

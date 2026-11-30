@@ -3,7 +3,7 @@
 //! damages itself: a damaged structure must stay evidence, with the damage
 //! named, where the strict reader refuses it.
 
-mod common;
+use crate::common;
 
 use common::{fixture, read_text, super_report, SETS};
 use fs_bcachefs::bkey::{key_type, Bpos};

@@ -4,7 +4,7 @@
 //! compiling as C. Checked against the aged fixture's manifest, which the
 //! reference implementation's mount recorded.
 
-mod common;
+use crate::common;
 
 use std::ffi::{CStr, CString};
 

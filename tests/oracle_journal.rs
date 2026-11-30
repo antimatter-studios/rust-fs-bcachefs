@@ -3,7 +3,7 @@
 //! unmounted image read through a replay of it, compared with what the
 //! reference sees after its own replay.
 
-mod common;
+use crate::common;
 
 use common::{fixture, read_text};
 use fs_bcachefs::journal;

@@ -1,7 +1,6 @@
 //! Black-box verdicts retained in data/journal-length-262-reference.txt.
-mod common;
-#[path = "common/journal_length.rs"]
-mod journal_length;
+use crate::common;
+use crate::common::journal_length;
 
 use fs_bcachefs::check::check;
 use fs_core::FileDevice;

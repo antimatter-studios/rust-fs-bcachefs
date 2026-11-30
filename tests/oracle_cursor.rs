@@ -2,7 +2,7 @@
 //! their path, not whole btrees. Measured with fs_core's CountingDevice on
 //! the `large` fixture, whose inodes btree is 60-odd leaves wide.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

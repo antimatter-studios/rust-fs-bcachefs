@@ -6,7 +6,7 @@
 //! honouring one of them this turns red at once, with the lister's view of
 //! the image beside it as the observation to build the reader from.
 
-mod common;
+use crate::common;
 
 use common::{fixture, read_text};
 use fs_bcachefs::{Error, Filesystem};

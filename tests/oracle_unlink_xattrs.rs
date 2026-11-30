@@ -5,7 +5,7 @@
 //! keys are looked for directly: none may be left at the removed inode.
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use common::fixture;
 use fs_bcachefs::bkey::Bkey;

@@ -1,8 +1,7 @@
 #![cfg(feature = "write")]
 
-#[path = "common/alloc_v4.rs"]
-mod alloc_v4;
-mod common;
+use crate::common;
+use crate::common::alloc_v4;
 
 use fs_bcachefs::check::check;
 use fs_core::FileDevice;

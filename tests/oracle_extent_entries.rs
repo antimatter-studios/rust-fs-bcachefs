@@ -19,7 +19,7 @@
 //! a formatter that stops making one fails here rather than passing on
 //! images that never exercise the decoder.
 
-mod common;
+use crate::common;
 
 use common::{fixture, manifest, read_text};
 use fs_bcachefs::check::check;

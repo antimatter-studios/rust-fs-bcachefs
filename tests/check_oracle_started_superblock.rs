@@ -6,11 +6,9 @@
 //! must this checker. A crash, a hang or an internal fault of the reference
 //! stays private: it fails with no output.
 
-mod common;
-#[path = "common/never_started.rs"]
-mod never_started;
-#[path = "common/started_superblock.rs"]
-mod started_superblock;
+use crate::common;
+use crate::common::never_started;
+use crate::common::started_superblock;
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;

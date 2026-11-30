@@ -8,10 +8,8 @@
 
 #![cfg(feature = "write")]
 
-mod common;
-#[path = "common/key_field_bytes.rs"]
-#[allow(dead_code)]
-mod key_field_bytes;
+use crate::common;
+use crate::common::key_field_bytes;
 
 use std::path::Path;
 

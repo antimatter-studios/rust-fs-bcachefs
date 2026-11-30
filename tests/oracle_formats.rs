@@ -4,7 +4,7 @@
 //! whole number of bytes: the reference rounds a field's width up to bytes,
 //! so a format with a width such as 13 bits is not one it writes.
 
-mod common;
+use crate::common;
 
 use common::fixture;
 use fs_bcachefs::bkey::{self, BkeyFormat};

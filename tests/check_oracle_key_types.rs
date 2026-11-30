@@ -28,7 +28,7 @@
 //! (docs/oracle-reference-failures.md).
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};

@@ -4,7 +4,7 @@
 //! was fed: each one's bytes are checked against the manifest's SHA-256
 //! before they are handed to the helper as expected contents.
 
-mod common;
+use crate::common;
 
 use common::{fixture, manifest};
 use fs_bcachefs::bkey::key_type;

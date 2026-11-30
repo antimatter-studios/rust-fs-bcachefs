@@ -4,7 +4,7 @@
 //! reads every file, hashing each name with crc32c (`inode::name_hash`).
 //! The inode's hash type number for crc32c is recorded here as it is seen.
 
-mod common;
+use crate::common;
 
 use common::{fixture, manifest, read_text};
 use fs_bcachefs::check;

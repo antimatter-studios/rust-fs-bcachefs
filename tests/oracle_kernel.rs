@@ -7,7 +7,7 @@
 //! Here that image is read back and compared with what the kernel's own
 //! mount reported, entry by entry.
 
-mod common;
+use crate::common;
 
 use common::{fixture, manifest, read_text};
 use fs_bcachefs::Filesystem;

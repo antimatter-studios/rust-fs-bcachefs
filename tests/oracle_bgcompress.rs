@@ -3,7 +3,7 @@
 //! names the entry kind this reader does not decode and the lister's line
 //! for it is the observation to decode it from (#52).
 
-mod common;
+use crate::common;
 
 use common::{fixture, manifest, read_text};
 use fs_bcachefs::{Error, Filesystem};
