@@ -658,6 +658,11 @@ all eight fixture sets.
   `[21 * 8, version, 0, 0x1000_0000]` reproduces its stored 80-bit MAC:
   the offset counts sectors, each eight 64-byte ChaCha20 blocks, so the
   narrowed bytes keep the keystream they had in the original extent.
+  The fixture now syncs after the writable mount reads the manifest. In a
+  three local harness builds with reference tools 1.39.7 this preserved an
+  incompressible 43-sector entry with data offset 0 and nonce offset 21.
+  The reference mount's SHA-256 for `/random` matched the independently
+  regenerated source with its 4 KiB overwrite.
 - **The MAC** is Poly1305 over the extent's stored bytes (the ciphertext,
   all of its compressed size), keyed with the first 32 keystream bytes of
   its nonce with `0x8000_0000` XORed into word 3, as for a btree node. Its
