@@ -19,6 +19,7 @@ use fs_bcachefs::superblock::Superblock;
 use fs_bcachefs::{bkey, btree, Filesystem};
 use fs_core::FileDevice;
 use sha2::{Digest, Sha256};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 const COMPRESSED: &str = "encrypted-compressed";
@@ -211,7 +212,7 @@ fn an_unclean_encrypted_filesystem_reads_as_the_reference_replayed_it() {
 #[test]
 fn an_unclean_encrypted_filesystem_is_not_served_from_unauthenticated_entries() {
     let name = format!("{UNCLEAN}.img");
-    let sectors: Vec<usize> = read_text(&format!("{UNCLEAN}.journal-headers.txt"))
+    let sectors: Vec<u64> = read_text(&format!("{UNCLEAN}.journal-headers.txt"))
         .lines()
         .filter_map(|l| l.trim().strip_prefix("written at"))
         .map(|l| {
@@ -229,12 +230,23 @@ fn an_unclean_encrypted_filesystem_is_not_served_from_unauthenticated_entries() 
     );
     let dir = ScratchDir::new("encrypted-unclean-replay");
     let path = dir.copy_fixture(&name);
-    let mut img = std::fs::read(&path).unwrap();
-    for s in sectors {
-        // Byte 100 is inside the entry's encrypted body.
-        img[s * 512 + 100] ^= 0x20;
+    {
+        let mut image = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let mut byte = [0];
+        for sector in sectors {
+            // Byte 100 is inside the entry's encrypted body.
+            let offset = SeekFrom::Start(sector * 512 + 100);
+            image.seek(offset).unwrap();
+            image.read_exact(&mut byte).unwrap();
+            byte[0] ^= 0x20;
+            image.seek(offset).unwrap();
+            image.write_all(&byte).unwrap();
+        }
     }
-    common::plant::write_sparse(&img, &path);
     if let Ok(fs) = Filesystem::open(FileDevice::open(&path).unwrap()) {
         let got = fs.lookup("/unclean/file-7");
         assert!(got.is_err(), "served without its journal: inode {got:?}");

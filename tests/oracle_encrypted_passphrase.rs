@@ -66,8 +66,8 @@ fn the_passphrase_opens_every_file_with_the_reference_bytes() {
     use sha2::{Digest, Sha256};
 
     let open_device = || FileDevice::open(fixture("encrypted-passphrase.img")).unwrap();
-    let passphrase = std::fs::read(fixture("encrypted-passphrase.passphrase")).unwrap();
-    let fs = Filesystem::open_with_passphrase(open_device(), &passphrase)
+    let passphrase = read_text("encrypted-passphrase.passphrase");
+    let fs = Filesystem::open_with_passphrase(open_device(), passphrase.as_bytes())
         .unwrap_or_else(|e| panic!("recorded passphrase: {e}"));
     let mut files = 0;
     for e in manifest("encrypted")
@@ -111,8 +111,7 @@ fn the_c_abi_mounts_and_reads_the_sealed_image() {
 
     let image = fixture("encrypted-passphrase.img");
     let path = CString::new(image.as_os_str().as_bytes()).unwrap();
-    let passphrase =
-        CString::new(std::fs::read(fixture("encrypted-passphrase.passphrase")).unwrap()).unwrap();
+    let passphrase = CString::new(read_text("encrypted-passphrase.passphrase")).unwrap();
     unsafe {
         for (key, message) in [
             (std::ptr::null(), "passphrase is required"),
