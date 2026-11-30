@@ -1,7 +1,7 @@
 //! The scratch directory guard removes its copies on a normal return and
 //! while a panic unwinds, and removes nothing but its own path (#235).
 
-mod common;
+use crate::common;
 
 use common::ScratchDir;
 

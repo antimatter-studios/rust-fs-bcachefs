@@ -11,8 +11,7 @@
 #![cfg(feature = "write")]
 
 mod common;
-#[path = "common/writer_superblock.rs"]
-mod writer_superblock;
+use common::writer_superblock;
 
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};

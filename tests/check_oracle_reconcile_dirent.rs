@@ -2,7 +2,7 @@
 //! Runs only inside the harness guest, without the all-key-type matrix.
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use std::path::{Path, PathBuf};
 

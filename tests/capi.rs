@@ -1,6 +1,6 @@
 //! The C ABI over a real fixture (oracle tier), and its refusals.
 
-mod common;
+use crate::common;
 
 use std::ffi::{c_int, c_void, CString};
 

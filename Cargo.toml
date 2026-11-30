@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "rust-fs-bcachefs"
 version = "0.4.2"
 edition = "2021"
@@ -94,10 +95,30 @@ panic = "unwind"  # required for catch_unwind at the FFI boundary
 # whole-program LTO and single codegen unit used for shipped release builds.
 [profile.test]
 opt-level = 1
+debug = "line-tables-only"
 
 [profile.dev]
 opt-level = 1
 panic = "unwind"
+
+[[test]]
+name = "main"
+path = "tests/main.rs"
+
+# The decoder fuzz gate installs a process-wide panic hook.
+[[test]]
+name = "fuzz_decoders"
+path = "tests/fuzz_decoders.rs"
+
+# The whole-image fuzz gate also installs a process-wide capped allocator.
+[[test]]
+name = "oracle_fuzz_whole_image"
+path = "tests/oracle_fuzz_whole_image.rs"
+
+# The guest writer cases run serially because they share a mount point.
+[[test]]
+name = "write_oracle"
+path = "tests/write_oracle.rs"
 
 # Case default-74's stored and computed checksums hold only for fixtures
 # build of the differential-fixtures-1 release; differential.yml's pinned job runs it there.

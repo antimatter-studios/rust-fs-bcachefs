@@ -4,7 +4,7 @@
 //! the aged image still reads whole with the blacklist applied (its two
 //! live bsets sit exactly at the range's end).
 
-mod common;
+use crate::common;
 
 use common::{fixture, read_text, SETS};
 use fs_bcachefs::btree::{self, btree_id};

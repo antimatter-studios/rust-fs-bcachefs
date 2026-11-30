@@ -10,7 +10,7 @@
 
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 

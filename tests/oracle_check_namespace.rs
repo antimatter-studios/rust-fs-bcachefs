@@ -15,7 +15,7 @@
 //!   ("inode has BCH_INODE_has_access_acl set but no acl xattr", #772).
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use common::fixture;
 use fs_bcachefs::bkey::{key_type, Bkey, Bpos};

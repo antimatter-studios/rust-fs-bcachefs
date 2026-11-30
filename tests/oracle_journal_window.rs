@@ -9,7 +9,7 @@
 //! The damage: an entry's sub-entry claims more u64s than the entry holds,
 //! with the entry's checksum recomputed, so it is no torn write.
 
-mod common;
+use crate::common;
 
 use common::fixture;
 use fs_bcachefs::journal::{self, Jset};

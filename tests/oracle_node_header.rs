@@ -7,7 +7,7 @@
 //! node's checksum, and expects listing the root directory to be refused.
 #![allow(dead_code, unused_imports)]
 
-mod common;
+use crate::common;
 
 include!("../fuzz/shared/helpers.rs");
 

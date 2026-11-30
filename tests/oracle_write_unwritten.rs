@@ -7,7 +7,7 @@
 //! file: everything else must read back as it did.
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use common::fixture;
 use fs_bcachefs::bkey::key_type;

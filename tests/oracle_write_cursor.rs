@@ -2,7 +2,7 @@
 //! wrapping, and leaves the requested final name unpublished.
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use fs_bcachefs::bkey::Bkey;
 use fs_bcachefs::btree;

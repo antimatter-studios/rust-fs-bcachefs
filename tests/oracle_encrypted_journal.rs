@@ -9,7 +9,7 @@
 //! unsealed. `oracle_journal.rs` checks the same things of the plaintext
 //! journal of `aged-unclean.img`.
 
-mod common;
+use crate::common;
 
 use common::{read_text, ScratchDir};
 use fs_bcachefs::journal;
