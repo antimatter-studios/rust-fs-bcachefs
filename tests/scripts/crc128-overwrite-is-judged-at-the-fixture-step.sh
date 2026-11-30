@@ -129,7 +129,7 @@ done
 
 # The interpreter itself, not what PATH names: a version manager's shim (mise,
 # pyenv) looks python3 up on PATH again, finds the stand-in, and loops forever.
-FIXTURE_PYTHON="$(python3 -c 'import sys; print(sys.executable)')"
+FIXTURE_PYTHON="$(python3 -c 'import sys; print(sys.executable)')" || exit 1
 export FIXTURE_PYTHON
 status=0 output='' transcript='' case_dir=''
 # run_case NAME: the step over stand-ins, bounded. setsid and timeout come from
