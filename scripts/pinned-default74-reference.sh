@@ -146,7 +146,7 @@ cleanup() {
     rm -rf "$out/scratch"
 }
 trap cleanup EXIT
-docker run -d --name "$ctr" --memory 2g -v "$out:/work" debian:trixie sleep infinity >/dev/null ||
+docker run -d --security-opt seccomp=unconfined --name "$ctr" --memory 2g -v "$out:/work" debian:trixie sleep infinity >/dev/null ||
     fail "the reference container did not start"
 docker exec -e REF_VERSION="$REF_VERSION" "$ctr" bash -euc '
     export DEBIAN_FRONTEND=noninteractive
@@ -316,7 +316,7 @@ grep -qi 'fusemount' "$out/read/bcachefs-help.txt" ||
 docker commit "$ctr" "$ctr-image" >/dev/null || fail "the reference container was not committed for the read"
 rctr="$ctr-read"
 trap 'docker rm -f "$rctr" >/dev/null 2>&1 || true; docker rmi -f "$ctr-image" >/dev/null 2>&1 || true; cleanup' EXIT
-docker run -d --name "$rctr" --memory 2g --device /dev/fuse --cap-add SYS_ADMIN \
+docker run -d --security-opt seccomp=unconfined --name "$rctr" --memory 2g --device /dev/fuse --cap-add SYS_ADMIN \
     --security-opt apparmor:unconfined -v "$out:/work" "$ctr-image" sleep infinity >/dev/null ||
     fail "the reference read container did not start"
 docker exec "$rctr" bash -euc 'apt-get install -y -qq --no-install-recommends fuse3 >/dev/null' ||
