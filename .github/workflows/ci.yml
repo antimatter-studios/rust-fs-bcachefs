@@ -550,10 +550,7 @@ jobs:
       runner: ${{ steps.pick.outputs.runner }}
     steps:
       - id: pick
-        # The Ryzen pool can fall below the harness's boot requirement
-        # (6,528 MiB available for the 4 GiB guest and host reserve).
-        # GitHub-hosted Ubuntu also provides KVM, as used by the fixtures job.
-        run: echo 'runner=ubuntu-latest' >> "$GITHUB_OUTPUT"
+        run: runner-gate pick linux-x64-kvm
 
   # The whole suite compiled and run INSIDE the harness guest: the path a
   # Mac takes for the Linux tests. No Rust on the runner; the guest installs
@@ -563,6 +560,9 @@ jobs:
     needs: [fixtures, suite-in-vm-gate]
     runs-on: ${{ needs.suite-in-vm-gate.outputs.runner }}
     timeout-minutes: 240
+    env:
+      # Leave RAM for QEMU and the runner inside the 4 GiB job allocation.
+      FLTH_SHARED_MEMORY: 2G
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
