@@ -453,8 +453,8 @@ tasks:
     # 1394 lines / 75170 bytes, 610 executed, every test passed, which 72000
     # refused with exit 65. 80000 bytes leaves about 6% again; 1394 lines are
     # inside 1650, so the line budget stays.
-    # MEASURED 2026-11-29 (run 46217380941): the suite passed and printed
-    # 81,554 bytes. 93,000 bytes leaves about 14% above that measurement.
+    # MEASURED AGAIN in run 46381055661 (#742, 2026-11-30): 83827 bytes, every test
+    # passed, no errors, which 80000 refused. 95600 bytes is about 14% above it.
     timeout: 120m
     on_timeout:
       - cmd: '../fs-linux-test-harness/scripts/vm.sh down || ../fs-linux-test-harness/scripts/vm.sh destroy'
@@ -468,7 +468,7 @@ tasks:
         share="$(../fs-linux-test-harness/scripts/vm.sh share)"
         # A lost guest is named, and its console kept, by guest-session.sh (#504).
         FS_CORE_CALLER="$(pwd -P)" bash scripts/guest-session.sh \
-          bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:vm vm 1650 95000 -- \
+          bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:vm vm 1650 95600 -- \
           bash ../rust-fs-core/scripts/stage-siblings.sh "$share" rust-fs-core -- \
           ../fs-linux-test-harness/scripts/vm.sh guest-test
       # Run 38997027177 executed the full 304 cases; #253/#254 add six.
@@ -713,8 +713,15 @@ tasks:
       # above that run, to 980 lines and 52,000 bytes.
       # COVERAGE MEASURED 2026-11-30 (run 46193145625, attempt 4): 52,882
       # bytes and 89.81% line coverage. Allow about 14% more log bytes.
+      # The toolchain's own sources are not this crate's (run 47396717991):
+      # a runner whose Rust lives under /opt/tool-layers, outside the paths
+      # llvm-cov leaves out by default, listed std's thread_local/native/mod.rs,
+      # so the table lost its common src/ prefix and every row widened to 305
+      # characters, 57,381 bytes against the 52,000 then in force.
+      # MEASURED 53344 bytes in run 46381055661 (#742); the stack's added
+      # cases grow it, so 60800 is about 14% above that measurement.
       - |
-        bash ../rust-fs-core/scripts/tier.sh --refuse-ignored coverage coverage 980 60300 -- scripts/test-scratch-run.sh bash -ec '
+        bash ../rust-fs-core/scripts/tier.sh --refuse-ignored coverage coverage 980 60800 -- scripts/test-scratch-run.sh bash -ec '
           cargo llvm-cov clean --workspace
           cargo llvm-cov --locked --no-report --lib --test fuzz_decoders --test oracle_fuzz_whole_image
           cargo llvm-cov --locked --no-report --test main -- fixture_oracles::
