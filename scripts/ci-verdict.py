@@ -31,7 +31,7 @@ def with_gates(names):
 ALL = with_gates(BASE)
 
 
-def verdict(needs, event, reproducer, code):
+def verdict(needs, event, reproducer, code, title=""):
     if set(needs) != ALL:
         return ["dependency set differs from the declared CI contract"]
     if event == "workflow_dispatch" and reproducer != "full":
@@ -47,6 +47,8 @@ def verdict(needs, event, reproducer, code):
             return ["change classification must explicitly be true or false"]
         if event == "workflow_dispatch" and code != "true":
             return ["full dispatch must run every full tier"]
+        if event == "pull_request" and title.lower().startswith("red:") and code != "true":
+            return ["a red: pull request must run every full tier"]
         required = with_gates(QUICK | (FULL if code == "true" else set()))
     errors = []
     for name in sorted(ALL):
@@ -118,7 +120,11 @@ def main():
     for name, body in sorted(needs.items()):
         print(f"{name}: {body.get('result')}")
     errors = verdict(
-        needs, os.environ["EVENT"], os.environ["REPRODUCER"], os.environ["CODE"]
+        needs,
+        os.environ["EVENT"],
+        os.environ["REPRODUCER"],
+        os.environ["CODE"],
+        os.environ["TITLE"],
     )
     for error in errors:
         print(f"::error::{error}")
