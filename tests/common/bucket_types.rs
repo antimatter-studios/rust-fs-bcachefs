@@ -2,7 +2,7 @@
 //! agree, or that have no alloc key at all (#576): the cases the host and
 //! the guest both judge.
 
-use super::common::{fixture, plant::write_sparse, ScratchDir, ScratchImage};
+use super::common::{copy_sparse, fixture, ScratchDir, ScratchImage};
 use fs_bcachefs::bkey::{key_type, Bkey};
 use fs_bcachefs::btree::{self, btree_id};
 use fs_bcachefs::superblock::Superblock;
@@ -28,7 +28,7 @@ fn plant(set: &str, data_type: u8, name: &str, to: Option<(u8, &str)>) -> Plante
     let source = fixture(&format!("{set}.img"));
     let what = to.map_or("missing", |(_, other)| other);
     let image = ScratchDir::new("bucket-types").into_image(format!("{name}-{what}.img"));
-    write_sparse(&std::fs::read(&source).unwrap(), &image);
+    copy_sparse(&source, &image);
     let device = FileDevice::open(&source).unwrap();
     let superblock = Superblock::read(&device).unwrap();
     let mut key: Bkey = btree::walk(&device, &superblock, btree_id::ALLOC)
