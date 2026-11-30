@@ -259,37 +259,31 @@ def bound_native_read(case, image, control_sha256, proof):
     return None
 
 
-def nonzero_chunks(path):
-    """The fixture's non-zero MiB chunks and its size: a copy writes these
-    and leaves the rest a hole."""
-    chunks = []
-    with open(path, "rb") as f:
+def lay(image, fixture, patch):
+    """Stream a sparse fixture copy and apply the patch without loading either image."""
+    with open(fixture, "rb") as src, open(image, "wb") as dest:
         at = 0
         while True:
-            b = f.read(len(ZERO))
-            if not b:
+            chunk = src.read(len(ZERO))
+            if not chunk:
                 break
-            if b != ZERO[: len(b)]:
-                chunks.append((at, b))
-            at += len(b)
-    return chunks, at
-
-
-def lay(image, chunks, size, patch):
-    with open(image, "wb") as f:
-        for at, b in chunks:
-            f.seek(at)
-            f.write(b)
-        f.truncate(size)
-        with open(patch, "rb") as p:
-            data = p.read()
-        i = 0
-        while i < len(data):
-            at, n = struct.unpack_from("<QI", data, i)
-            i += 12
-            f.seek(at)
-            f.write(data[i : i + n])
-            i += n
+            if chunk != ZERO[: len(chunk)]:
+                dest.seek(at)
+                dest.write(chunk)
+            at += len(chunk)
+        dest.truncate(at)
+        with open(patch, "rb") as source:
+            while header := source.read(12):
+                if len(header) != 12:
+                    raise ValueError("truncated patch header")
+                offset, remaining = struct.unpack("<QI", header)
+                dest.seek(offset)
+                while remaining:
+                    chunk = source.read(min(remaining, len(ZERO)))
+                    if not chunk:
+                        raise ValueError("truncated patch data")
+                    dest.write(chunk)
+                    remaining -= len(chunk)
 
 
 def crashed(status):
@@ -298,11 +292,11 @@ def crashed(status):
     return status == 124 or status >= 128 or status < 0
 
 
-def judge_one(case, out, chunks, size, args):
+def judge_one(case, out, fixture, args):
     cid = case["id"]
     scratch = os.path.join(out, "scratch", cid + ".img")
     patch = os.path.join(out, "patches", cid + ".patch")
-    lay(scratch, chunks, size, patch)
+    lay(scratch, fixture, patch)
     read_binding = native74.bind(
         case, os.path.join(args.fixtures, case["fixture"]), scratch, patch, args.version
     )
@@ -445,10 +439,10 @@ def judge(args):
                 if args.read_proof and fixture == READ_BINDING["fixture"]
                 else None
             )
-            chunks, size = nonzero_chunks(os.path.join(fixtures, fixture))
+            fixture_path = os.path.join(fixtures, fixture)
             for status in pool.map(
-                lambda c, chunks=chunks, size=size: judge_one(
-                    c, out, chunks, size, args
+                lambda c, fixture_path=fixture_path: judge_one(
+                    c, out, fixture_path, args
                 ),
                 group,
             ):
@@ -1022,7 +1016,7 @@ def main():
         "--container", help="run `bcachefs fsck -n` in this running container"
     )
     how.add_argument("--reference", help="a stand-in, given the image's path (tests)")
-    j.add_argument("--jobs", type=int, default=4)
+    j.add_argument("--jobs", type=int, default=1)
     j.add_argument("--timeout", type=int, default=60)
     j.add_argument("--read-evidence")
     j.add_argument("--version", default="(unknown version)")
