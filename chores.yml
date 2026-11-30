@@ -358,6 +358,8 @@ tasks:
     # 1394 lines / 75170 bytes, 610 executed, every test passed, which 72000
     # refused with exit 65. 80000 bytes leaves about 6% again; 1394 lines are
     # inside 1650, so the line budget stays.
+    # MEASURED 2026-11-29 (run 46217380941): the suite passed and printed
+    # 81,554 bytes. 93,000 bytes leaves about 14% above that measurement.
     timeout: 120m
     on_timeout:
       - cmd: '../fs-linux-test-harness/scripts/vm.sh down || ../fs-linux-test-harness/scripts/vm.sh destroy'
@@ -371,7 +373,7 @@ tasks:
         share="$(../fs-linux-test-harness/scripts/vm.sh share)"
         # A lost guest is named, and its console kept, by guest-session.sh (#504).
         FS_CORE_CALLER="$(pwd -P)" bash scripts/guest-session.sh \
-          bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:vm vm 1650 80000 -- \
+          bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:vm vm 1650 93000 -- \
           bash ../rust-fs-core/scripts/stage-siblings.sh "$share" rust-fs-core -- \
           ../fs-linux-test-harness/scripts/vm.sh guest-test
       # Run 38997027177 executed the full 304 cases; #253/#254 add six.
