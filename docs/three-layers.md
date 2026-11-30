@@ -20,8 +20,9 @@ Both shared opens refuse encrypted volumes and report whether the master
 key is sealed. They refuse multi-device volumes and report the device count.
 The probe recognizes the format independently of those open restrictions.
 The native `Filesystem::open` also refuses multi-device volumes. It reads
-supported uncompressed encrypted extents with an unsealed master key, and
-reports a passphrase-sealed key as unsupported.
+supported encrypted extents, including LZ4. For a sealed master key, use
+`Filesystem::open_with_passphrase`; opening without a passphrase reports
+that one is required.
 
 ## Primitive API
 
