@@ -5,7 +5,7 @@
 
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// How many runs of one image may reach the deadline before it has no verdict.
@@ -83,13 +83,66 @@ fn output_under(wrapper: &str, args: &[&str], image: &Path) -> Output {
         "the reference tools are required: run `chore test:vm`"
     );
     finished(|| {
-        Command::new("sh")
+        let mut child = Command::new("sh")
             .args(["-c", wrapper, "reference"])
             .args(args)
             .arg(image)
-            .output()
-            .expect("chore test:vm provides the reference tools")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("chore test:vm provides the reference tools");
+        let stdout = child.stdout.take().unwrap();
+        let stderr = child.stderr.take().unwrap();
+        let err = std::thread::spawn(move || bounded(stderr));
+        let stdout = bounded(stdout);
+        let stderr = err.join().unwrap();
+        let status = child.wait().unwrap();
+        Output {
+            status,
+            stdout,
+            stderr,
+        }
     })
+}
+
+/// How much of a stream [`bounded`] keeps from its start, and from its end.
+pub const KEPT_HEAD: usize = 8 << 20;
+pub const KEPT_TAIL: usize = 1 << 20;
+
+/// A stream as the tests read it, without holding all of it: a line that
+/// repeats the one before it is kept once, and past [`KEPT_HEAD`] bytes only
+/// the last [`KEPT_TAIL`] are kept. The reference can print one line tens of
+/// millions of times before it exits: `fsck -n` on a subvolume whose state is
+/// three bits from deleted printed "reconstructing subvol 1 with root inode
+/// 4096" 41,636,629 times, 1.87 GB, in the 2 GiB guest, and the whole capture
+/// had the guest kill the test binary (#767, run 46481718627).
+pub fn bounded(stream: impl std::io::Read) -> Vec<u8> {
+    use std::io::BufRead;
+    let mut reader = std::io::BufReader::new(stream);
+    let mut head = Vec::new();
+    let mut tail = std::collections::VecDeque::new();
+    let mut last = Vec::new();
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line).unwrap_or(0) == 0 {
+            break;
+        }
+        if line == last {
+            continue;
+        }
+        if head.len() + line.len() <= KEPT_HEAD {
+            head.extend_from_slice(&line);
+        } else {
+            tail.extend(line.iter().copied());
+            let over = tail.len().saturating_sub(KEPT_TAIL);
+            tail.drain(..over);
+        }
+        std::mem::swap(&mut last, &mut line);
+    }
+    head.extend(tail);
+    head
 }
 
 /// What two runs of the reference on one image can be compared by: the lines of
