@@ -39,6 +39,30 @@ with open(sys.argv[1], "wb") as f:
     f.truncate(3 << 20)
 PY
 
+# The copy handles multiple patch records, a final partial MiB and bad patches.
+python3 - "$PY" "$tmp" <<'PYTEST' || fail "streaming sparse copy or patch handling failed"
+import importlib.util, pathlib, struct, sys
+spec = importlib.util.spec_from_file_location("differential", sys.argv[1])
+d = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(d)
+root = pathlib.Path(sys.argv[2])
+fixture = root / "partial.img"
+fixture.write_bytes(b"A" + bytes((1 << 20) + 7) + b"Z")
+patch = root / "patch"
+patch.write_bytes(struct.pack("<QI", 0, 1) + b"B" + struct.pack("<QI", (1 << 20) + 8, 1) + b"Y")
+d.lay(root / "copy.img", fixture, patch)
+expected = b"B" + bytes((1 << 20) + 7) + b"Y"
+assert (root / "copy.img").read_bytes() == expected
+for bad in (b"short", struct.pack("<QI", 0, 2) + b"x"):
+    patch.write_bytes(bad)
+    try:
+        d.lay(root / "copy.img", fixture, patch)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("truncated patch accepted")
+PYTEST
+
 # The reference's own lines on a clean image, as a fixture's fsck.txt has them.
 cat >"$tmp/clean.txt" <<'EOF'
 Running userspace offline fsck
