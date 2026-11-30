@@ -69,10 +69,7 @@ fn the_exact_reconcile_dirent_verdict_matches_the_reference() {
     // The run's scratch root: the reference tools' chroot sees it.
     let scratch = common::ScratchDir::new("check-oracle-reconcile-dirent");
     let img = Case(scratch.join("targeted.img"));
-    common::plant::write_sparse(
-        &std::fs::read(common::fixture("default.img")).unwrap(),
-        &img.0,
-    );
+    common::copy_sparse(common::fixture("default.img"), &img.0);
 
     let (ok, baseline) = reference(&img.0, &["fsck", "-n"]);
     assert!(
