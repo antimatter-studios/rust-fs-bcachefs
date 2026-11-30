@@ -575,7 +575,8 @@ tasks:
       # seven lines. Measured on macOS with both passing: 67 lines, 2186 bytes.
       # The bytes keep room for a runner's longer paths.
       # #704 adds test-import-memory.sh, three fixed lines (under 130 bytes).
-      - 'bash ../rust-fs-core/scripts/tier.sh test:cli cli 71 2700 -- scripts/test-cli.sh'
+      # cli output limit: run 46364433859 printed 73 lines with every test passing (passphrase CLI tests added); 83 is about 14% above.
+      - 'bash ../rust-fs-core/scripts/tier.sh test:cli cli 83 2700 -- scripts/test-cli.sh'
       # #341 adds 168 export, 11 documentation and 17 kernel export checks.
       # #342 adds 49 recursive export checks.
       # #436 adds test-help-examples.sh: 79 checks (three setup, four per
@@ -693,8 +694,9 @@ tasks:
       # llvm-cov leaves out by default, listed std's thread_local/native/mod.rs,
       # so the table lost its common src/ prefix and every row widened to 305
       # characters, 57,381 bytes against the 52,000 then in force.
-      # MEASURED 53344 bytes in run 46381055661 (#742); 60800 is about 14% above.
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored coverage coverage 980 60800 -- scripts/test-scratch-run.sh cargo llvm-cov --locked --summary-only --fail-under-lines 85 --ignore-filename-regex "/rustlib/src/rust/library/" --lib --test fuzz_decoders --test "oracle_*" --test capi'
+      # MEASURED 53344 bytes in run 46381055661 (#742); 60,800 is about 14% above.
+      # coverage output limit: run 46364433859 printed 54,982 bytes with every test passing (encrypted-read tests added); 62,700 is about 14% above.
+      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored coverage coverage 980 62700 -- scripts/test-scratch-run.sh cargo llvm-cov --locked --summary-only --fail-under-lines 85 --ignore-filename-regex "/rustlib/src/rust/library/" --lib --test fuzz_decoders --test "oracle_*" --test capi'
       # Runs 38997027177 and 39037096192 each executed 138 coverage cases.
       # #253/#254 add two unit cases, and #218 adds two more; the new
       # write-feature oracle and parser cases are outside this command.
