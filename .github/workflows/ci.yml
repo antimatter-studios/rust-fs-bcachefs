@@ -307,6 +307,8 @@ jobs:
   # limit leaves 10m for packing and upload; #94's runs hung until 90m.
   fixtures:
     name: fixtures (kept, or built in the harness VM, x86_64 KVM)
+    env:
+      FLTH_SHARED_MEMORY: 2G
     needs: [changes, fixtures-gate]
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ needs.fixtures-gate.outputs.runner }}

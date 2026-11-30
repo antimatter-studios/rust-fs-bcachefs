@@ -13,7 +13,7 @@
 # reference module for it with DKMS (apt.bcachefs.org, pinned to the tools'
 # version; its source is built in the container and never leaves it, S10 in
 # docs/clean-room.md), and formats the image with the packaged reference
-# formatter. The kernel, the module and what it needs, a static busybox, the
+# formatter inside the guest. The kernel, the module and what it needs, a static busybox, the
 # deterministic tree (scripts/fixture-tree.py) and kernel-oracle-init.sh go
 # into an initramfs; QEMU boots it under KVM with the image as a virtio disk.
 # The init loads the module, mounts the image, writes the tree, a hard
@@ -44,16 +44,10 @@ record() { echo "$1: $2" >>"$OUT/kernel.txt"; }
 # shellcheck source=scripts/kernel-oracle-boot.sh
 source "$here/scripts/kernel-oracle-boot.sh"
 
-# EVERY CALL AFTER THE BOOTS HAS A LIMIT (#500). Two fixtures jobs stopped a
-# hung first boot at its limit, then printed nothing until the job's own limit
-# cancelled them, with a docker process still running. Green run 41579678461
-# took 9.5 s for the judge boot and all 15 reference tool calls together, so 60 s
-# is far past a working call. Once a call is stopped the rest are not run, which
-# is also what keeps the limits inside the job's: a daemon that has stopped
-# answering would otherwise cost every call its limit. The worst case after a
-# hung boot is 315 s for the boot, 75 s for the call and 45 s each to remove its
-# container and the image: 8 minutes. The slowest job measured reaches the boots
-# about 33 minutes in, of its 45 (ci.yml).
+# Every boot, writer call and guest reference tool call has a limit (#500).
+# Green run 41579678461 took 9.5 s for the judge boot and the reference tools
+# together; a stopped call prevents later calls, and the judge boot has its own
+# 120 s limit even if a guest tool cannot be killed.
 # The module build took about 100 s in green run 41579678461 (#502), mostly
 # network and DKMS. A 300 s limit leaves three times that measurement.
 BUILD_LIMIT="${KERNEL_ORACLE_BUILD_LIMIT:-300}"
@@ -85,47 +79,20 @@ build_step() {
     return "$status"
 }
 
-# reference_tool KEY OUTPUT ARGS... runs the reference tool in its container and
-# returns the tool's status. A call that gave no answer is recorded under KEY
-# and returns 124. Stopping the docker client does not stop the container, whose
-# first process ignores SIGTERM unless it installs a handler, so the container is
-# removed by name.
-reference_tool() {
-    local key="$1" output="$2" status=0
-    shift 2
-    if [ -n "$stopped" ]; then
-        record "$key" "$NOT_RUN"
-        return 124
-    fi
-    timeout -k "$KILL_AFTER" "$TOOL_LIMIT" docker run --rm --name "$TOOL_CONTAINER" \
-        -v "$work:/work" rust-fs-bcachefs-ko:tools \
-        bcachefs "$@" >"$output" 2>&1 || status=$?
-    case "$status" in
-        124 | 137)
-            stopped="the reference tool's $1 ($key)"
-            record "$key" "$STOPPED"
-            timeout -k "$KILL_AFTER" "$CLEANUP_LIMIT" docker rm -f "$TOOL_CONTAINER" \
-                >/dev/null 2>&1 || true
-            return 124
-            ;;
-    esac
-    return "$status"
-}
-
-# judge_image KEY IMAGE: the reference checker's verdict on IMAGE, in KEY.
-judge_image() {
-    local status=0
-    reference_tool "$1" "$OUT/$2.fsck.txt" fsck -n "/work/$2.img" || status=$?
-    case "$status" in
-        0) record "$1" clean ;;
-        124) ;;
-        *) record "$1" "errors ($2.fsck.txt)" ;;
-    esac
-}
-
 # list_btree BTREE IMAGE: the reference lister's view of BTREE in IMAGE.
 list_btree() {
-    reference_tool "$2.$1" "$OUT/$2.$1.txt" list -b "$1" "/work/$2.img" || true
+    local tree="$1" image="$2" status
+    status="$(sed -n "s/\r$//; s/^.*ORACLE L $image $tree //p" "$work/judge.log" 2>/dev/null | tail -n 1)"
+    case "$status" in
+        124|137) stopped="the reference lister's list ($image.$tree)"; record "$image.$tree" "$STOPPED" ;;
+        not-run) record "$image.$tree" "$NOT_RUN" ;;
+        '') record "$image.$tree" "not run: the judge guest did not report a result" ;;
+        *) awk -v start="ORACLE L $image $tree $status" '
+            index($0, start) { copying=1; next }
+            /ORACLE L end/ { copying=0 }
+            copying { sub(/^.*ORACLE D /, ""); sub(/\r$/, ""); print }
+        ' "$work/judge.log" | base64 -d >"$OUT/$image.$tree.txt" ;;
+    esac
 }
 
 # write_file KEY PATH: this crate's writer puts written.txt at PATH. It runs on
@@ -228,29 +195,15 @@ build_step build-run "$BUILD_LIMIT" - \
     # The option commands as the reference tool describes them (#81).
     { bcachefs set-file-option --help; bcachefs get-file-option --help; } \
         >/work/options-help.txt 2>&1 || true
-    truncate -s 64M /work/kernel.img
-    bcachefs format -q /work/kernel.img
-    truncate -s 64M /work/kernel-reuse.img
-    bcachefs format -q /work/kernel-reuse.img
-    truncate -s 64M /work/kernel-rootsnap.img
-    bcachefs format -q /work/kernel-rootsnap.img
-    truncate -s 64M /work/kernel-prealloc.img
-    bcachefs format -q /work/kernel-prealloc.img
-    truncate -s 64M /work/kernel-written.img
-    if bcachefs format -q --compression=gzip /work/kernel-written.img \
-        >/work/written.format.txt 2>&1; then
-        echo ok >/work/written.format.status
-    else
-        echo "failed ($(head -c 200 /work/written.format.txt | tr "\n" " "))" \
-            >/work/written.format.status
-    fi
     chmod -R a+rwX /work
 '
-build_step build-commit "$TOOL_LIMIT" /dev/null \
-    docker commit rust-fs-bcachefs-ko rust-fs-bcachefs-ko:tools
 build_step build-remove "$CLEANUP_LIMIT" /dev/null docker rm rust-fs-bcachefs-ko
 kver="$(cat "$work/kver")"
 echo "kernel-oracle: kernel $kver; modules: $(tr '\n' ' ' <"$work/root/modules.order")"
+
+for image in kernel kernel-reuse kernel-rootsnap kernel-written kernel-prealloc; do
+    truncate -s 64M "$work/$image.img"
+done
 
 (cd "$work/root" && find . | cpio -o -H newc --quiet | gzip -1) >"$work/initrd.gz"
 
@@ -272,6 +225,7 @@ boot 300 -enable-kvm -machine q35,accel=kvm -cpu host -m 2G -smp 2 \
 # says whose hang it was (#514); that changes what the failure says, not that
 # the build fails.
 first_failure=
+: >"$work/judge.log"
 case "$first" in
     124 | 137)
         hang="$(python3 "$here/scripts/kernel-oracle-hang.py" "$work/console.log" "$work/oracle.log")" ||
@@ -286,7 +240,6 @@ esac
 # state a mounted filesystem has; this crate's tools (chore cli:install)
 # now write a compressible file into it, and a second boot, which does
 # nothing else, reads it back through the module.
-record written-format "$(cat "$work/written.format.status" 2>/dev/null || echo missing)"
 writer="${KERNEL_ORACLE_WRITER:-$here/tmp/cli/bin/rust-fs-bcachefs}"
 if [ -x "$writer" ]; then
     ln -sf "$writer" "$work/fs.bcachefs"
@@ -308,17 +261,27 @@ case "$first" in
         ;;
     *)
         echo "kernel-oracle: booting it again to read what this crate wrote"
+        skip_tools=0
+        [ -z "$stopped" ] || skip_tools=1
+        judge_status=0
         boot 120 -enable-kvm -machine q35,accel=kvm -cpu host -m 1G -smp 1 \
             -kernel "$work/vmlinuz" -initrd "$work/initrd.gz" \
-            -append "console=ttyS0,115200 panic=-1 rdinit=/init oracle=judge" \
+            -append "console=ttyS0,115200 panic=-1 rdinit=/init oracle=judge oracle_tool_limit=$TOOL_LIMIT oracle_skip_tools=$skip_tools" \
             -drive "file=$work/kernel-written.img,if=virtio,format=raw" \
+            -drive "file=$work/kernel.img,if=virtio,format=raw" \
+            -drive "file=$work/kernel-reuse.img,if=virtio,format=raw" \
+            -drive "file=$work/kernel-rootsnap.img,if=virtio,format=raw" \
+            -drive "file=$work/kernel-prealloc.img,if=virtio,format=raw" \
             -display none -serial "file:$work/judge-console.log" -serial "file:$work/judge.log" \
-            -no-reboot ||
-            echo "kernel-oracle: qemu exited $? (judge)" >&2
+            -no-reboot || judge_status=$?
+        if [ "$judge_status" -ne 0 ]; then
+            echo "kernel-oracle: qemu exited $judge_status (judge)" >&2
+            first_failure="${first_failure:+$first_failure; }the judge boot exited $judge_status"
+        fi
         ;;
 esac
 
-# The init's lines carry `ORACLE `, on the second serial port (#134); a
+# The init's lines, including written-format, carry `ORACLE ` on the second serial port (#134); a
 # manifest line carries `ORACLE M`.
 sed -n 's/\r$//; s/^.*ORACLE \([a-z][a-z0-9_.=-]*\): /\1: /p' "$work/oracle.log" >>"$OUT/kernel.txt"
 sed -n 's/\r$//; s/^.*ORACLE \(judge\.[a-z0-9_.=-]*\): /\1: /p' "$work/judge.log" >>"$OUT/kernel.txt" 2>/dev/null || true
@@ -346,22 +309,33 @@ entries.sort(key=lambda e: e["path"])
 json.dump({"entries": entries}, sys.stdout, indent=1)
 ' >"$OUT/kernel.json"
 
-judge_image fsck kernel
+# Extract checker output and status from the guest's dedicated serial port.
+for spec in fsck:kernel reuse-fsck:kernel-reuse rootsnap-fsck:kernel-rootsnap written-fsck:kernel-written prealloc-fsck:kernel-prealloc; do
+    key="${spec%%:*}"
+    image="${spec#*:}"
+    line="$(sed -n "s/\r$//; s/^.*ORACLE F $image //p" "$work/judge.log" 2>/dev/null | tail -n 1)"
+    status="${line%% *}"
+    data="${line#* }"
+    [ "$data" != "$line" ] || data=
+    case "$status" in
+        0) printf '%s' "$data" | base64 -d >"$OUT/$image.fsck.txt"; record "$key" clean ;;
+        124|137) stopped="the reference checker's fsck ($key)"; record "$key" "$STOPPED" ;;
+        not-run) record "$key" "$NOT_RUN" ;;
+        '') record "$key" "not run: the judge guest did not report a result" ;;
+        *) printf '%s' "$data" | base64 -d >"$OUT/$image.fsck.txt"; record "$key" "errors ($image.fsck.txt)" ;;
+    esac
+done
 cp --sparse=always "$work/kernel.img" "$OUT/kernel.img"
 # The reused bucket (#94): judged by the reference checker like the first.
-judge_image reuse-fsck kernel-reuse
 cp --sparse=always "$work/kernel-reuse.img" "$OUT/kernel-reuse.img"
 # The snapshotted root (#138): judged by the reference checker like the
 # others.
-judge_image rootsnap-fsck kernel-rootsnap
 cp --sparse=always "$work/kernel-rootsnap.img" "$OUT/kernel-rootsnap.img"
 # What this crate wrote (#141): judged by the reference checker too.
-judge_image written-fsck kernel-written
 cp --sparse=always "$work/kernel-written.img" "$OUT/kernel-written.img"
 # The preallocated files (#158): judged by the reference checker, and the
 # lister's view of their extents, which says what kind of pointer the
 # module made for space a file holds but never wrote.
-judge_image prealloc-fsck kernel-prealloc
 cp --sparse=always "$work/kernel-prealloc.img" "$OUT/kernel-prealloc.img"
 for b in extents inodes; do
     list_btree "$b" kernel-prealloc
@@ -380,7 +354,6 @@ cp "$work/options-help.txt" "$OUT/kernel.options-help.txt" 2>/dev/null || true
 for b in reflink subvolumes snapshots snapshot_trees inodes dirents extents; do
     list_btree "$b" kernel
 done
-timeout -k "$KILL_AFTER" "$CLEANUP_LIMIT" docker rmi rust-fs-bcachefs-ko:tools >/dev/null 2>&1 || true
 echo "kernel-oracle: $(tr '\n' ';' <"$OUT/kernel.txt")"
 
 # A hang fails the build here, and not in tests/oracle_kernel.rs: the job after

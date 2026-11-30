@@ -29,7 +29,10 @@ if grep -qw bcachefs /proc/filesystems; then
 else
     say "module: not loaded (insmod failed:${failed:- none})"
 fi
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -b /dev/vda ] && break; sleep 1; done
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    [ -b /dev/vda ] && [ -b /dev/vdb ] && [ -b /dev/vdc ] && [ -b /dev/vdd ] && [ -b /dev/vde ] && break
+    sleep 1
+done
 
 # THE JUDGE BOOT (#141): the only disk is the gzip filesystem this crate
 # wrote into after the first boot; read its file back and stop.
@@ -41,9 +44,57 @@ if grep -qw oracle=judge /proc/cmdline; then
     else
         say "judge.read: mount failed ($(head -c 200 /tmp/judge.err))"
     fi
+    # Check the unmounted disks in this guest, including the image just
+    # written by the host. A stopped checker prevents subsequent checks.
+    limit=$(sed -n 's/.* oracle_tool_limit=\([0-9]*\).*/\1/p' /proc/cmdline)
+    limit=${limit:-60}
+    stopped=
+    grep -qw oracle_skip_tools=1 /proc/cmdline && stopped=1
+    for spec in kernel:/dev/vdb kernel-reuse:/dev/vdc kernel-rootsnap:/dev/vdd kernel-written:/dev/vda kernel-prealloc:/dev/vde; do
+        name=${spec%%:*}
+        device=${spec#*:}
+        if [ -n "$stopped" ]; then
+            say "F $name not-run"
+            continue
+        fi
+        status=0
+        timeout -s KILL "$limit" bcachefs fsck -n "$device" >/tmp/fsck.out 2>&1 || status=$?
+        say "F $name $status $(base64 -w 0 /tmp/fsck.out)"
+        case "$status" in 124|137) stopped=1 ;; esac
+    done
+    for spec in kernel-prealloc:/dev/vde:extents kernel-prealloc:/dev/vde:inodes kernel-written:/dev/vda:inodes \
+        kernel:/dev/vdb:reflink kernel:/dev/vdb:subvolumes kernel:/dev/vdb:snapshots \
+        kernel:/dev/vdb:snapshot_trees kernel:/dev/vdb:inodes kernel:/dev/vdb:dirents kernel:/dev/vdb:extents; do
+        name=${spec%%:*}
+        rest=${spec#*:}
+        device=${rest%%:*}
+        tree=${rest#*:}
+        if [ -n "$stopped" ]; then
+            say "L $name $tree not-run"
+            continue
+        fi
+        status=0
+        timeout -s KILL "$limit" bcachefs list -b "$tree" "$device" >/tmp/list.out 2>&1 || status=$?
+        say "L $name $tree $status"
+        base64 /tmp/list.out | sed 's/^/ORACLE D /' >&3
+        say "L end"
+        case "$status" in 124|137) stopped=1 ;; esac
+    done
     sync
     poweroff -f
 fi
+
+# Format the virtio disks in the guest: the runner need not provide loop
+# devices. A failure remains visible in the oracle record and later mounts.
+bcachefs format -q /dev/vda 2>/tmp/format.err || say "format: failed ($(head -c 200 /tmp/format.err))"
+bcachefs format -q /dev/vdb 2>/tmp/format.err || say "reuse-format: failed ($(head -c 200 /tmp/format.err))"
+bcachefs format -q /dev/vdc 2>/tmp/format.err || say "rootsnap-format: failed ($(head -c 200 /tmp/format.err))"
+if bcachefs format -q --compression=gzip /dev/vdd 2>/tmp/format.err; then
+    say "written-format: ok"
+else
+    say "written-format: failed ($(head -c 200 /tmp/format.err))"
+fi
+bcachefs format -q /dev/vde 2>/tmp/format.err || say "prealloc-format: failed ($(head -c 200 /tmp/format.err))"
 
 # Reconcile off, so the work the background_compression=zstd file queues is
 # still queued at unmount: the reconcile_work keys the checker's tests change
