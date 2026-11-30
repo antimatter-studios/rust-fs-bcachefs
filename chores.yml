@@ -352,6 +352,8 @@ tasks:
     # 1394 lines / 75170 bytes, 610 executed, every test passed, which 72000
     # refused with exit 65. 80000 bytes leaves about 6% again; 1394 lines are
     # inside 1650, so the line budget stays.
+    # MEASURED 2026-11-29 (run 46217380941): the suite passed and printed
+    # 81,554 bytes. 93,000 bytes leaves about 14% above that measurement.
     timeout: 120m
     on_timeout:
       - cmd: '../fs-linux-test-harness/scripts/vm.sh down || ../fs-linux-test-harness/scripts/vm.sh destroy'
