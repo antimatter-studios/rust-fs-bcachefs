@@ -15,14 +15,11 @@ permissions:
 env:
   CHORE_VERSION: "0.11.0"
   CARGO_BUILD_JOBS: "2"
-  # The shared guest's size. Harness v0.8.0 and later size it by a host
-  # resource profile, which on a GitHub-hosted runner is a small guest (2G,
-  # 2 CPUs). With that size the kernel SIGKILLs test binaries in the guest
-  # (oracle_fuzz_whole_image and check_oracle on #718, run 44964869562). The
-  # size the suites were validated on before the profiles is 4G and 4 CPUs,
-  # as in rust-fs-xfs and rust-fs-btrfs.
-  FLTH_SHARED_MEMORY: 4G
-  FLTH_SHARED_CPUS: "4"
+  # The shared guest is the harness's resource profile: `low`, a 2G, 2-CPU
+  # guest with one test at a time. A job's memory, guest included, must fit
+  # the runner's 4 GiB, and the harness refuses a bigger guest in CI
+  # (fs-linux-test-harness#290 and #315). A test that is killed in it holds
+  # too much at once: read images from disk rather than into memory (#766).
   KEPT_TAG: differential-fixtures-1
   KEPT_TARBALL: 6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7
 
