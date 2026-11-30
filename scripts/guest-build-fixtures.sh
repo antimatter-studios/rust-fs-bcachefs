@@ -841,11 +841,11 @@ rm -f "$out/encrypted.mounted.json"
 # compression type, uncompressed size and crc offset (S1 9.1.4.1) are not
 # seen there. An encrypted image with lz4 on is written through the mount
 # (a compressible file and a random one), settled, and 4K of each file
-# overwritten, which splits their extents and starts the later parts at an
-# offset, as crc128-overwrite does. encrypted-compressed.txt records the
-# steps; nothing here fails the build, and
-# tests/oracle_encrypted_compressed.rs fails, printing that record, if the
-# image does not hold both shapes.
+# overwritten, which splits their extents. A read through the writable mount
+# can narrow a partly live incompressible CRC entry, moving the pointer and
+# recording the number of skipped sectors in the nonce field. Sync after taking the
+# manifest so the narrowed entry survives the mount shutdown. The oracle
+# checks for both a CRC data offset and a nonzero nonce offset.
 step "encrypted-compressed (--encrypted --compression=lz4, partly overwritten)"
 img="$age_dir/encrypted-compressed.img"
 rm -f "$out/encrypted-compressed.img" "$out/encrypted-compressed.json"
@@ -879,6 +879,8 @@ PY
             sync
             sleep 2
             manifest "$ROOT$mnt" "$out/encrypted-compressed.json" live
+            sync
+            sleep 3
             fuse_kill
             bcachefs-ref fsck -y "$img" >"$out/encrypted-compressed.replay.txt" 2>&1 ||
                 echo "settle overwritten: exit $?"
@@ -891,6 +893,9 @@ PY
                 sed 's/$/ encrypted crc entries/'
             grep 'crc[0-9]*:.* offset [1-9]' "$out/encrypted-compressed.extents.txt" ||
                 echo "no crc offset above 0"
+            grep -E 'crc[0-9]+:.* offset 0 nonce [1-9][0-9]* .*compress incompressible' \
+                "$out/encrypted-compressed.extents.txt" ||
+                echo "no narrowed incompressible crc entry with a nonzero nonce offset"
             cp --sparse=always "$ROOT$img" "$out/encrypted-compressed.img"
         fi
     fi

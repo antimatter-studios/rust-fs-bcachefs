@@ -3,9 +3,8 @@
 //!
 //! `encrypted-compressed.img` holds a random file whose 4 KiB at byte 65536
 //! were overwritten through the reference mount. That splits an
-//! incompressible extent: its parts are partly live, and the later one
-//! starts at a non-zero offset (or, in builds where the reference narrowed
-//! the crc entry, carries a non-zero nonce offset). The overwritten text
+//! incompressible extent. A writable read narrows the surviving suffix,
+//! moving its pointer and recording a nonzero nonce offset. The overwritten text
 //! compresses, so it is stored as an lz4 extent.
 //!
 //! `encrypted-unclean.img` was left without a clean shutdown. The reference
@@ -66,9 +65,9 @@ fn partly_live_incompressible_extents_read_as_the_reference_mounted_them() {
     let extents = extents_of(&img, ino);
     assert!(
         extents.iter().any(|e| e.crc.is_some_and(|c| {
-            c.compression_type == compression::INCOMPRESSIBLE && (e.skip > 0 || c.nonce > 0)
+            c.compression_type == compression::INCOMPRESSIBLE && c.offset == 0 && c.nonce > 0
         })),
-        "no incompressible extent of /random starts at an offset in its stored data:\n{}",
+        "no narrowed incompressible extent of /random has a nonzero nonce offset:\n{}",
         read_text(&format!("{COMPRESSED}.extents.txt"))
     );
 
