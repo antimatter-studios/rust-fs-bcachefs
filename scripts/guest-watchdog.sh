@@ -71,6 +71,9 @@ if [ -z "${WATCHDOG_PID:-}" ]; then
                 dmesg | tail -n 30
             } >&2
             if [ -n "${FLTH_RUN_ROOT:-}" ]; then
+                # The build's EXIT trap sends TERM to the watchdog. Once
+                # teardown starts, leave it alive to kill stubborn children.
+                trap '' TERM
                 # The exec makes this subshell the parent, on a Bash with no BASHPID.
                 watchdog_end_build "$WATCHDOG_OWNER" "$(exec sh -c 'echo "$PPID"')"
                 exit 1

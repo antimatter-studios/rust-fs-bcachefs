@@ -43,14 +43,30 @@ start_build() {
     fi
     ERR="$(cat "$sandbox/err")"
 }
-alive() { kill -0 "$(cat "$1" 2>/dev/null)" 2>/dev/null; }
+alive() {
+    local pid state
+    pid="$(cat "$1" 2>/dev/null)" || return 1
+    state="$(ps -o stat= -p "$pid")" || return 1
+    case "$state" in
+        "" | *Z*) return 1 ;;
+    esac
+}
+wait_for_child_exit() {
+    local n=0
+    # The build can exit on TERM before the watchdog sends KILL to its child.
+    while alive "$sandbox/child.pid" && [ "$n" -lt 300 ]; do
+        sleep 0.1
+        n=$((n + 1))
+    done
+    ! alive "$sandbox/child.pid"
+}
 
 # A run on a shared guest.
 rm -f "$sandbox"/sysrq* "$sandbox"/*.pid "$sandbox/end"
 run_build FLTH_RUN_ROOT=/var/lib/fs-linux-test-harness/runs/abc
 if [ "$STATUS" != running ] && [ "$STATUS" != 0 ]; then ok "on a shared guest a stuck step ends the build ($STATUS)"; else fail "on a shared guest a stuck step ends the build (status $STATUS)"; fi
 if [ ! -e "$sandbox/sysrq-trigger" ]; then ok "and does not power the guest off"; else fail "and does not power the guest off (it wrote: $(cat "$sandbox/sysrq-trigger"))"; fi
-if ! alive "$sandbox/child.pid"; then ok "and what the build started has gone"; else fail "and what the build started has gone"; fi
+if wait_for_child_exit; then ok "and what the build started has gone"; else fail "and what the build started has gone"; fi
 if [ ! -e "$sandbox/end" ]; then ok "and the build did not go on past it"; else fail "and the build did not go on past it"; fi
 case "$ERR" in *"step 'hangs'"*) ok "it names the step" ;; *) fail "it names the step (got: $ERR)" ;; esac
 case "$ERR" in *"only this run"*) ok "and says it stopped only this run" ;; *) fail "and says it stopped only this run (got: $ERR)" ;; esac
