@@ -80,6 +80,10 @@ libc = "0.2"
 clap = { version = "4.5", optional = true, default-features = false, features = ["std", "help", "usage", "error-context", "suggestions"] }
 
 [dev-dependencies]
+# The salvage conformance set's file-backed form (`SourceDriver`,
+# `run_sources`), which needs no image in memory: tests only, so the
+# library's own requirement stays as it is.
+rust-fs-core = { version = "0.5.2", features = ["layers"] }
 # Test-only: file contents are compared with the SHA-256 the reference
 # tools' guest computed. MIT OR Apache-2.0.
 sha2 = "0.10"

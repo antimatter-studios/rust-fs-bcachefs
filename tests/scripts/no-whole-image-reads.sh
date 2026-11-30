@@ -32,9 +32,6 @@ allowed_reads = {
     "tests/fuzz_decoders.rs": {
         "&path": (1, "each bounded corpus input is passed to the decoder as complete bytes"),
     },
-    "tests/oracle_conformance.rs": {
-        'fixture("kernel-reuse.img")': (1, "the conformance kit's Vec form until rust-fs-core 0.5.2's run_sources"),
-    },
     "tests/oracle_fuzz_whole_image.rs": {
         "&path": (1, "a committed reproducer is nine bytes: a fixture number and a seed"),
     },
@@ -52,15 +49,10 @@ allowed_devices = {
         "holds a superblock's few KiB, or a packed fixture's nonzero runs capped at 1 MiB",
     ("src/check/backpointer_generation_tests.rs", "Packed"):
         "holds a packed fixture's nonzero blocks, capped at 1 MiB",
-    ("tests/oracle_conformance.rs", "Mem"):
-        "the conformance kit's Vec form needs it until rust-fs-core 0.5.2's run_sources",
 }
 
 # Whole-image Vec volumes, by file and pattern.
-allowed_volumes = {
-    ("tests/oracle_conformance.rs", "impl Driver for"):
-        "the conformance kit's Vec form until rust-fs-core 0.5.2's run_sources",
-}
+allowed_volumes = {}
 
 image_terms = re.compile(r"\b(?:fixture|img|image|disk|source|formatted|unedited|path)\b|\.img\b")
 device_impl = re.compile(r"\bimpl\b(?:\s*<[^>]*>)?\s+(?:[\w:]+::)?Block(?:Read|Device)\s+for\s+(\w+)")
