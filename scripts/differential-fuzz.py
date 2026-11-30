@@ -667,6 +667,7 @@ def classify(args):
     controls_bad, panics, unjudged, controls_crashed = [], [], 0, 0
     normal = controls(out, cases)
     proof = load_read_proof(args.read_evidence, args.version)
+    native_source_seen = False
     for case in cases:
         if case["ours"] == "panicked":
             counts["ours-panicked"] += 1
@@ -676,6 +677,12 @@ def classify(args):
         if ref is None:
             unjudged += 1
             continue
+        native_source_seen |= any(
+            native74.SOURCE in line for line in ref.get("lines", [])
+        )
+        # Reference output can be large; retain summaries only. Re-read an
+        # example from disk if the report needs it.
+        ref.pop("lines", None)
         case["ref"] = ref
         if ref["verdict"] == "crashed":
             counts["ref-crashed"] += 1
@@ -707,11 +714,7 @@ def classify(args):
     report += ["", f"Fixtures: {fixtures_from or 'unrecorded (a local run)'}."]
     report += ["", "| class | cases |", "|---|---|"]
     report += [f"| {label} | {counts[c]} |" for c, label in CLASSES.items()]
-    if any(
-        native74.SOURCE in line
-        for case in cases
-        for line in case.get("ref", {}).get("lines", [])
-    ):
+    if native_source_seen:
         report += [
             "",
             "Independent native data-read corroboration: " + native74.SOURCE,
@@ -757,7 +760,7 @@ def classify(args):
             "",
         ]
         for c in controls_bad:
-            report += example(c, c["ref"])
+            report += example(c, judged(out, c, normal.get(c["fixture"]), proof))
     if panics:
         report += ["", "## This crate panicked", ""]
         for c in panics:
@@ -781,7 +784,7 @@ def classify(args):
             report.append(f"Baseline line: `{k[0]}\\t{k[1]}\\t{k[2]}\\t<issue>`")
             report.append("")
             for c in classes[k][:2]:
-                report += example(c, c["ref"])
+                report += example(c, judged(out, c, normal.get(c["fixture"]), proof))
             report.append("")
     if classes:
         report += [
@@ -801,7 +804,10 @@ def classify(args):
             for k in known_with_examples:
                 report.append(f"### {k[0]} / {k[1]} / `{k[2]}`")
                 report.append("")
-                report += example(classes[k][0], classes[k][0]["ref"])
+                case = classes[k][0]
+                report += example(
+                    case, judged(out, case, normal.get(case["fixture"]), proof)
+                )
                 report.append("")
     if unseen:
         report += ["", "## Baseline classes not seen in this run", ""]
