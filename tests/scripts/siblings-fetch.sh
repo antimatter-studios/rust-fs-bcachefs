@@ -54,8 +54,7 @@ with tempfile.TemporaryDirectory(prefix="siblings-real-git-") as temporary:
     pinned = git(remote, "commit-tree", tree, "-p", older, input="the pin\n")
     newer = git(remote, "commit-tree", tree, "-p", pinned, input="after the pin\n")
     git(remote, "update-ref", "refs/heads/pinned", pinned)
-    for name, url_variable, ref_variable in siblings:
-        git(remote, "tag", "--no-sign", str(source["vars"][ref_variable]), pinned)
+    git(remote, "tag", "--no-sign", "fixture-pin", pinned)
 
     for kind in ("tag", "branch", "commit"):
         checkout = sandbox / kind / "rust-fs-bcachefs"
@@ -64,8 +63,10 @@ with tempfile.TemporaryDirectory(prefix="siblings-real-git-") as temporary:
         variables = dict(source["vars"])
         for name, url_variable, ref_variable in siblings:
             variables[url_variable] = str(remote)
-            if kind != "tag":
-                variables[ref_variable] = "pinned" if kind == "branch" else pinned
+            variables[ref_variable] = (
+                "fixture-pin" if kind == "tag" else
+                "pinned" if kind == "branch" else pinned
+            )
             check(not (checkout.parent / name).exists(),
                   f"{kind}: {name} exists before the first run")
         task = {"version": source["version"], "vars": variables,

@@ -80,6 +80,10 @@ libc = "0.2"
 clap = { version = "4.5", optional = true, default-features = false, features = ["std", "help", "usage", "error-context", "suggestions"] }
 
 [dev-dependencies]
+# The salvage conformance set's file-backed form (`SourceDriver`,
+# `run_sources`), which needs no image in memory: tests only, so the
+# library's own requirement stays as it is.
+rust-fs-core = { version = "0.5.1", features = ["layers"] }
 # Test-only: file contents are compared with the SHA-256 the reference
 # tools' guest computed. MIT OR Apache-2.0.
 sha2 = "0.10"
@@ -119,3 +123,7 @@ required-features = ["pinned-fixtures"]
 name = "pinned_differential_snapshot_tree_subvolume"
 path = "tests/oracle_differential_snapshot_tree_subvolume.rs"
 required-features = ["pinned-fixtures"]
+
+# TEMPORARY: remove when rust-fs-core 0.5.2 is published.
+[patch.crates-io]
+rust-fs-core = { git = "https://github.com/antimatter-studios/rust-fs-core", rev = "b81193d2ea2691f18f01ddec697466332493d03f" }
