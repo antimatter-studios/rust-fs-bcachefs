@@ -55,8 +55,10 @@ source "$here/scripts/kernel-oracle-boot.sh"
 # container and the image: 8 minutes. The slowest job measured reaches the boots
 # about 33 minutes in, of its 45 (ci.yml).
 # The module build took about 100 s in green run 41579678461 (#502), mostly
-# network and DKMS. A 300 s limit leaves three times that measurement.
-BUILD_LIMIT="${KERNEL_ORACLE_BUILD_LIMIT:-300}"
+# network and DKMS, and about 3 minutes on the loaded Ryzen with DKMS using all
+# 32 of its CPUs. It now compiles with four jobs in a 4-CPU container (#759),
+# so the limit is 600 s: still inside the job's 45 minutes with its removals.
+BUILD_LIMIT="${KERNEL_ORACLE_BUILD_LIMIT:-600}"
 TOOL_LIMIT="${KERNEL_ORACLE_TOOL_LIMIT:-60}"
 CLEANUP_LIMIT="${KERNEL_ORACLE_CLEANUP_LIMIT:-30}"
 KILL_AFTER="${KERNEL_ORACLE_KILL_AFTER:-15}"
@@ -169,9 +171,14 @@ echo "kernel-oracle: building the module in a Debian 13 container"
 build_step build-remove-stale "$CLEANUP_LIMIT" quiet \
     docker rm -f rust-fs-bcachefs-ko "$TOOL_CONTAINER" || true
 build_step build-run "$BUILD_LIMIT" - \
-    docker run --name rust-fs-bcachefs-ko -v "$work:/work" -e REF_VERSION="$REF_VERSION" \
+    docker run --name rust-fs-bcachefs-ko --memory 2g --cpus 4 -v "$work:/work" -e REF_VERSION="$REF_VERSION" \
     debian:trixie bash -euc '
     export DEBIAN_FRONTEND=noninteractive
+    # DKMS compiles with as many jobs as the container sees CPUs, all 32 of
+    # the Ryzen host, and the container reached 3180 MiB of the 4 GiB the
+    # fixture job has (#759). Four jobs, inside a 2 GiB, 4-CPU container.
+    install -d /etc/dkms/framework.conf.d
+    echo "parallel_jobs=4" >/etc/dkms/framework.conf.d/rust-fs-bcachefs-jobs.conf
     echo "deb http://deb.debian.org/debian trixie-backports main" \
         >/etc/apt/sources.list.d/trixie-backports.list
     apt-get update -qq
