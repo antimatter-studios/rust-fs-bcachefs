@@ -7,7 +7,11 @@ set -euo pipefail
     exit 1
 }
 cd /repo
-export CARGO_BUILD_JOBS=2
+# One rustc and one test at a time. The guest is the harness's low profile
+# (2G), and its disk writes reach the host through QEMU's page cache, inside
+# the job's 4 GiB: with two tests copying fixture images at once, run
+# 46535475136 lost its runner 13 minutes in, with no log.
+export CARGO_BUILD_JOBS=1
 FS_CORE_CALLER=/repo exec bash /share/siblings/rust-fs-core/scripts/guest-rust-run.sh \
     fs-bcachefs /share rust-fs-core -- bash -c '
         set -euo pipefail
@@ -16,7 +20,7 @@ FS_CORE_CALLER=/repo exec bash /share/siblings/rust-fs-core/scripts/guest-rust-r
         bash /share/siblings/rust-fs-core/scripts/tier.sh --refuse-ignored \
             test:key-fields-focused key-fields-focused 160 16000 -- bash -c '\''
                 set -euo pipefail
-                cargo test --locked --features write --test oracle_check_key_fields
+                cargo test --locked --features write --test oracle_check_key_fields -- --test-threads=1
                 for case_name in \
                     a_reference_key_refusal_keeps_its_reason_with_its_own_header \
                     a_sized_bucket_gens_key_is_refused_by_the_reference \
