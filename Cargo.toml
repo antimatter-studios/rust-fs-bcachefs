@@ -94,6 +94,15 @@ panic = "unwind"  # required for catch_unwind at the FFI boundary
 # whole-program LTO and single codegen unit used for shipped release builds.
 [profile.test]
 opt-level = 1
+# NO DEBUG INFO IN TEST BUILDS (#751, #759). Every runner tier printed
+# `Finished `test` profile [optimized + debuginfo]` (merge-queue run
+# 45763835423): the oracle tests' 76 programs held 3.01 GiB of DWARF, 66% of
+# the target directory, and the linker holds it while it writes each one. No
+# test reads it, and a panic still prints its message and location. The guest
+# suite already builds this way (CARGO_PROFILE_TEST_DEBUG=0 in
+# scripts/guest-suite.sh). Overflow checks and debug assertions are separate
+# settings and stay on.
+debug = false
 
 [profile.dev]
 opt-level = 1
