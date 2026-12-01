@@ -182,6 +182,12 @@ pub fn parse_node(b: &[u8], offset: u64, ctx: &NodeContext) -> Option<NodeEviden
         } else {
             let stored = le64(b, start) & btree::csum_mask(csum_type);
             match crate::csum::verify(csum_type, &b[start + 16..end], stored) {
+                Ok(()) if btree::csum_field_has_unused_bits(b, start, csum_type) => {
+                    Verdict::BadChecksum {
+                        stored: le64(b, start),
+                        computed: stored,
+                    }
+                }
                 Ok(()) => Verdict::Valid,
                 Err(computed) => Verdict::BadChecksum { stored, computed },
             }

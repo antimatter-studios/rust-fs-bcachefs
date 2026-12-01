@@ -292,6 +292,13 @@ impl Node {
                         computed,
                     },
                 )?;
+                if csum_field_has_unused_bits(b, start, csum_type) {
+                    return Err(Error::BadChecksum {
+                        what: "btree node",
+                        stored: le64(b, start),
+                        computed: stored,
+                    });
+                }
             }
             let journal_seq = le64(b, bset_at + 8);
             let committed = journal_seq <= max_journal_seq
@@ -423,6 +430,14 @@ pub(crate) fn csum_mask(t: u8) -> u64 {
         1 | 5 => 0xffff_ffff,
         _ => u64::MAX,
     }
+}
+
+/// Whether a 16-byte checksum field at `start` has a bit set past what its
+/// type `t` fills. The reference computes the whole field, with every byte
+/// past the sum zero, and compares all 16 bytes: a bit set past a crc32c is a
+/// checksum error to it (differential run 46013685297, #744).
+pub(crate) fn csum_field_has_unused_bits(b: &[u8], start: usize, t: u8) -> bool {
+    le64(b, start) & !csum_mask(t) != 0 || le64(b, start + 8) != 0
 }
 
 /// Every leaf key of one btree, in order, on a cleanly unmounted
