@@ -53,7 +53,8 @@ import struct
 import subprocess
 import sys
 import tempfile
-from collections import Counter, OrderedDict
+import threading
+from collections import Counter, OrderedDict, deque
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -292,6 +293,66 @@ def crashed(status):
     return status == 124 or status >= 128 or status < 0
 
 
+# How much of the reference's output is kept from its start, and from its end
+# (tests/common/reference_runs.rs keeps the same).
+KEPT_HEAD = 8 << 20
+KEPT_TAIL = 1 << 20
+
+
+def bounded_run(cmd, timeout):
+    """The reference's exit status and output, read as a stream without
+    holding all of it: a line that repeats the one before it is kept once, and
+    past KEPT_HEAD bytes only the last KEPT_TAIL are kept, as in
+    tests/common/reference_runs.rs. `fsck -n` on one planted subvolume printed
+    one line 41,636,629 times, 1.87 GB; captured whole, decoded and split, it
+    took the judge past the runner's 4 GiB and the runner was lost with no log
+    (run 46541103012). Past `timeout` seconds the command is killed and the
+    status is 124 with no output, as subprocess.run's TimeoutExpired was."""
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    expired = threading.Event()
+
+    def kill():
+        # The whole group: a child left holding the pipe would keep the read open.
+        expired.set()
+        try:
+            os.killpg(proc.pid, 9)
+        except ProcessLookupError:
+            pass
+
+    timer = threading.Timer(timeout, kill)
+    timer.start()
+    head, size, tail, tail_size, last = [], 0, deque(), 0, None
+    try:
+        for line in iter(lambda: proc.stdout.readline(1 << 20), b""):
+            if line == last:
+                continue
+            last = line
+            if not tail and size + len(line) <= KEPT_HEAD:
+                head.append(line)
+                size += len(line)
+                continue
+            tail.append(line)
+            tail_size += len(line)
+            while tail_size > KEPT_TAIL and len(tail) > 1:
+                tail_size -= len(tail.popleft())
+        status = proc.wait()
+    finally:
+        timer.cancel()
+        proc.stdout.close()
+        if proc.poll() is None:
+            kill()
+            proc.wait()
+    if expired.is_set():
+        return 124, ""
+    return status, b"".join(head + list(tail)).decode("utf-8", "replace")
+
+
 def judge_one(case, out, fixture, args):
     cid = case["id"]
     scratch = os.path.join(out, "scratch", cid + ".img")
@@ -325,17 +386,7 @@ def judge_one(case, out, fixture, args):
     # In the container, `timeout` stops the checker and this is a backstop
     # for docker itself; a stand-in has only this.
     limit = args.timeout + 30 if args.container else args.timeout
-    try:
-        r = subprocess.run(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=limit,
-            check=False,
-        )
-        status, text = r.returncode, r.stdout.decode("utf-8", "replace")
-    except subprocess.TimeoutExpired:
-        status, text = 124, ""
+    status, text = bounded_run(cmd, limit)
     if cid in args.keep and args.listings and args.container:
         listings = reference_listings(case, out, scratch, args)
     else:
@@ -382,17 +433,7 @@ def reference_listings(case, out, scratch, args):
             for name, argv in runs:
                 cmd = ["docker", "exec", args.container, "timeout", "-k", "5"]
                 cmd += [str(args.timeout), "bcachefs"] + argv
-                try:
-                    r = subprocess.run(
-                        cmd,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.STDOUT,
-                        timeout=args.timeout + 30,
-                        check=False,
-                    )
-                    st, text = r.returncode, r.stdout.decode("utf-8", "replace")
-                except subprocess.TimeoutExpired:
-                    st, text = 124, ""
+                st, text = bounded_run(cmd, args.timeout + 30)
                 if crashed(st) or any(INTERNAL.search(l) for l in text.splitlines()):
                     text = None
                 got[f"{image}.{name}"] = (st, text)
