@@ -1075,6 +1075,44 @@ mod tests {
     }
 
     #[test]
+    fn a_checksum_field_changed_past_its_crc32c_is_refused() {
+        // The header's record at byte 0 and the entry's at byte 512: crc32c
+        // fills bytes 0..4 of each 16-byte field, and the rest is judged too.
+        let ctx = crate::primitive::NodeContext {
+            magic: MAGIC,
+            block_bytes: 512,
+            node_bytes: 1024,
+        };
+        for record in [0, 512] {
+            for at in 4..16 {
+                let mut b = node(15);
+                b[record + at] ^= 0x80;
+                let case = format!("byte {at} of the checksum field of the record at {record}");
+                assert!(Node::parse(&b, MAGIC, 512, Some(SEQ)).is_err(), "{case}");
+                let evidence = crate::primitive::parse_node(&b, 0, &ctx).unwrap();
+                assert!(!evidence.is_valid(), "salvage evidence: {case}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_reference_case_of_one_bit_past_a_bsets_crc32c_is_refused() {
+        // Differential run 46013685297, `aged.img` seed 1662778 (#744): bit 7
+        // of byte 5 of a later bset's checksum field was flipped, and the
+        // reference reported a checksum error. The same change here, on a
+        // reference-made node's bset at sector 37.
+        let mut b = include_bytes!("../tests/data/default-extents-38554478803.bin").to_vec();
+        let magic = le64(&b, 16);
+        let seq = le64(&b, HEADER_BSET);
+        assert!(Node::parse(&b, magic, 512, Some(seq)).is_ok());
+        b[37 * 512 + 5] ^= 0x80;
+        assert!(matches!(
+            Node::parse(&b, magic, 512, Some(seq)),
+            Err(Error::BadChecksum { .. })
+        ));
+    }
+
+    #[test]
     fn a_torn_later_bset_cannot_satisfy_the_parents_written_sectors() {
         for seq in [0, SEQ + 1] {
             let mut b = node(15);
