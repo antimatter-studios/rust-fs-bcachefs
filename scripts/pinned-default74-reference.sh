@@ -313,7 +313,10 @@ echo "$?" >"$out/read/fusemount-help.status"
 grep -qi 'fusemount' "$out/read/bcachefs-help.txt" ||
     fail "the reference bcachefs-tools $REF_VERSION lists no fusemount command (read/bcachefs-help.txt); a data read needs a FUSE-enabled reference build"
 [ -e /dev/fuse ] || fail "this runner has no /dev/fuse; the reference data read needs it"
-docker commit "$ctr" "$ctr-image" >/dev/null || fail "the reference container was not committed for the read"
+# --pause=false: the container only sleeps, so there is nothing to freeze, and
+# a daemon whose containers have no cgroup cannot pause one ("cannot pause
+# without using Cgroups", run 46620528736 on a homelab runner).
+docker commit --pause=false "$ctr" "$ctr-image" >/dev/null || fail "the reference container was not committed for the read"
 rctr="$ctr-read"
 trap 'docker rm -f "$rctr" >/dev/null 2>&1 || true; docker rmi -f "$ctr-image" >/dev/null 2>&1 || true; cleanup' EXIT
 docker run -d --name "$rctr" --memory 2g --device /dev/fuse --cap-add SYS_ADMIN \
