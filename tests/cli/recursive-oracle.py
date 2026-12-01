@@ -1,11 +1,11 @@
 """Black-box CLI comparison with the guest's reference lister and FUSE find."""
 
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
-from pathlib import Path
 
 tool, image, mode, *rest = sys.argv[1:]
 
@@ -16,7 +16,27 @@ def walk(*args):
     )
 
 
-before = Path(image).read_bytes()
+def digest(path):
+    """The image's SHA-256, read 1 MiB at a time: never the whole image."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def reference_lines(*args):
+    """The reference lister's output, one line at a time, never held whole;
+    a failing status fails the oracle once the lines are read."""
+    proc = subprocess.Popen(
+        ["bcachefs-ref", *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+    )
+    with proc.stdout:
+        yield from proc.stdout
+    assert proc.wait() == 0, f"bcachefs-ref {' '.join(args)}: status {proc.returncode}"
+
+
+before = digest(image)
 out = walk("/")
 rows = json.loads(out.stdout)
 if mode == "mount":
@@ -60,23 +80,23 @@ if mode == "mount":
 elif mode == "lister":
     assert out.returncode == 0, out.stderr
     by_path = {r["path"]: r for r in rows}
-    listed = subprocess.run(
-        ["bcachefs-ref", "list", "-b", "subvolumes", image],
-        capture_output=True,
-        check=True,
-    ).stdout
+    # What the subvolume listing must show for /sv and /snap, each found on
+    # some line of it, and every listed inode in the inodes btree.
+    wanted = {}
     for p in ["/sv", "/snap"]:
-        assert ("root " + str(by_path[p]["ino"])).encode() in listed
-        assert re.search(
-            rb"snapshot(?: id)? " + str(by_path[p]["snapshot"]).encode() + rb"\b",
-            listed,
+        wanted[p + " root"] = re.compile(re.escape(b"root " + str(by_path[p]["ino"]).encode()))
+        wanted[p + " snapshot"] = re.compile(
+            rb"snapshot(?: id)? " + str(by_path[p]["snapshot"]).encode() + rb"\b"
         )
-    inodes = subprocess.run(
-        ["bcachefs-ref", "list", "-b", "inodes", image], capture_output=True, check=True
-    ).stdout
-    assert all(
-        re.search(rb"\b0:" + str(r["ino"]).encode() + rb":", inodes) for r in rows
-    )
+    for line in reference_lines("list", "-b", "subvolumes", image):
+        for name in [n for n, pattern in wanted.items() if pattern.search(line)]:
+            del wanted[name]
+    assert not wanted, f"the reference's subvolume listing lacks {sorted(wanted)}"
+    missing = {r["ino"] for r in rows}
+    for line in reference_lines("list", "-b", "inodes", image):
+        for m in re.finditer(rb"\b0:(\d+):", line):
+            missing.discard(int(m.group(1)))
+    assert not missing, f"the reference's inodes btree lacks {sorted(missing)}"
 elif mode in ("cycle", "twice"):
     assert out.returncode == 0, out.stderr
     alias = "/dir" if mode == "cycle" else "/many"
@@ -89,4 +109,4 @@ elif mode == "unreadable":
     assert error["code"] == 1 and "/dir" in error["error"]
 else:
     raise AssertionError(mode)
-assert Path(image).read_bytes() == before, "listing changed the image"
+assert digest(image) == before, "listing changed the image"

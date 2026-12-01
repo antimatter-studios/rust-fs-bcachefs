@@ -502,11 +502,10 @@ fn an_image_the_reference_started_at_an_older_version_holds_its_state_words() {
             .unwrap();
         let version = format!("--version=1.{minor}");
         let reference = |args: &[&str]| {
-            let out = Command::new("bcachefs-ref")
-                .args(args)
-                .arg(image.as_path())
-                .output()
-                .expect("chore test:vm provides the reference tools");
+            let out = common::reference_runs::bounded_output(
+                Command::new("bcachefs-ref").args(args).arg(image.as_path()),
+            )
+            .expect("chore test:vm provides the reference tools");
             assert!(
                 out.status.success(),
                 "{args:?} failed; no case details retained"
@@ -756,10 +755,12 @@ fn damaged(name: &str, damage: impl FnOnce(&common::ImageFile, u64)) -> ScratchI
 /// Whether the reference checker found anything: a failing status, or an
 /// error it reported and fixed nothing about (`-n`).
 fn reference_finds_a_problem(img: &Path) -> (bool, String) {
-    let out = Command::new("bcachefs-ref")
-        .args(["fsck", "-n", img.to_str().unwrap()])
-        .output()
-        .unwrap();
+    let out = common::reference_runs::bounded_output(Command::new("bcachefs-ref").args([
+        "fsck",
+        "-n",
+        img.to_str().unwrap(),
+    ]))
+    .unwrap();
     let text =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     // Any line naming an error, but not the options line, whose
