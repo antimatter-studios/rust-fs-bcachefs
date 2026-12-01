@@ -8,10 +8,12 @@ controls exercise the live script's verdict, not the reference tools or CRC.
 """
 
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bounded_output import bounded_run  # noqa: E402
 
 
 def main():
@@ -150,20 +152,16 @@ def main():
             shutil.copytree(recorded, case)
             for relative, value in edits.items():
                 (case / relative).write_text(value)
-            result = subprocess.run(
+            returncode, stdout = bounded_run(
                 ["bash", str(grader), "--grade-read-evidence", str(case), "2147483653"],
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                timeout=20,
-                check=False,
+                20,
             )
-            if (result.returncode == 0) != accepted:
+            if (returncode == 0) != accepted:
                 failures += 1
                 print(
-                    f"FAIL: {name}: status {result.returncode}, expected {'accept' if accepted else 'reject'}"
+                    f"FAIL: {name}: status {returncode}, expected {'accept' if accepted else 'reject'}"
                 )
-                print(result.stdout)
+                print(stdout)
             else:
                 print(f"ok: {name}")
     print(f"default74 read controls: {len(cases)} executed, {failures} failed")

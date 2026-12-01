@@ -171,10 +171,10 @@ fn scratch(fixture_name: &str, test: &str) -> ScratchImage {
 }
 
 fn reference(args: &[&str]) -> (bool, String) {
-    let out = deadline_command("bcachefs-ref", REFERENCE_PROCESS_LIMIT)
-        .args(args)
-        .output()
-        .unwrap();
+    let out = common::reference_runs::bounded_output(
+        deadline_command("bcachefs-ref", REFERENCE_PROCESS_LIMIT).args(args),
+    )
+    .unwrap();
     let text =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     (out.status.success(), text)

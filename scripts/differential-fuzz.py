@@ -53,12 +53,12 @@ import struct
 import subprocess
 import sys
 import tempfile
-import threading
-from collections import Counter, OrderedDict, deque
+from collections import Counter, OrderedDict
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import default74_native_proof as native74
+from bounded_output import KEPT_HEAD, KEPT_TAIL, bounded_run  # noqa: F401
 
 # The lines the reference checker prints on a clean image (the fixtures'
 # NAME.fsck.txt, recorded when they are built). Anything else it prints is
@@ -181,7 +181,7 @@ def grade_native_read(root):
         shutil.copyfile(root / "evidence.txt", copy / "evidence.txt")
         for directory in ("read", "listing"):
             shutil.copytree(root / directory, copy / directory)
-        subprocess.run(
+        status, text = bounded_run(
             [
                 "bash",
                 str(Path(__file__).with_name("pinned-default74-reference.sh")),
@@ -189,10 +189,10 @@ def grade_native_read(root):
                 str(copy),
                 READ_BINDING["inode"],
             ],
-            check=True,
-            capture_output=True,
-            timeout=30,
+            30,
         )
+        if status != 0:
+            raise ValueError(f"the native read grader refused the evidence ({status}):\n{text}")
 
 
 def export_read_proof(args):
@@ -291,66 +291,6 @@ def crashed(status):
     """A timeout (124), or a death by signal: 128 and above, as the shell
     reports it, or negative, as Python does."""
     return status == 124 or status >= 128 or status < 0
-
-
-# How much of the reference's output is kept from its start, and from its end
-# (tests/common/reference_runs.rs keeps the same).
-KEPT_HEAD = 8 << 20
-KEPT_TAIL = 1 << 20
-
-
-def bounded_run(cmd, timeout):
-    """The reference's exit status and output, read as a stream without
-    holding all of it: a line that repeats the one before it is kept once, and
-    past KEPT_HEAD bytes only the last KEPT_TAIL are kept, as in
-    tests/common/reference_runs.rs. `fsck -n` on one planted subvolume printed
-    one line 41,636,629 times, 1.87 GB; captured whole, decoded and split, it
-    took the judge past the runner's 4 GiB and the runner was lost with no log
-    (run 46541103012). Past `timeout` seconds the command is killed and the
-    status is 124 with no output, as subprocess.run's TimeoutExpired was."""
-    proc = subprocess.Popen(
-        cmd,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        start_new_session=True,
-    )
-    expired = threading.Event()
-
-    def kill():
-        # The whole group: a child left holding the pipe would keep the read open.
-        expired.set()
-        try:
-            os.killpg(proc.pid, 9)
-        except ProcessLookupError:
-            pass
-
-    timer = threading.Timer(timeout, kill)
-    timer.start()
-    head, size, tail, tail_size, last = [], 0, deque(), 0, None
-    try:
-        for line in iter(lambda: proc.stdout.readline(1 << 20), b""):
-            if line == last:
-                continue
-            last = line
-            if not tail and size + len(line) <= KEPT_HEAD:
-                head.append(line)
-                size += len(line)
-                continue
-            tail.append(line)
-            tail_size += len(line)
-            while tail_size > KEPT_TAIL and len(tail) > 1:
-                tail_size -= len(tail.popleft())
-        status = proc.wait()
-    finally:
-        timer.cancel()
-        proc.stdout.close()
-        if proc.poll() is None:
-            kill()
-            proc.wait()
-    if expired.is_set():
-        return 124, ""
-    return status, b"".join(head + list(tail)).decode("utf-8", "replace")
 
 
 def judge_one(case, out, fixture, args):

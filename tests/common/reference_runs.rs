@@ -83,7 +83,7 @@ fn output_under(wrapper: &str, args: &[&str], image: &Path) -> Output {
         "the reference tools are required: run `chore test:vm`"
     );
     finished(|| {
-        let mut child = Command::new("sh")
+        let child = Command::new("sh")
             .args(["-c", wrapper, "reference"])
             .args(args)
             .arg(image)
@@ -92,18 +92,34 @@ fn output_under(wrapper: &str, args: &[&str], image: &Path) -> Output {
             .stderr(Stdio::piped())
             .spawn()
             .expect("chore test:vm provides the reference tools");
-        let stdout = child.stdout.take().unwrap();
-        let stderr = child.stderr.take().unwrap();
-        let err = std::thread::spawn(move || bounded(stderr));
-        let stdout = bounded(stdout);
-        let stderr = err.join().unwrap();
-        let status = child.wait().unwrap();
-        Output {
-            status,
-            stdout,
-            stderr,
-        }
+        collect_bounded(child)
     })
+}
+
+/// A command's status and output, each stream read through [`bounded`]:
+/// what a test asks of a reference tool instead of `Command::output`, which
+/// holds every byte the tool prints.
+pub fn bounded_output(command: &mut Command) -> std::io::Result<Output> {
+    let child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    Ok(collect_bounded(child))
+}
+
+fn collect_bounded(mut child: std::process::Child) -> Output {
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let err = std::thread::spawn(move || bounded(stderr));
+    let stdout = bounded(stdout);
+    let stderr = err.join().unwrap();
+    let status = child.wait().unwrap();
+    Output {
+        status,
+        stdout,
+        stderr,
+    }
 }
 
 /// How much of a stream [`bounded`] keeps from its start, and from its end.
