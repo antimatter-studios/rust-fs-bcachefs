@@ -256,7 +256,10 @@ echo "kernel-oracle: kernel $kver; modules: $(tr '\n' ' ' <"$work/root/modules.o
 
 echo "kernel-oracle: booting it"
 first=0
-boot 300 -enable-kvm -machine q35,accel=kvm -cpu host -m 2G -smp 2 \
+# 1G, as the judge boot below: the init's largest write is one 16 MiB file at
+# a time, and every page the guest touches stays resident in this host's QEMU,
+# inside the fixture job's 4 GiB (#759).
+boot 300 -enable-kvm -machine q35,accel=kvm -cpu host -m 1G -smp 2 \
     -kernel "$work/vmlinuz" -initrd "$work/initrd.gz" \
     -append "console=ttyS0,115200 panic=-1 rdinit=/init" \
     -drive "file=$work/kernel.img,if=virtio,format=raw" \
