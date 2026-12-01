@@ -168,3 +168,42 @@ fn a_sparse_copy_holds_the_same_bytes_in_fewer_blocks() {
     common::copy_sparse(&src, &dst);
     common::assert_files_equal(&src, &dst, "an old file survives");
 }
+
+/// A source with holes is copied through its data ranges (`SEEK_DATA`): the
+/// copy holds the same bytes, unaligned data and a trailing hole included,
+/// and no more blocks than the source has data (#759).
+#[test]
+fn a_sparse_copy_of_a_sparse_source_reads_only_its_data() {
+    use std::io::{Seek, SeekFrom, Write};
+    use std::os::unix::fs::MetadataExt;
+
+    const LEN: u64 = 64 * 1024 * 1024;
+    let dir = common::ScratchDir::new("sparse-source");
+    let (src, dst) = (dir.join("holes.img"), dir.join("copy.img"));
+    let mut source = std::fs::File::create(&src).unwrap();
+    for (offset, bytes) in [
+        (0u64, vec![1u8; 4096]),
+        (5 * 1024 * 1024 + 123, vec![2u8; 10_000]),
+        (33 * 1024 * 1024 - 7, vec![3u8; 14]),
+        (40 * 1024 * 1024, vec![0u8; 8192]),
+        (48 * 1024 * 1024 + 1, vec![4u8; 1]),
+    ] {
+        source.seek(SeekFrom::Start(offset)).unwrap();
+        source.write_all(&bytes).unwrap();
+    }
+    source.set_len(LEN).unwrap();
+    source.sync_all().unwrap();
+    drop(source);
+
+    common::copy_sparse(&src, &dst);
+    common::assert_files_equal(&src, &dst, "the copy of a sparse source differs");
+    assert_eq!(std::fs::metadata(&dst).unwrap().len(), LEN);
+    let (source_blocks, copy_blocks) = (
+        std::fs::metadata(&src).unwrap().blocks(),
+        std::fs::metadata(&dst).unwrap().blocks(),
+    );
+    assert!(
+        copy_blocks <= source_blocks,
+        "the copy holds {copy_blocks} blocks against the source's {source_blocks}"
+    );
+}

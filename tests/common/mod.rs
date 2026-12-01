@@ -50,21 +50,64 @@ pub fn copy_sparse(src: impl AsRef<std::path::Path>, dst: impl AsRef<std::path::
     let len = from.metadata().unwrap().len();
 
     let mut buf = vec![0u8; BLOCK * BLOCKS_READ_AT_ONCE];
-    let mut at = 0u64;
-    while at < len {
-        let want = usize::try_from((len - at).min(buf.len() as u64)).unwrap();
-        from.read_exact(&mut buf[..want]).unwrap();
-        for (i, block) in buf[..want].chunks(BLOCK).enumerate() {
-            if block.iter().any(|&byte| byte != 0) {
-                to.seek(SeekFrom::Start(at + (i * BLOCK) as u64)).unwrap();
-                to.write_all(block).unwrap();
+    for (start, end) in data_ranges(&from, len) {
+        let mut at = start;
+        from.seek(SeekFrom::Start(at)).unwrap();
+        while at < end {
+            let want = usize::try_from((end - at).min(buf.len() as u64)).unwrap();
+            from.read_exact(&mut buf[..want]).unwrap();
+            for (i, block) in buf[..want].chunks(BLOCK).enumerate() {
+                if block.iter().any(|&byte| byte != 0) {
+                    to.seek(SeekFrom::Start(at + (i * BLOCK) as u64)).unwrap();
+                    to.write_all(block).unwrap();
+                }
             }
+            at += want as u64;
         }
-        at += want as u64;
     }
     // Last, not first: APFS allocates the space a file is extended by, and only
     // what a seek past the end skips is a hole.
     to.set_len(len).unwrap();
+}
+
+/// The byte ranges of `file` that hold data, from `SEEK_DATA` and
+/// `SEEK_HOLE`, so a copy reads a fixture's few MiB of data and not its tens
+/// or hundreds of MiB of holes: in the guest every byte read crosses virtiofs
+/// and the host's page cache, inside the job's memory (#759). Ranges start
+/// and end on block boundaries as the filesystem reports them, so the copy's
+/// zero-block test still runs inside each one. A filesystem that cannot say
+/// (`EINVAL`, `ENOTSUP`) gets the whole file as one range, as before.
+fn data_ranges(file: &std::fs::File, len: u64) -> Vec<(u64, u64)> {
+    use std::os::fd::AsRawFd;
+    let fd = file.as_raw_fd();
+    let seek = |at: u64, whence| {
+        // SAFETY: lseek on a descriptor this function borrows; the offset
+        // is not used for I/O here, and the caller seeks before reading.
+        let r = unsafe { libc::lseek(fd, at as libc::off_t, whence) };
+        if r < 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(r as u64)
+        }
+    };
+    let mut ranges = Vec::new();
+    let mut at = 0u64;
+    while at < len {
+        let start = match seek(at, libc::SEEK_DATA) {
+            Ok(start) => start,
+            // ENXIO: no data at or after `at`.
+            Err(e) if e.raw_os_error() == Some(libc::ENXIO) => break,
+            Err(_) if ranges.is_empty() && at == 0 => return vec![(0, len)],
+            Err(e) => panic!("SEEK_DATA at {at}: {e}"),
+        };
+        if start >= len {
+            break;
+        }
+        let end = seek(start, libc::SEEK_HOLE).map_or(len, |end| end.min(len));
+        ranges.push((start, end));
+        at = end;
+    }
+    ranges
 }
 
 /// An image file read and changed in place at byte offsets. A test that
