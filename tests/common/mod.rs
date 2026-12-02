@@ -50,21 +50,188 @@ pub fn copy_sparse(src: impl AsRef<std::path::Path>, dst: impl AsRef<std::path::
     let len = from.metadata().unwrap().len();
 
     let mut buf = vec![0u8; BLOCK * BLOCKS_READ_AT_ONCE];
-    let mut at = 0u64;
-    while at < len {
-        let want = usize::try_from((len - at).min(buf.len() as u64)).unwrap();
-        from.read_exact(&mut buf[..want]).unwrap();
-        for (i, block) in buf[..want].chunks(BLOCK).enumerate() {
-            if block.iter().any(|&byte| byte != 0) {
-                to.seek(SeekFrom::Start(at + (i * BLOCK) as u64)).unwrap();
-                to.write_all(block).unwrap();
+    for (start, end) in data_ranges(&from, len) {
+        let mut at = start;
+        from.seek(SeekFrom::Start(at)).unwrap();
+        while at < end {
+            let want = usize::try_from((end - at).min(buf.len() as u64)).unwrap();
+            from.read_exact(&mut buf[..want]).unwrap();
+            for (i, block) in buf[..want].chunks(BLOCK).enumerate() {
+                if block.iter().any(|&byte| byte != 0) {
+                    to.seek(SeekFrom::Start(at + (i * BLOCK) as u64)).unwrap();
+                    to.write_all(block).unwrap();
+                }
             }
+            at += want as u64;
         }
-        at += want as u64;
     }
     // Last, not first: APFS allocates the space a file is extended by, and only
     // what a seek past the end skips is a hole.
     to.set_len(len).unwrap();
+}
+
+/// The byte ranges of `file` that hold data, from `SEEK_DATA` and
+/// `SEEK_HOLE`, so a copy reads a fixture's few MiB of data and not its tens
+/// or hundreds of MiB of holes: in the guest every byte read crosses virtiofs
+/// and the host's page cache, inside the job's memory (#759). Ranges start
+/// and end on block boundaries as the filesystem reports them, so the copy's
+/// zero-block test still runs inside each one. A filesystem that cannot say
+/// (`EINVAL`, `ENOTSUP`) gets the whole file as one range, as before.
+fn data_ranges(file: &std::fs::File, len: u64) -> Vec<(u64, u64)> {
+    use std::os::fd::AsRawFd;
+    let fd = file.as_raw_fd();
+    let seek = |at: u64, whence| {
+        // SAFETY: lseek on a descriptor this function borrows; the offset
+        // is not used for I/O here, and the caller seeks before reading.
+        let r = unsafe { libc::lseek(fd, at as libc::off_t, whence) };
+        if r < 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(r as u64)
+        }
+    };
+    let mut ranges = Vec::new();
+    let mut at = 0u64;
+    while at < len {
+        let start = match seek(at, libc::SEEK_DATA) {
+            Ok(start) => start,
+            // ENXIO: no data at or after `at`.
+            Err(e) if e.raw_os_error() == Some(libc::ENXIO) => break,
+            Err(_) if ranges.is_empty() && at == 0 => return vec![(0, len)],
+            Err(e) => panic!("SEEK_DATA at {at}: {e}"),
+        };
+        if start >= len {
+            break;
+        }
+        let end = seek(start, libc::SEEK_HOLE).map_or(len, |end| end.min(len));
+        ranges.push((start, end));
+        at = end;
+    }
+    ranges
+}
+
+/// A scratch image opened for writing that does not wait for the disk: every
+/// write reaches the file, and `flush` does nothing. Each commit of the writer
+/// flushes, and a test that commits thousands of times spent nearly all its
+/// time in `fdatasync` on a busy disk: `oracle_failed_write` made 2,495 of
+/// them in 400 s for under a second of work, and the oracle job was cancelled
+/// in it at 45 minutes (run 46759366938). These tests read the file back on
+/// the same machine; none is about surviving a power cut.
+pub struct UnsyncedDevice(fs_core::FileDevice);
+
+impl UnsyncedDevice {
+    pub fn open_rw(path: impl AsRef<std::path::Path>) -> UnsyncedDevice {
+        UnsyncedDevice(fs_core::FileDevice::open_rw(path.as_ref()).unwrap())
+    }
+}
+
+impl fs_core::BlockRead for UnsyncedDevice {
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> fs_core::Result<()> {
+        self.0.read_at(offset, buf)
+    }
+
+    fn size_bytes(&self) -> u64 {
+        self.0.size_bytes()
+    }
+}
+
+impl fs_core::BlockDevice for UnsyncedDevice {
+    fn write_at(&self, offset: u64, buf: &[u8]) -> fs_core::Result<()> {
+        self.0.write_at(offset, buf)
+    }
+
+    fn flush(&self) -> fs_core::Result<()> {
+        Ok(())
+    }
+
+    fn is_writable(&self) -> bool {
+        self.0.is_writable()
+    }
+
+    fn set_len(&self, new_len: u64) -> fs_core::Result<()> {
+        self.0.set_len(new_len)
+    }
+}
+
+/// An image file read and changed in place at byte offsets. A test that
+/// damages an image copies the fixture with `copy_sparse` and patches the
+/// copy here: only the bytes it reads or writes are ever in memory, never the
+/// image, which libtest would otherwise hold once per test running at once.
+pub struct ImageFile {
+    file: std::fs::File,
+    path: PathBuf,
+}
+
+impl ImageFile {
+    /// The most `read` returns: a structure, never an image.
+    pub const READ_LIMIT: usize = 16 << 20;
+
+    /// Open `path` to read and write in place.
+    pub fn open(path: impl AsRef<std::path::Path>) -> ImageFile {
+        let path = path.as_ref().to_path_buf();
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap_or_else(|e| panic!("cannot open {}: {e}", path.display()));
+        ImageFile { file, path }
+    }
+
+    /// The image's length in bytes.
+    pub fn size_bytes(&self) -> u64 {
+        self.file.metadata().unwrap().len()
+    }
+
+    /// The `len` bytes at `at`, at most `READ_LIMIT`.
+    pub fn read(&self, at: u64, len: usize) -> Vec<u8> {
+        use std::io::{Read, Seek, SeekFrom};
+        assert!(
+            len <= Self::READ_LIMIT,
+            "{}: a read of {len} bytes is an image, not a structure",
+            self.path.display()
+        );
+        let mut out = vec![0u8; len];
+        let mut f = &self.file;
+        f.seek(SeekFrom::Start(at)).unwrap();
+        f.read_exact(&mut out).unwrap_or_else(|e| {
+            panic!("{}: reading {len} bytes at {at}: {e}", self.path.display())
+        });
+        out
+    }
+
+    /// Write `bytes` at `at`, inside the image.
+    pub fn write(&self, at: u64, bytes: &[u8]) {
+        use std::io::{Seek, SeekFrom, Write};
+        assert!(
+            at.checked_add(bytes.len() as u64)
+                .is_some_and(|end| end <= self.size_bytes()),
+            "{}: a write of {} bytes at {at} runs past the end",
+            self.path.display(),
+            bytes.len()
+        );
+        let mut f = &self.file;
+        f.seek(SeekFrom::Start(at)).unwrap();
+        f.write_all(bytes)
+            .unwrap_or_else(|e| panic!("{}: writing at {at}: {e}", self.path.display()));
+    }
+
+    /// The byte at `at`.
+    pub fn byte(&self, at: u64) -> u8 {
+        self.read(at, 1)[0]
+    }
+
+    /// Flip the bits of `mask` in the byte at `at`.
+    pub fn xor(&self, at: u64, mask: u8) {
+        self.write(at, &[self.byte(at) ^ mask]);
+    }
+
+    /// Read `len` bytes at `at`, change them with `edit`, and write them
+    /// back.
+    pub fn update(&self, at: u64, len: usize, edit: impl FnOnce(&mut [u8])) {
+        let mut b = self.read(at, len);
+        edit(&mut b);
+        self.write(at, &b);
+    }
 }
 
 /// Keep an owned sparse snapshot of an image for a later no-write check.

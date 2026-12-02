@@ -3,7 +3,7 @@
 //! judge. The tables are the measurements recorded in docs/clean-room.md,
 //! "A replicas accounting key at accounting read".
 
-use super::common::{fixture, plant::write_sparse, ScratchDir, ScratchImage};
+use super::common::{copy_sparse, fixture, ScratchDir, ScratchImage};
 use fs_bcachefs::bkey::{key_type, Bkey, Bpos};
 use fs_bcachefs::btree;
 use fs_bcachefs::superblock::Superblock;
@@ -321,10 +321,7 @@ fn entry(case: &Case) -> u64 {
 /// A private copy of the reference-made fixture.
 pub fn copy(set: &str) -> ScratchImage {
     let image = ScratchDir::new("replicas-accounting").into_image("planted.img");
-    write_sparse(
-        &std::fs::read(fixture(&format!("{set}.img"))).unwrap(),
-        &image,
-    );
+    copy_sparse(fixture(&format!("{set}.img")), &image);
     image
 }
 
@@ -352,7 +349,7 @@ pub fn plant(set: &str, case: &Case) -> (ScratchImage, Bpos) {
         Plant::SetFirst(counter) => keys[0].value = counter.to_le_bytes().to_vec(),
     }
     keys.sort_by_key(|k| k.pos);
-    let mut writer = Writer::open(FileDevice::open_rw(&image).unwrap()).unwrap();
+    let mut writer = Writer::open(crate::common::UnsyncedDevice::open_rw(&image)).unwrap();
     writer.insert(ACCOUNTING, keys).unwrap();
     drop(writer);
     (image, planted.pos)

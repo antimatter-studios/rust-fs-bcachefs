@@ -502,11 +502,10 @@ fn an_image_the_reference_started_at_an_older_version_holds_its_state_words() {
             .unwrap();
         let version = format!("--version=1.{minor}");
         let reference = |args: &[&str]| {
-            let out = Command::new("bcachefs-ref")
-                .args(args)
-                .arg(image.as_path())
-                .output()
-                .expect("chore test:vm provides the reference tools");
+            let out = common::reference_runs::bounded_output(
+                Command::new("bcachefs-ref").args(args).arg(image.as_path()),
+            )
+            .expect("chore test:vm provides the reference tools");
             assert!(
                 out.status.success(),
                 "{args:?} failed; no case details retained"
@@ -721,7 +720,7 @@ fn assert_seen_by_reference(dir: &ScratchDir) {
 /// A damaged copy of the fixture in a private scratch directory, removed
 /// when the returned image is dropped, which the reference tools' chroot
 /// sees at the same path.
-fn damaged(name: &str, damage: impl FnOnce(&mut Vec<u8>, u64)) -> ScratchImage {
+fn damaged(name: &str, damage: impl FnOnce(&common::ImageFile, u64)) -> ScratchImage {
     assert!(
         Path::new("/usr/local/bin/bcachefs-ref").exists(),
         "the reference checker is not here: this runs inside the harness guest (`chore test:vm`)"
@@ -745,22 +744,23 @@ fn damaged(name: &str, damage: impl FnOnce(&mut Vec<u8>, u64)) -> ScratchImage {
     )
     .unwrap();
     let node = NodePtr::from_key(&k).unwrap().ptrs[0].offset * 512;
-    let mut b = std::fs::read(&src).unwrap();
-    damage(&mut b, node);
     let dir = ScratchDir::new("check-oracle");
     assert_seen_by_reference(&dir);
     let file = format!("{name}.img");
-    common::plant::write_sparse(&b, &dir.join(&file));
+    common::copy_sparse(&src, dir.join(&file));
+    damage(&common::ImageFile::open(dir.join(&file)), node);
     dir.into_image(file)
 }
 
 /// Whether the reference checker found anything: a failing status, or an
 /// error it reported and fixed nothing about (`-n`).
 fn reference_finds_a_problem(img: &Path) -> (bool, String) {
-    let out = Command::new("bcachefs-ref")
-        .args(["fsck", "-n", img.to_str().unwrap()])
-        .output()
-        .unwrap();
+    let out = common::reference_runs::bounded_output(Command::new("bcachefs-ref").args([
+        "fsck",
+        "-n",
+        img.to_str().unwrap(),
+    ]))
+    .unwrap();
     let text =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     // Any line naming an error, but not the options line, whose
@@ -1974,15 +1974,15 @@ fn both_checkers_agree_when_superblock_bucket_sizes_differ() {
 #[test]
 fn where_the_reference_finds_damage_this_checker_does_too() {
     let cases = [
-        damaged("node-header", |b, node| b[(node + 40) as usize] ^= 0xff),
+        damaged("node-header", |b, node| b.xor(node + 40, 0xff)),
         damaged("node-first-bset", |b, node| {
             // Find the first bset that holds keys and damage its first key.
-            let at = node as usize;
+            let at = node;
             let mut off = 512;
-            while u16::from_le_bytes([b[at + off + 16 + 22], b[at + off + 16 + 23]]) == 0 {
+            while u16::from_le_bytes(b.read(at + off + 16 + 22, 2).try_into().unwrap()) == 0 {
                 off += 512;
             }
-            b[at + off + 16 + 24 + 8] ^= 0xff;
+            b.xor(at + off + 16 + 24 + 8, 0xff);
         }),
     ];
     for img in &cases {

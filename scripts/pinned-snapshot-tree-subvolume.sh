@@ -20,7 +20,7 @@ timeout 1800 target/release/examples/differential "$fixtures" "$out" 80 1659440
 ctr="rust-fs-bcachefs-snapshot-tree-subvolume-$$"
 cleanup() { docker rm -f "$ctr" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
-docker run -d --name "$ctr" --memory 6g -v "$out:/work" debian:trixie sleep infinity >/dev/null
+docker run -d --name "$ctr" --memory 2g -v "$out:/work" debian:trixie sleep infinity >/dev/null
 docker exec "$ctr" bash -euc '
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
@@ -33,7 +33,7 @@ docker exec "$ctr" bash -euc '
     bcachefs version
 ' >"$out/reference-install.log" 2>&1
 python3 scripts/differential-fuzz.py judge "$out" "$fixtures" --container "$ctr" \
-    --jobs 4 --timeout 60 --version 1.39.7 --keep kernel-control --keep kernel-1659511
+    --jobs 1 --timeout 60 --version 1.39.7 --keep kernel-control --keep kernel-1659511
 
 python3 - "$out" <<'PY'
 import importlib.util

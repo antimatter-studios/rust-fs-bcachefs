@@ -115,15 +115,13 @@ static ALLOCATOR: Capped = Capped;
 
 // ---------------------------------------------------------------- fixtures
 
-/// Each fixture of `WI_FIXTURES`, read once, and what a clean pass over
-/// it found to mutate.
-fn bases() -> Vec<(&'static str, Arc<Vec<u8>>, Targets)> {
+/// Each fixture of `WI_FIXTURES`, opened read-only and left on disk, and
+/// what a clean pass over it found to mutate.
+fn bases() -> Vec<(&'static str, WiBase, Targets)> {
     WI_FIXTURES
         .iter()
         .map(|&name| {
-            let bytes = std::fs::read(common::fixture(name))
-                .unwrap_or_else(|e| panic!("reading the fixture {name}: {e}"));
-            let base = Arc::new(bytes);
+            let base = wi_base(&common::fixture(name));
             let t = targets(&base);
             (name, base, t)
         })
@@ -180,18 +178,18 @@ fn the_structures_a_clean_pass_reads_are_found_and_re_stamp_unchanged() {
         let (at, len) = t
             .superblock
             .unwrap_or_else(|| panic!("{name}: no superblock read"));
-        let sb = base[at as usize..at as usize + len].to_vec();
+        let sb = wi_read(&base, at, len);
         let mut b = sb.clone();
         restamp_superblock(&mut b);
         assert!(b == sb, "{name}: re-stamping the superblock changed it");
         for &(at, len) in t.nodes.iter().take(4) {
-            let node = base[at as usize..at as usize + len].to_vec();
+            let node = wi_read(&base, at, len);
             let mut b = node.clone();
             restamp_node(&mut b, t.block);
             assert!(b == node, "{name}: re-stamping the node at {at} changed it");
         }
         for &(at, len) in t.jsets.iter().take(4) {
-            let j = base[at as usize..at as usize + len].to_vec();
+            let j = wi_read(&base, at, len);
             let mut b = j.clone();
             restamp_jset(&mut b);
             assert!(

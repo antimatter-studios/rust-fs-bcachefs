@@ -3,11 +3,7 @@
 //! are the measurements recorded in docs/clean-room.md, "Snapshot pad,
 //! subvolume state and dirent type bytes".
 
-use super::common::{
-    fixture,
-    plant::{restamp_superblock, write_sparse},
-    ScratchDir, ScratchImage,
-};
+use super::common::{copy_sparse, fixture, plant::restamp_superblock, ScratchDir, ScratchImage};
 use fs_bcachefs::bkey::{key_type, Bkey, Bpos};
 use fs_bcachefs::btree::{self, btree_id};
 use fs_bcachefs::superblock::{Superblock, SB_HEADER_BYTES};
@@ -393,7 +389,7 @@ fn plant(
 ) -> (ScratchImage, Bpos) {
     let source = fixture(&format!("{set}.img"));
     let image = ScratchDir::new("key-field-bytes").into_image("planted.img");
-    write_sparse(&std::fs::read(&source).unwrap(), &image);
+    copy_sparse(&source, &image);
     let device = FileDevice::open(&source).unwrap();
     let superblock = Superblock::read(&device).unwrap();
     let mut key = btree::walk(&device, &superblock, id)
@@ -403,7 +399,7 @@ fn plant(
         .unwrap_or_else(|| panic!("{set}: the reference-made fixture has no such key"));
     edit(&mut key.value);
     let position = key.pos;
-    let mut writer = Writer::open(FileDevice::open_rw(&image).unwrap()).unwrap();
+    let mut writer = Writer::open(crate::common::UnsyncedDevice::open_rw(&image)).unwrap();
     writer.insert(id, vec![key]).unwrap();
     drop(writer);
     (image, position)
@@ -464,7 +460,6 @@ pub fn lower_version(image: &Path, minor: u16) {
         file.seek(SeekFrom::Start(sector * 512)).unwrap();
         file.write_all(&bytes).unwrap();
     }
-    file.sync_all().unwrap();
 }
 
 pub fn plant_type_byte(set: &str, original: u8, byte: u8) -> ScratchImage {

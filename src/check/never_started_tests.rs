@@ -14,6 +14,9 @@ use cases::{Case, On, CLAIMS_A_START, DEVICE_BYTES};
 const SUPERBLOCK: &[u8] = include_bytes!("../../tests/data/never-started-superblock-1.38.bin");
 
 /// An image that is only the byte ranges it was given; the rest reads as zero.
+/// It stays in memory because it holds no image: only a superblock's few KiB
+/// here, or the nonzero runs of a packed fixture capped at 1 MiB
+/// (`unclean_backpointer_tests.rs`), never the 256 MiB it reads as.
 pub(super) struct Ranges(pub(super) Vec<(u64, Vec<u8>)>);
 
 impl BlockRead for Ranges {

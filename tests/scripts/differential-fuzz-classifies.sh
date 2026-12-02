@@ -39,6 +39,30 @@ with open(sys.argv[1], "wb") as f:
     f.truncate(3 << 20)
 PY
 
+# The copy handles multiple patch records, a final partial MiB and bad patches.
+python3 - "$PY" "$tmp" <<'PYTEST' || fail "streaming sparse copy or patch handling failed"
+import importlib.util, pathlib, struct, sys
+spec = importlib.util.spec_from_file_location("differential", sys.argv[1])
+d = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(d)
+root = pathlib.Path(sys.argv[2])
+fixture = root / "partial.img"
+fixture.write_bytes(b"A" + bytes((1 << 20) + 7) + b"Z")
+patch = root / "patch"
+patch.write_bytes(struct.pack("<QI", 0, 1) + b"B" + struct.pack("<QI", (1 << 20) + 8, 1) + b"Y")
+d.lay(root / "copy.img", fixture, patch)
+expected = b"B" + bytes((1 << 20) + 7) + b"Y"
+assert (root / "copy.img").read_bytes() == expected
+for bad in (b"short", struct.pack("<QI", 0, 2) + b"x"):
+    patch.write_bytes(bad)
+    try:
+        d.lay(root / "copy.img", fixture, patch)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("truncated patch accepted")
+PYTEST
+
 # The reference's own lines on a clean image, as a fixture's fsck.txt has them.
 cat >"$tmp/clean.txt" <<'EOF'
 Running userspace offline fsck
@@ -327,6 +351,24 @@ for line in (
         print(f"a real finding is not a finding: {line!r}")
         bad += 1
 sys.exit(bad)
+PY
+
+# The reference's output is read as a stream (run 46541103012): a repeated line
+# is kept once, a long stream keeps its start and its end, and a run past its
+# deadline is stopped with its children and reads as status 124.
+python3 - "$PY" >"$tmp/bounded.txt" 2>&1 <<'PY' || fail "the reference's output is not read as a bounded stream: $(cat "$tmp/bounded.txt")"
+import importlib.util, sys, time
+spec = importlib.util.spec_from_file_location("differential", sys.argv[1])
+d = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(d)
+st, text = d.bounded_run(["sh", "-c", "echo first; yes 'reconstructing subvol 1' | head -n 200000; echo last; exit 3"], 60)
+assert (st, text) == (3, "first\nreconstructing subvol 1\nlast\n"), (st, text[:200])
+st, text = d.bounded_run(["sh", "-c", "seq 1 2000000; echo the end"], 60)
+assert st == 0 and text.startswith("1\n2\n") and text.endswith("the end\n"), (st, len(text))
+assert len(text) <= d.KEPT_HEAD + d.KEPT_TAIL, len(text)
+t = time.monotonic()
+assert d.bounded_run(["sh", "-c", "echo x; sleep 60"], 1) == (124, "")
+assert time.monotonic() - t < 30, "a child holding the pipe kept the read open"
 PY
 
 if [ "$fails" -gt 0 ]; then

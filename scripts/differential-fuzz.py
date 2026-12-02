@@ -58,6 +58,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import default74_native_proof as native74
+from bounded_output import KEPT_HEAD, KEPT_TAIL, bounded_run  # noqa: F401
 
 # The lines the reference checker prints on a clean image (the fixtures'
 # NAME.fsck.txt, recorded when they are built). Anything else it prints is
@@ -180,7 +181,7 @@ def grade_native_read(root):
         shutil.copyfile(root / "evidence.txt", copy / "evidence.txt")
         for directory in ("read", "listing"):
             shutil.copytree(root / directory, copy / directory)
-        subprocess.run(
+        status, text = bounded_run(
             [
                 "bash",
                 str(Path(__file__).with_name("pinned-default74-reference.sh")),
@@ -188,10 +189,10 @@ def grade_native_read(root):
                 str(copy),
                 READ_BINDING["inode"],
             ],
-            check=True,
-            capture_output=True,
-            timeout=30,
+            30,
         )
+        if status != 0:
+            raise ValueError(f"the native read grader refused the evidence ({status}):\n{text}")
 
 
 def export_read_proof(args):
@@ -259,37 +260,31 @@ def bound_native_read(case, image, control_sha256, proof):
     return None
 
 
-def nonzero_chunks(path):
-    """The fixture's non-zero MiB chunks and its size: a copy writes these
-    and leaves the rest a hole."""
-    chunks = []
-    with open(path, "rb") as f:
+def lay(image, fixture, patch):
+    """Stream a sparse fixture copy and apply the patch without loading either image."""
+    with open(fixture, "rb") as src, open(image, "wb") as dest:
         at = 0
         while True:
-            b = f.read(len(ZERO))
-            if not b:
+            chunk = src.read(len(ZERO))
+            if not chunk:
                 break
-            if b != ZERO[: len(b)]:
-                chunks.append((at, b))
-            at += len(b)
-    return chunks, at
-
-
-def lay(image, chunks, size, patch):
-    with open(image, "wb") as f:
-        for at, b in chunks:
-            f.seek(at)
-            f.write(b)
-        f.truncate(size)
-        with open(patch, "rb") as p:
-            data = p.read()
-        i = 0
-        while i < len(data):
-            at, n = struct.unpack_from("<QI", data, i)
-            i += 12
-            f.seek(at)
-            f.write(data[i : i + n])
-            i += n
+            if chunk != ZERO[: len(chunk)]:
+                dest.seek(at)
+                dest.write(chunk)
+            at += len(chunk)
+        dest.truncate(at)
+        with open(patch, "rb") as source:
+            while header := source.read(12):
+                if len(header) != 12:
+                    raise ValueError("truncated patch header")
+                offset, remaining = struct.unpack("<QI", header)
+                dest.seek(offset)
+                while remaining:
+                    chunk = source.read(min(remaining, len(ZERO)))
+                    if not chunk:
+                        raise ValueError("truncated patch data")
+                    dest.write(chunk)
+                    remaining -= len(chunk)
 
 
 def crashed(status):
@@ -298,11 +293,11 @@ def crashed(status):
     return status == 124 or status >= 128 or status < 0
 
 
-def judge_one(case, out, chunks, size, args):
+def judge_one(case, out, fixture, args):
     cid = case["id"]
     scratch = os.path.join(out, "scratch", cid + ".img")
     patch = os.path.join(out, "patches", cid + ".patch")
-    lay(scratch, chunks, size, patch)
+    lay(scratch, fixture, patch)
     read_binding = native74.bind(
         case, os.path.join(args.fixtures, case["fixture"]), scratch, patch, args.version
     )
@@ -331,17 +326,7 @@ def judge_one(case, out, chunks, size, args):
     # In the container, `timeout` stops the checker and this is a backstop
     # for docker itself; a stand-in has only this.
     limit = args.timeout + 30 if args.container else args.timeout
-    try:
-        r = subprocess.run(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=limit,
-            check=False,
-        )
-        status, text = r.returncode, r.stdout.decode("utf-8", "replace")
-    except subprocess.TimeoutExpired:
-        status, text = 124, ""
+    status, text = bounded_run(cmd, limit)
     if cid in args.keep and args.listings and args.container:
         listings = reference_listings(case, out, scratch, args)
     else:
@@ -388,17 +373,7 @@ def reference_listings(case, out, scratch, args):
             for name, argv in runs:
                 cmd = ["docker", "exec", args.container, "timeout", "-k", "5"]
                 cmd += [str(args.timeout), "bcachefs"] + argv
-                try:
-                    r = subprocess.run(
-                        cmd,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.STDOUT,
-                        timeout=args.timeout + 30,
-                        check=False,
-                    )
-                    st, text = r.returncode, r.stdout.decode("utf-8", "replace")
-                except subprocess.TimeoutExpired:
-                    st, text = 124, ""
+                st, text = bounded_run(cmd, args.timeout + 30)
                 if crashed(st) or any(INTERNAL.search(l) for l in text.splitlines()):
                     text = None
                 got[f"{image}.{name}"] = (st, text)
@@ -445,10 +420,10 @@ def judge(args):
                 if args.read_proof and fixture == READ_BINDING["fixture"]
                 else None
             )
-            chunks, size = nonzero_chunks(os.path.join(fixtures, fixture))
+            fixture_path = os.path.join(fixtures, fixture)
             for status in pool.map(
-                lambda c, chunks=chunks, size=size: judge_one(
-                    c, out, chunks, size, args
+                lambda c, fixture_path=fixture_path: judge_one(
+                    c, out, fixture_path, args
                 ),
                 group,
             ):
@@ -673,6 +648,7 @@ def classify(args):
     controls_bad, panics, unjudged, controls_crashed = [], [], 0, 0
     normal = controls(out, cases)
     proof = load_read_proof(args.read_evidence, args.version)
+    native_source_seen = False
     for case in cases:
         if case["ours"] == "panicked":
             counts["ours-panicked"] += 1
@@ -682,6 +658,12 @@ def classify(args):
         if ref is None:
             unjudged += 1
             continue
+        native_source_seen |= any(
+            native74.SOURCE in line for line in ref.get("lines", [])
+        )
+        # Reference output can be large; retain summaries only. Re-read an
+        # example from disk if the report needs it.
+        ref.pop("lines", None)
         case["ref"] = ref
         if ref["verdict"] == "crashed":
             counts["ref-crashed"] += 1
@@ -713,11 +695,7 @@ def classify(args):
     report += ["", f"Fixtures: {fixtures_from or 'unrecorded (a local run)'}."]
     report += ["", "| class | cases |", "|---|---|"]
     report += [f"| {label} | {counts[c]} |" for c, label in CLASSES.items()]
-    if any(
-        native74.SOURCE in line
-        for case in cases
-        for line in case.get("ref", {}).get("lines", [])
-    ):
+    if native_source_seen:
         report += [
             "",
             "Independent native data-read corroboration: " + native74.SOURCE,
@@ -763,7 +741,7 @@ def classify(args):
             "",
         ]
         for c in controls_bad:
-            report += example(c, c["ref"])
+            report += example(c, judged(out, c, normal.get(c["fixture"]), proof))
     if panics:
         report += ["", "## This crate panicked", ""]
         for c in panics:
@@ -787,7 +765,7 @@ def classify(args):
             report.append(f"Baseline line: `{k[0]}\\t{k[1]}\\t{k[2]}\\t<issue>`")
             report.append("")
             for c in classes[k][:2]:
-                report += example(c, c["ref"])
+                report += example(c, judged(out, c, normal.get(c["fixture"]), proof))
             report.append("")
     if classes:
         report += [
@@ -807,7 +785,10 @@ def classify(args):
             for k in known_with_examples:
                 report.append(f"### {k[0]} / {k[1]} / `{k[2]}`")
                 report.append("")
-                report += example(classes[k][0], classes[k][0]["ref"])
+                case = classes[k][0]
+                report += example(
+                    case, judged(out, case, normal.get(case["fixture"]), proof)
+                )
                 report.append("")
     if unseen:
         report += ["", "## Baseline classes not seen in this run", ""]
@@ -1022,7 +1003,7 @@ def main():
         "--container", help="run `bcachefs fsck -n` in this running container"
     )
     how.add_argument("--reference", help="a stand-in, given the image's path (tests)")
-    j.add_argument("--jobs", type=int, default=4)
+    j.add_argument("--jobs", type=int, default=1)
     j.add_argument("--timeout", type=int, default=60)
     j.add_argument("--read-evidence")
     j.add_argument("--version", default="(unknown version)")

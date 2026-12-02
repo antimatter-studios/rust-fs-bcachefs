@@ -74,14 +74,13 @@ fn every_reference_made_image_agrees_with_its_bucket_counters() {
 pub fn damaged(
     set: &str,
     what: &str,
-    damage: impl FnOnce(&mut Vec<u8>, &Superblock),
+    damage: impl FnOnce(&common::ImageFile, &Superblock),
 ) -> common::ScratchImage {
-    let mut b = std::fs::read(fixture(&format!("{set}.img"))).unwrap();
     let sb = Superblock::read(&FileDevice::open(fixture(&format!("{set}.img"))).unwrap()).unwrap();
-    damage(&mut b, &sb);
     let p = common::ScratchDir::new(&format!("check-{set}-{what}"))
         .into_image(format!("{set}-{what}.img"));
-    common::plant::write_sparse(&b, &p);
+    common::copy_sparse(fixture(&format!("{set}.img")), &p);
+    damage(&common::ImageFile::open(&p), &sb);
     p
 }
 
@@ -114,10 +113,10 @@ fn kinds(p: &Path) -> Vec<&'static str> {
 #[test]
 fn a_damaged_btree_node_is_found() {
     let p = damaged("default", "dirents-node", |b, sb| {
-        let at = root_node_at(sb, btree_id::DIRENTS) as usize;
+        let at = root_node_at(sb, btree_id::DIRENTS);
         // Inside the node header, which the first bset's checksum covers;
         // the reference names it too (tests/check_oracle.rs).
-        b[at + 40] ^= 0xff;
+        b.xor(at + 40, 0xff);
     });
     assert!(kinds(&p).contains(&"btree_node"), "{:?}", kinds(&p));
 }
@@ -139,7 +138,7 @@ fn damaged_file_data_is_found() {
         .find(|k| k.pos.inode == ino)
         .unwrap();
         let e = fs_bcachefs::extent::DataExtent::from_key(&e).unwrap();
-        b[(e.ptr.offset * 512 + 100) as usize] ^= 0xff;
+        b.xor(e.ptr.offset * 512 + 100, 0xff);
     });
     assert!(kinds(&p).contains(&"extent_data"), "{:?}", kinds(&p));
 }
@@ -149,7 +148,7 @@ fn damaged_file_data_is_found() {
 /// still checked (and clean).
 #[test]
 fn a_damaged_superblock_is_found() {
-    let p = damaged("default", "superblock", |b, _| b[4096 + 0x48] ^= 0xff);
+    let p = damaged("default", "superblock", |b, _| b.xor(4096 + 0x48, 0xff));
     assert_eq!(kinds(&p), vec!["superblock_copy"], "{:?}", &*p);
 }
 
@@ -159,7 +158,7 @@ fn a_damaged_superblock_is_found() {
 fn a_superblock_with_no_readable_copy_is_reported() {
     let p = damaged("default", "superblock-all", |b, sb| {
         for &sector in &sb.layout.sb_offsets {
-            b[(sector * 512) as usize + 0x48] ^= 0xff;
+            b.xor(sector * 512 + 0x48, 0xff);
         }
     });
     assert_eq!(kinds(&p), vec!["superblock"], "{:?}", &*p);

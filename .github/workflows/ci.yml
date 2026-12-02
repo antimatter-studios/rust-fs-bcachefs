@@ -301,6 +301,10 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ needs.fixtures-gate.outputs.runner }}
     timeout-minutes: 45
+    env:
+      # The fixture guest is separate from the kernel-oracle guest.
+      FLTH_SHARED_MEMORY: 2G
+      BCACHEFS_STOP_FIXTURE_GUEST: "1"
     steps:
       - name: gh for the gated runner
         # A gated self-hosted runner has no GitHub CLI, and this job calls gh
@@ -337,7 +341,7 @@ jobs:
         # Ubuntu 24.04 packages virtiofsd 1.10.0, which never answers a
         # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
         # match LINUX_HARNESS_REF in chores.yml.
-        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@v0.9.1
+        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@v0.11.1
       - name: KVM, QEMU and Vagrant
         id: vm-host
         if: steps.source.outputs.kept != 'true'
@@ -572,7 +576,7 @@ jobs:
         # Ubuntu 24.04 packages virtiofsd 1.10.0, which never answers a
         # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
         # match LINUX_HARNESS_REF in chores.yml.
-        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@v0.9.1
+        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@v0.11.1
       - name: KVM, QEMU and Vagrant
         id: vm-host
         run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh

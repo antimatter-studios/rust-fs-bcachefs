@@ -185,14 +185,7 @@ fn main() {
 
     let (mut total, mut found, mut panicked) = (0usize, 0usize, 0usize);
     for name in WI_FIXTURES {
-        let path = fixtures.join(name);
-        let bytes = std::fs::read(&path).unwrap_or_else(|e| {
-            panic!(
-                "{}: {e} (the fixtures are built by `chore fixtures`)",
-                path.display()
-            )
-        });
-        let base = Arc::new(bytes);
+        let base = wi_base(&fixtures.join(name));
         let t = targets(&base);
         let stem = name.trim_end_matches(".img");
         let seeds = std::iter::once(None).chain((first..first + cases).map(Some));

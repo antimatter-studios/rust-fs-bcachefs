@@ -30,7 +30,7 @@ Path(sys.argv[3]).write_text('#[path = "' + sys.argv[2] + '"]\n#[allow(dead_code
                              'use std::process::Output;\n'
                              'fn classify(native: Output) -> (i32, String) {\n'
                              + classification + '\n}\n' + r'''
-use reference_runs::{comparable_lines, finished, RUNS_PER_IMAGE, WRAPPER};
+use reference_runs::{bounded, comparable_lines, finished, KEPT_HEAD, KEPT_TAIL, RUNS_PER_IMAGE, WRAPPER};
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::os::unix::process::ExitStatusExt;
@@ -194,6 +194,35 @@ fn what_two_runs_cannot_share_is_left_out() {
         assert_eq!(comparable_lines(line), Vec::<String>::new());
     }
 }
+#[test]
+fn a_line_the_reference_repeats_is_kept_once() {
+    // 1.87 GB of this one line in the 2 GiB guest (#767, run 46481718627).
+    let mut text = b"check_inodes...reconstructing subvol 1 with root inode 4096\n".to_vec();
+    for _ in 0..200_000 {
+        text.extend_from_slice(b"reconstructing subvol 1 with root inode 4096\n");
+    }
+    text.extend_from_slice(b"reconstructing subvol 1 with root inode 4096\n done (0 seconds)\nlast");
+    assert_eq!(
+        bounded(&text[..]),
+        b"check_inodes...reconstructing subvol 1 with root inode 4096\nreconstructing subvol 1 with root inode 4096\n done (0 seconds)\nlast".to_vec()
+    );
+}
+
+#[test]
+fn a_long_stream_keeps_its_start_and_its_end() {
+    let mut text = Vec::new();
+    let mut n = 0u64;
+    while text.len() < KEPT_HEAD + 4 * KEPT_TAIL {
+        text.extend_from_slice(format!("line {n}\n").as_bytes());
+        n += 1;
+    }
+    text.extend_from_slice(b"timeout: sending signal TERM to command 'stand-in'\n");
+    let kept = bounded(&text[..]);
+    assert!(kept.len() <= KEPT_HEAD + KEPT_TAIL);
+    assert!(kept.starts_with(b"line 0\nline 1\n"));
+    assert!(kept.ends_with(b"timeout: sending signal TERM to command 'stand-in'\n"));
+}
+
 ''')
 PY
 status=$?

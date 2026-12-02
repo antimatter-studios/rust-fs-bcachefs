@@ -32,7 +32,7 @@ fn a_write_refused_for_space_leaves_the_file_unchanged() {
     let before = read(&img, path);
 
     // Fill the filesystem until a create is refused for space.
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     let mut made = 0;
     while w
         .create_file(
@@ -53,7 +53,7 @@ fn a_write_refused_for_space_leaves_the_file_unchanged() {
     let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
     let ino = fs.lookup(path).unwrap();
     drop(fs);
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     let result = w.write_at(ino, before.len() as u64 - 1, &[0xAB; 11]);
     drop(w);
 

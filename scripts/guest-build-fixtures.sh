@@ -205,9 +205,16 @@ for dirpath, dirnames, filenames in os.walk(root):
             e["type"] = "dir"
         else:
             e["type"] = "file"
-            data = open(full, "rb").read()
-            e["size"] = len(data)
-            e["sha256"] = hashlib.sha256(data).hexdigest()
+            # Hashed 1 MiB at a time, never read whole: a file here can be
+            # sparse and many MiB long (guest-age.py writes one 8 MiB past
+            # its start), and through FUSE every byte is read.
+            h, size = hashlib.sha256(), 0
+            with open(full, "rb") as f:
+                for block in iter(lambda: f.read(1 << 20), b""):
+                    h.update(block)
+                    size += len(block)
+            e["size"] = size
+            e["sha256"] = h.hexdigest()
         entries.append(e)
 entries.sort(key=lambda e: e["path"])
 json.dump({"entries": entries}, open(dest, "w"), indent=1)

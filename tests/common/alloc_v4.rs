@@ -1,4 +1,4 @@
-use super::common::{fixture, plant::write_sparse, ScratchDir, ScratchImage};
+use super::common::{copy_sparse, fixture, ScratchDir, ScratchImage};
 use fs_bcachefs::bkey::{key_type, Bpos};
 use fs_bcachefs::btree::{self, btree_id};
 use fs_bcachefs::superblock::Superblock;
@@ -37,7 +37,7 @@ pub const CASES: &[Case] = &[
 pub fn plant(set: &str, (start, backpointers, bytes, _): Case) -> (ScratchImage, Bpos) {
     let source = fixture(&format!("{set}.img"));
     let image = ScratchDir::new("alloc-v4-size").into_image("planted.img");
-    write_sparse(&std::fs::read(&source).unwrap(), &image);
+    copy_sparse(&source, &image);
     let device = FileDevice::open(&source).unwrap();
     let superblock = Superblock::read(&device).unwrap();
     let mut key = btree::walk(&device, &superblock, btree_id::ALLOC)
@@ -50,7 +50,7 @@ pub fn plant(set: &str, (start, backpointers, bytes, _): Case) -> (ScratchImage,
     let flags = (flags & !0x3ffc) | (start << 2) | (backpointers << 8);
     key.value[8..12].copy_from_slice(&flags.to_le_bytes());
     let position = key.pos;
-    let mut writer = Writer::open(FileDevice::open_rw(&image).unwrap()).unwrap();
+    let mut writer = Writer::open(crate::common::UnsyncedDevice::open_rw(&image)).unwrap();
     writer.insert(btree_id::ALLOC, vec![key]).unwrap();
     drop(writer);
     (image, position)

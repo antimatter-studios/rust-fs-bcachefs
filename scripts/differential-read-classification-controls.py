@@ -10,10 +10,12 @@ import copy
 import importlib.util
 import json
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bounded_output import bounded_run  # noqa: E402
 
 
 def main():
@@ -175,7 +177,7 @@ def main():
             )
             (refs / (case["id"] + ".read.json")).write_text(canonical)
             (out / "baseline").write_text("")
-            result = subprocess.run(
+            returncode, stdout = bounded_run(
                 [
                     sys.executable,
                     str(script),
@@ -190,23 +192,19 @@ def main():
                     "--read-evidence",
                     str(out / "absent") if special == "absent" else str(evidence),
                 ],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                check=False,
-                timeout=40,
+                40,
             )
             report = (out / "report.md").read_text()
-            valid = (result.returncode == 0) == accepted
+            valid = (returncode == 0) == accepted
             valid &= ("Independent native data-read findings" in report) == accepted
             valid &= (refs / (case["id"] + ".read.json")).read_text() == canonical
             if accepted:
                 valid &= f"fsck remains {original} (exit 0)" in report
             else:
-                valid &= "NEW ours-only" in result.stdout
+                valid &= "NEW ours-only" in stdout
             if not valid:
                 failures += 1
-                print(f"FAIL: {name}: {result.stdout}")
+                print(f"FAIL: {name}: {stdout}")
             else:
                 print(f"ok: {name}")
     print(
