@@ -399,7 +399,7 @@ fn plant(
         .unwrap_or_else(|| panic!("{set}: the reference-made fixture has no such key"));
     edit(&mut key.value);
     let position = key.pos;
-    let mut writer = Writer::open(FileDevice::open_rw(&image).unwrap()).unwrap();
+    let mut writer = Writer::open(crate::common::UnsyncedDevice::open_rw(&image)).unwrap();
     writer.insert(id, vec![key]).unwrap();
     drop(writer);
     (image, position)
@@ -460,7 +460,6 @@ pub fn lower_version(image: &Path, minor: u16) {
         file.seek(SeekFrom::Start(sector * 512)).unwrap();
         file.write_all(&bytes).unwrap();
     }
-    file.sync_all().unwrap();
 }
 
 pub fn plant_type_byte(set: &str, original: u8, byte: u8) -> ScratchImage {

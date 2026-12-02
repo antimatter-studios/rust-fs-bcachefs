@@ -349,7 +349,7 @@ pub fn plant(set: &str, case: &Case) -> (ScratchImage, Bpos) {
         Plant::SetFirst(counter) => keys[0].value = counter.to_le_bytes().to_vec(),
     }
     keys.sort_by_key(|k| k.pos);
-    let mut writer = Writer::open(FileDevice::open_rw(&image).unwrap()).unwrap();
+    let mut writer = Writer::open(crate::common::UnsyncedDevice::open_rw(&image)).unwrap();
     writer.insert(ACCOUNTING, keys).unwrap();
     drop(writer);
     (image, planted.pos)
