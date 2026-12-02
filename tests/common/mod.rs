@@ -110,6 +110,49 @@ fn data_ranges(file: &std::fs::File, len: u64) -> Vec<(u64, u64)> {
     ranges
 }
 
+/// A scratch image opened for writing that does not wait for the disk: every
+/// write reaches the file, and `flush` does nothing. Each commit of the writer
+/// flushes, and a test that commits thousands of times spent nearly all its
+/// time in `fdatasync` on a busy disk: `oracle_failed_write` made 2,495 of
+/// them in 400 s for under a second of work, and the oracle job was cancelled
+/// in it at 45 minutes (run 46759366938). These tests read the file back on
+/// the same machine; none is about surviving a power cut.
+pub struct UnsyncedDevice(fs_core::FileDevice);
+
+impl UnsyncedDevice {
+    pub fn open_rw(path: impl AsRef<std::path::Path>) -> UnsyncedDevice {
+        UnsyncedDevice(fs_core::FileDevice::open_rw(path.as_ref()).unwrap())
+    }
+}
+
+impl fs_core::BlockRead for UnsyncedDevice {
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> fs_core::Result<()> {
+        self.0.read_at(offset, buf)
+    }
+
+    fn size_bytes(&self) -> u64 {
+        self.0.size_bytes()
+    }
+}
+
+impl fs_core::BlockDevice for UnsyncedDevice {
+    fn write_at(&self, offset: u64, buf: &[u8]) -> fs_core::Result<()> {
+        self.0.write_at(offset, buf)
+    }
+
+    fn flush(&self) -> fs_core::Result<()> {
+        Ok(())
+    }
+
+    fn is_writable(&self) -> bool {
+        self.0.is_writable()
+    }
+
+    fn set_len(&self, new_len: u64) -> fs_core::Result<()> {
+        self.0.set_len(new_len)
+    }
+}
+
 /// An image file read and changed in place at byte offsets. A test that
 /// damages an image copies the fixture with `copy_sparse` and patches the
 /// copy here: only the bytes it reads or writes are ever in memory, never the

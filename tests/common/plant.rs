@@ -169,7 +169,7 @@ fn root_the_xattrs_btree(img: &Path) {
     use fs_bcachefs::inode::ROOT_INO;
     use fs_bcachefs::write::Writer;
 
-    let mut w = Writer::open(FileDevice::open_rw(img).unwrap()).unwrap();
+    let mut w = Writer::open(crate::common::UnsyncedDevice::open_rw(img)).unwrap();
     w.set_xattr(ROOT_INO, b"user.donor", b"x").unwrap();
     w.remove_xattr(ROOT_INO, b"user.donor").unwrap();
 }
@@ -179,7 +179,7 @@ fn root_the_xattrs_btree(img: &Path) {
 #[cfg(feature = "write")]
 fn compact(img: &Path, id: u8) {
     use fs_bcachefs::write::Writer;
-    let mut w = Writer::open(FileDevice::open_rw(img).unwrap()).unwrap();
+    let mut w = Writer::open(crate::common::UnsyncedDevice::open_rw(img)).unwrap();
     w.compact_root(id).unwrap();
     drop(w);
     assert_eq!(
@@ -341,10 +341,9 @@ pub fn move_root(img: &Path, from: u8, to: u8) {
         f.seek(SeekFrom::Start(sector * 512)).unwrap();
         f.write_all(b).unwrap();
     }
-    f.sync_all().unwrap();
     drop(f);
 
-    let mut writer = Writer::open(FileDevice::open_rw(img).unwrap()).unwrap();
+    let mut writer = Writer::open(crate::common::UnsyncedDevice::open_rw(img)).unwrap();
     writer.insert(13, vec![backpointer]).unwrap();
     writer
         .insert(ACCOUNTING, vec![old_usage, new_usage])
