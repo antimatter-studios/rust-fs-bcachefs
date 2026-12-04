@@ -35,7 +35,7 @@ vars:
   # one. The shared guest is sized by a host resource profile.
   # v0.9.1: a macOS host needs the virtiofsd port 1.14.0.1 or newer, and a
   # grep check under pipefail no longer fails on its own match.
-  LINUX_HARNESS_REF: v0.9.1
+  LINUX_HARNESS_REF: v0.13.0
 
 includes:
   vm:
