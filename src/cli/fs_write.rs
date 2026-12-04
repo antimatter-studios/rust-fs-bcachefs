@@ -56,7 +56,7 @@ pub fn subcommands(cmd: Cmd) -> Cmd {
                     .action(ArgAction::SetTrue),
             )
             .after_help(
-                "Examples:\n  printf 'hello\\n' | fs.bcachefs disk.img write /hello.txt\n  fs.bcachefs disk.img write /hello.txt --from hello.txt\n  fs.bcachefs disk.img write /hello.txt --from hello.txt --mode 640 --journal\n  fs.bcachefs disk.img write /hello.txt --from hello.txt --atomic\n\nput is an identical alias. --mode sets permissions only when creating a file. Each --journal write is one journal entry; a write that does not fit one journal bucket is refused, and an existing file is left unchanged. Without --atomic an existing file is rewritten in place, and a crash part way through can leave it part old, part new.\n\n--atomic implies --journal. The new contents go into a temporary name beside PATH, then one rename, one journal entry, replaces PATH with them, keeping the old file's mode, owner and extended attributes. A crash leaves exactly the old file or the new one under PATH; a crash before the rename can leave the temporary name (.fs-bcachefs-atomic-*.partial), which the next --atomic write of PATH removes. --atomic refuses, exit 3, with nothing written, a file with several names (replacing one would leave the others on the old contents) and a file whose removal does not fit one journal entry.",
+                "Examples:\n  printf 'hello\\n' | fs.bcachefs disk.img write /hello.txt\n  fs.bcachefs disk.img write /hello.txt --from hello.txt\n  fs.bcachefs disk.img write /hello.txt --from hello.txt --mode 640 --journal\n  fs.bcachefs disk.img write /hello.txt --from hello.txt --atomic\n\nput is an identical alias. --mode sets permissions only when creating a file. Each --journal write is one journal entry; a write that does not fit one journal bucket is refused, and an existing file is left unchanged. Without --atomic an existing file is rewritten in place, and a crash part way through can leave it part old, part new.\n\n--atomic implies --journal. The new contents go into a temporary name beside PATH, then one rename, one journal entry, replaces PATH with them, keeping the old file's mode, owner and extended attributes. The new file's times are its own and inode flags are not carried over. A crash leaves exactly the old file or the new one under PATH; a crash before the rename can leave the temporary name (.fs-bcachefs-atomic-*.partial), mode 0600 and owned by root, which the next --atomic write of PATH removes. --atomic refuses, exit 3, with nothing written, a file with several names (replacing one would leave the others on the old contents), a file whose removal does not fit one journal entry or whose data is reflinked, a file carrying an extended attribute this tool cannot write or a data option set on the file itself, and a temporary name taken by anything but PATH's own stage.",
             ),
     )
     .subcommand(
@@ -284,15 +284,24 @@ pub(super) fn write_path(
 
 /// `write --atomic`'s refusals (#777), judged through a writer on a
 /// read-only device, so a refused write opens nothing for writing.
-fn atomic_preflight(target: &Target<'_>, p: &str, ino: u64) -> Result<(), CliError> {
+fn atomic_preflight(target: &Target<'_>, p: &str, dir: u64, name: &[u8]) -> Result<(), CliError> {
     let w = Writer::open_journalled(target.open()?).map_err(failed)?;
-    match w.atomic_refusal(ino).map_err(failed)? {
+    let stage = atomic_stage(name);
+    let nothing = "nothing was written";
+    match w.atomic_refusal(dir, name, &stage).map_err(failed)? {
         None => Ok(()),
         Some(AtomicRefusal::Names(n)) => Err(CliError::refused(format!(
-            "--atomic: {p} has {n} names; replacing one would leave the others on the old contents; nothing was written"
+            "--atomic: {p} has {n} names; replacing one would leave the others on the old contents; {nothing}"
         ))),
         Some(AtomicRefusal::TooBig) => Err(CliError::refused(format!(
-            "--atomic: replacing {p} does not fit one journal entry on this image; nothing was written"
+            "--atomic: replacing {p} does not fit one journal entry on this image; {nothing}"
+        ))),
+        Some(AtomicRefusal::Metadata(m)) => Err(CliError::refused(format!(
+            "--atomic: {p} carries {m}, which replacing it would lose; {nothing}"
+        ))),
+        Some(AtomicRefusal::StageTaken) => Err(CliError::refused(format!(
+            "--atomic: the temporary name {} beside {p} is taken by an entry this tool did not stage for it; {nothing}",
+            String::from_utf8_lossy(&stage)
         ))),
     }
 }
@@ -337,9 +346,9 @@ fn run_verb(target: &Target<'_>, verb: &str, m: &ArgMatches) -> Result<Outcome, 
             }
             let atomic = m.get_flag("atomic");
             let (dir, name, existing) = write_path(target, &p, atomic || m.get_flag("journal"))?;
-            if let Some(ino) = existing.filter(|_| atomic) {
+            if atomic {
                 // Refused before the image is opened for writing (#777).
-                atomic_preflight(target, &p, ino)?;
+                atomic_preflight(target, &p, dir, &name)?;
             }
             let mut data = Vec::new();
             match m.get_one::<OsString>("from") {
@@ -359,10 +368,11 @@ fn run_verb(target: &Target<'_>, verb: &str, m: &ArgMatches) -> Result<Outcome, 
                     Ok(ino) => ino,
                     Err(e) => {
                         // A writer a failed commit left is not trusted with
-                        // the clean-up; a fresh one removes the stage.
+                        // the clean-up; a fresh one removes the stage, and
+                        // only when it is this name's stage.
                         drop(w);
                         let _ = Writer::open_journalled(target.open_rw()?)
-                            .and_then(|mut w| w.unlink_in_steps(dir, &stage));
+                            .and_then(|mut w| w.remove_atomic_stage(dir, &name, &stage));
                         return Err(failed(e));
                     }
                 };
