@@ -127,7 +127,9 @@ for tool in bcachefs-ref findmnt mountpoint fusermount3 umount cp truncate sleep
     ln -s stand-in "$tools/$tool"
 done
 
-FIXTURE_PYTHON="$(command -v python3)"
+# Resolve the interpreter before the stand-in goes on PATH. Launcher shims
+# can otherwise resolve the stand-in again and recurse.
+FIXTURE_PYTHON="$(python3 -c 'import sys; print(sys.executable)')" || exit 1
 export FIXTURE_PYTHON
 status=0 output='' transcript='' case_dir=''
 # run_case NAME: the step over stand-ins, bounded. setsid and timeout come from

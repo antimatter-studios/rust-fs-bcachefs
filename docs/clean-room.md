@@ -450,9 +450,8 @@ all eight fixture sets.
   wrote no tree (it reports no files written, where with `--no_passphrase`
   it reports 313), and a guard in the build now fails when the image holds
   fewer than half of `encrypted`'s non-zero 4K blocks. The crypt field
-  bytes above were read from the superblocks-only image; that
-  `set-passphrase` writes the same layout is #273's to confirm on the new
-  image. `tests/oracle_encrypted_passphrase.rs` requires the image to be
+  bytes above were first read from the superblocks-only image. The
+  complete image has the same layout, confirmed below. `tests/oracle_encrypted_passphrase.rs` requires the image to be
   marked clean and the reference mount, unlocked from the passphrase file,
   to read the source tree from it.
 - The superblock printer will not print this image without its
@@ -465,6 +464,19 @@ all eight fixture sets.
   has not been observed and is refused. Checked by
   `tests/oracle_refused.rs` on both images, against the printer: it reads
   the unsealed one and refuses the sealed one for want of a passphrase.
+
+- **Passphrase key and seal (#699).** The `encrypted-passphrase.img` in CI
+  run 46254203269 has a crypt field starting with eight zero bytes and the
+  little-endian words 14, 3, 4, 0. Candidate scrypt calculations on the
+  recorded passphrase tested those numbers as work factors, directly and
+  as exponents, with empty, fixed ASCII, and UUID-derived salts. Using
+  `N = 2^14`, `r = 2^3`, `p = 2^4` and the seven bytes `bcache\0`
+  yielded a 32-byte key. OpenSSL ChaCha20 with IV words
+  `[0, 0, LE32(uuid[0..4]), LE32(uuid[4..8])]`, using the internal UUID,
+  decoded the first eight sealed bytes to the known magic. Decrypting all
+  40 bytes with the same keystream yielded a key that passes the btree
+  and extent MACs and reads every file to the independent source SHA-256.
+  Unobserved parameter combinations are refused before deriving a key.
 
 ### Encryption: btree nodes (`src/crypt.rs`, `src/btree.rs`) -- documented scheme, observed layout
 
@@ -612,6 +624,18 @@ all eight fixture sets.
   (0 to 15) and one of the uncompressed or compressed size, less one or
   times 512, each shifted 0 to 31 bits. An LZ4 extent stays refused until
   its nonce is found.
+- **LZ4 extent nonces (#699).** In the fixture from CI run 46254203269,
+  the 4 KiB overwrite of `/text` has known bytes. Compressing those bytes
+  with the independent LZ4 library gives a 37-byte block. Candidate shifts
+  of the sizes and compression type in the uncompressed nonce matched its
+  ciphertext only when the uncompressed sector count occupied word 0 at
+  bit 22 and the compression type (3) occupied word 3 at bit 24.
+  `[uncompressed_sectors << 22, version, 0, 0x1300_0000]` reproduces all
+  nine LZ4 MACs in that image (including a split extent listed twice).
+  The reader authenticates before decompressing and applies the live
+  offset to the plaintext. Other compressed types, LZ4 CRC nonce offsets,
+  and a sector count that cannot fit above bit 22 are refused.
+
 - **A nonce offset (#331)** advances the block counter. S4: the
   `encrypted-compressed.img` of merge-queue run 39806426452 (2026-10-22)
   held the partly overwritten extent of #329 narrowed by the reference: key
@@ -626,6 +650,11 @@ all eight fixture sets.
   `[21 * 8, version, 0, 0x1000_0000]` reproduces its stored 80-bit MAC:
   the offset counts sectors, each eight 64-byte ChaCha20 blocks, so the
   narrowed bytes keep the keystream they had in the original extent.
+  The fixture now syncs after the writable mount reads the manifest. In a
+  three local harness builds with reference tools 1.39.7 this preserved an
+  incompressible 43-sector entry with data offset 0 and nonce offset 21.
+  The reference mount's SHA-256 for `/random` matched the independently
+  regenerated source with its 4 KiB overwrite.
 - **The MAC** is Poly1305 over the extent's stored bytes (the ciphertext,
   all of its compressed size), keyed with the first 32 keystream bytes of
   its nonce with `0x8000_0000` XORed into word 3, as for a btree node. Its
@@ -640,9 +669,12 @@ all eight fixture sets.
   refuses an extent with no MAC (S1 9.1.4: every data pointer carries
   one), and outside one an encrypted extent, for want of a key. It refuses
   what has not been observed rather than give it a guessed nonce: a
-  compressed extent, a nonce offset, a version of 2^32 or more, a checksum
-  type other than 3 or 4, and an extent of which only part is live (one partly
-  overwritten, #275).
+  compressed extent outside the observed LZ4 layout or a version of 2^32 or more. It accepts checksum types
+  3 and 4. For partly overwritten incompressible data (#699), the MAC covers
+  the entire range named by the crc entry. The reader decrypts that range
+  with the crc nonce offset and then selects the live sectors with the crc
+  data offset. The oracle compares the surviving bytes of the reference's
+  overwritten random file against its mounted SHA-256.
 - Checked: `tests/oracle_encrypted.rs` reads every file of `encrypted.img`
   against the SHA-256 in `encrypted.json`, which the fixture build writes
   from the tree it formats the image from. In the test VM the reference
@@ -1281,6 +1313,7 @@ layout's last copy moved); #576 tracks that. On a filesystem that was not
 shut down cleanly nothing here is judged, as for the other allocation checks. No
 reference source was read.
 
+
 ## Open questions
 
 Facts this reader needs that neither documentation nor black-box observation
@@ -1372,8 +1405,8 @@ has settled yet. Each needs a fixture that exercises it, not a guess.
    byte layouts are still to be learned by computation over known
    plaintext: #159, broken down into #270 to #277. The crypt field's
    layout is observed (#270, "Encryption: the crypt field" above); the
-   scrypt parameters' place in it, the salt and how the master key is
-   sealed are #273's, learned from `encrypted-passphrase`. The btree
+   scrypt parameters, salt and key seal are measured on `encrypted-passphrase`
+   under "Encryption: the crypt field". The btree
    nodes' nonce, MAC and encrypted bytes are observed (#271, "Encryption:
    btree nodes" above), and so are an uncompressed data extent's (#272,
    "Encryption: data extents" above); a compressed or partly overwritten
@@ -3641,3 +3674,39 @@ btree, in every snapshot, and compares a cleanly shut down filesystem's counter
 with that number. That this count is the reference's is held by every fixture
 checking clean, and by `check_oracle.rs`, which changes and removes the key in the
 guest and requires both checkers to report it. No GPL source was read.
+
+## A metadata bucket's data type (#576)
+
+Seen on a copy of `default.img` with the third superblock copy's layout offset
+moved down by 64 sectors in every copy, each re-stamped. The reference checker
+1.39.7 exited 9 and printed "bucket 0:2015 gen 0 has wrong data_type: got free,
+should be sb" for the bucket the copy moved into, which had no alloc key (S3,
+black box). No GPL source was read.
+
+The checker therefore requires an alloc key of data type sb, journal or btree
+for each bucket the superblock copies, the journal or a btree node hold, under
+the conditions of "A bucket's sector counters". `tests/check_oracle.rs` changes
+and removes the key of one bucket of each type in the guest and requires the
+reference to print the same line this checker does.
+
+## Three more accounting and backpointer findings (#741)
+
+Observed in the reference checker's own printed output, nightly differential
+runs 45837218401 and 46013685297 (reference 1.39.7, S3):
+
+- A second backpointer at offset 1 of an extent's sector, in a bucket whose
+  backpointers then exceed its dirty sectors, is reported as "backpointer
+  doesn't match extent it points to", and the reference wants it at the
+  extent's own position (default.img and block4k.img seed 1662678). This
+  crate reports one only where every extent claim on that sector has an
+  observed offset.
+- A btree's own accounting key is judged for btrees other than logged_ops:
+  "accounting mismatch for btree btree=dirents: got 320 1 1 should be 320 5
+  1" (kernel-rootsnap.img seed 1662718), and, with the key's type changed,
+  "btree btree=snapshot_trees: got 0 0 0 should be 64 1 0" (seed 1662737).
+  A btree with no key at all is judged for logged_ops and snapshot_trees
+  only; whether every btree with a root must have one is an open question.
+- A per-snapshot counter over two inline_data keys has no data sectors:
+  "got 2 112 4654105073906763887 should be 2 112 0" (seed 1662646). This
+  crate wants 0 only where every counted key is inline_data or dirent. What
+  the other key types count is an open question.

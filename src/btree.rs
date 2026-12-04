@@ -550,6 +550,7 @@ pub fn successor(p: Bpos) -> Bpos {
 pub struct Cursor<'a> {
     walk: Walk<'a>,
     cache: Option<&'a NodeCache>,
+    master_key: Option<&'a crate::crypt::MasterKey>,
     root_level: u8,
     /// `None` for a btree with no root recorded: it holds nothing.
     root: Option<NodePtr>,
@@ -573,6 +574,16 @@ impl<'a> Cursor<'a> {
         id: u8,
         replay: Option<&'a crate::journal::Replay>,
     ) -> Result<Self> {
+        Self::new_keyed(dev, sb, id, replay, None)
+    }
+
+    pub(crate) fn new_keyed(
+        dev: &'a dyn BlockRead,
+        sb: &'a Superblock,
+        id: u8,
+        replay: Option<&'a crate::journal::Replay>,
+        master_key: Option<&'a crate::crypt::MasterKey>,
+    ) -> Result<Self> {
         let (root_level, root, root_max) = match root_of(sb, id, replay)? {
             Some((level, key)) => (level, Some(NodePtr::from_key(&key)?), key.pos),
             None => (0, None, Bpos::MAX),
@@ -590,6 +601,7 @@ impl<'a> Cursor<'a> {
             root,
             root_max,
             cache: None,
+            master_key,
             leaf: Vec::new().into_iter(),
             leaf_max: root_max,
             started: false,
@@ -626,13 +638,15 @@ impl<'a> Cursor<'a> {
                     &ptr,
                     self.walk.max_seq,
                     &self.walk.blacklist,
+                    self.master_key,
                 )?,
-                None => read_node_upto(
+                None => read_node_upto_keyed(
                     self.walk.dev,
                     self.walk.sb,
                     &ptr,
                     self.walk.max_seq,
                     &self.walk.blacklist,
+                    self.master_key,
                 )?,
             };
             check_header(&node, self.walk.id, level, &ptr, max)?;
@@ -704,6 +718,7 @@ impl NodeCache {
         ptr: &NodePtr,
         max_seq: u64,
         blacklist: &[(u64, u64)],
+        master_key: Option<&crate::crypt::MasterKey>,
     ) -> Result<Node> {
         // The blacklist is the superblock's, the same for every node a
         // cache sees, so it is not part of the key.
@@ -717,7 +732,7 @@ impl NodeCache {
         if let Some(n) = self.nodes.lock().ok().and_then(|m| m.get(&key).cloned()) {
             return Ok(n);
         }
-        let node = read_node_upto(dev, sb, ptr, max_seq, blacklist)?;
+        let node = read_node_upto_keyed(dev, sb, ptr, max_seq, blacklist, master_key)?;
         if let Ok(mut m) = self.nodes.lock() {
             if m.len() >= NODE_CACHE_CAP {
                 m.clear();
@@ -742,22 +757,36 @@ impl NodeCache {
 /// alone; which copy it prefers when both read and disagree is not observed,
 /// and this reader keeps the clean section's then.
 pub fn journal_for(dev: &dyn BlockRead, sb: &Superblock) -> Result<Option<crate::journal::Replay>> {
+    journal_for_keyed(dev, sb, None)
+}
+
+pub(crate) fn journal_for_keyed(
+    dev: &dyn BlockRead,
+    sb: &Superblock,
+    master_key: Option<&crate::crypt::MasterKey>,
+) -> Result<Option<crate::journal::Replay>> {
     if !sb.is_clean() {
-        return crate::journal::replay(dev, sb).map(Some);
+        return crate::journal::replay_keyed(dev, sb, master_key).map(Some);
     }
-    let Err(bad) = clean_roots_read(dev, sb) else {
+    let Err(bad) = clean_roots_read(dev, sb, master_key) else {
         return Ok(None);
     };
-    crate::journal::replay(dev, sb).map(Some).map_err(|e| {
-        Error::Corrupt(format!(
-            "{bad}; and the journal, which records every root again, does not replay: {e}"
-        ))
-    })
+    crate::journal::replay_keyed(dev, sb, master_key)
+        .map(Some)
+        .map_err(|e| {
+            Error::Corrupt(format!(
+                "{bad}; and the journal, which records every root again, does not replay: {e}"
+            ))
+        })
 }
 
 /// Whether every root the clean section records reads: its key decodes,
 /// its node reads, and the node is of that btree and level.
-fn clean_roots_read(dev: &dyn BlockRead, sb: &Superblock) -> Result<()> {
+fn clean_roots_read(
+    dev: &dyn BlockRead,
+    sb: &Superblock,
+    master_key: Option<&crate::crypt::MasterKey>,
+) -> Result<()> {
     let blacklist = sb.journal_seq_blacklist()?;
     for root in sb.btree_roots()? {
         let id = root.btree_id;
@@ -766,7 +795,7 @@ fn clean_roots_read(dev: &dyn BlockRead, sb: &Superblock) -> Result<()> {
                 return Ok(());
             };
             let ptr = NodePtr::from_key(&key)?;
-            let node = read_node_upto(dev, sb, &ptr, u64::MAX, &blacklist)?;
+            let node = read_node_upto_keyed(dev, sb, &ptr, u64::MAX, &blacklist, master_key)?;
             check_header(&node, id, level, &ptr, key.pos)
         })();
         checked.map_err(|e| {
@@ -974,6 +1003,17 @@ fn read_node_upto(
     max_seq: u64,
     blacklist: &[(u64, u64)],
 ) -> Result<Node> {
+    read_node_upto_keyed(dev, sb, ptr, max_seq, blacklist, None)
+}
+
+fn read_node_upto_keyed(
+    dev: &dyn BlockRead,
+    sb: &Superblock,
+    ptr: &NodePtr,
+    max_seq: u64,
+    blacklist: &[(u64, u64)],
+    master_key: Option<&crate::crypt::MasterKey>,
+) -> Result<Node> {
     let p = &ptr.ptrs[0];
     let len = ptr.sectors_written as usize * 512;
     if len == 0 || len > (sb.btree_node_size() as usize * 512).max(512) {
@@ -983,7 +1023,11 @@ fn read_node_upto(
     }
     let mut b = vec![0u8; len];
     dev.read_at(p.offset * 512, &mut b)?;
-    let key = sb.crypt()?.and_then(|c| c.master_key());
+    let unsealed_key = if master_key.is_none() {
+        sb.crypt()?.and_then(|c| c.master_key())
+    } else {
+        None
+    };
     Node::parse_keyed(
         &b,
         node_magic(&sb.uuid),
@@ -991,7 +1035,7 @@ fn read_node_upto(
         Some(ptr.seq),
         max_seq,
         blacklist,
-        key.as_ref(),
+        master_key.or(unsealed_key.as_ref()),
     )
 }
 

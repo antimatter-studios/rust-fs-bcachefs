@@ -47,18 +47,30 @@ chmod +x "$tmp/qemu"
 # stderr, and so does everything the shell does before timeout(1) starts. It
 # goes through env(1) because the redirection on a builtin, `command` too,
 # applies to this shell, and Bash 3.2 then made the report on the real stderr.
-start=$SECONDS
-# shellcheck disable=SC2016 # expanded by the inner shell, from its arguments
-timeout -s KILL 10 bash -c '
-    source "$1/scripts/kernel-oracle-boot.sh"
-    timeout() {
-        exec 3>&2 2>/dev/null
-        env timeout "$@" 2>&3 3>&-
-    }
-    KERNEL_ORACLE_QEMU="$2/qemu" KERNEL_ORACLE_KILL_AFTER=1 boot 1 -nographic
-' _ "$REPO" "$tmp"
-status=$?
-took=$((SECONDS - start))
+run_boot() {
+    start=$SECONDS
+    # shellcheck disable=SC2016 # expanded by the inner shell, from its arguments
+    timeout -s KILL 10 bash -c '
+        source "$1/scripts/kernel-oracle-boot.sh"
+        timeout() {
+            exec 3>&2 2>/dev/null
+            env timeout "$@" 2>&3 3>&-
+        }
+        KERNEL_ORACLE_QEMU="$2/qemu" KERNEL_ORACLE_KILL_AFTER=1 boot 1 -nographic
+    ' _ "$REPO" "$tmp"
+    status=$?
+    took=$((SECONDS - start))
+}
+
+# Retry only an attempt that ended at the limit before exercising the stand-in.
+for attempt in 1 2 3; do
+    run_boot
+    if [ -f "$tmp/started" ] || [ "$took" -ge 8 ]; then break; fi
+    case "$status" in
+        124 | 137) echo "boot attempt $attempt stopped before it ignored SIGTERM" ;;
+        *) break ;;
+    esac
+done
 
 if [ -f "$tmp/started" ]; then ok "the stand-in QEMU ran"; else fail "the stand-in QEMU never ran"; fi
 if [ "$took" -ge 8 ]; then

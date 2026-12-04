@@ -85,21 +85,21 @@ build_step() {
     return "$status"
 }
 
-# reference_tool KEY OUTPUT ARGS... runs the reference tool in its container and
+# reference_tool KEY ARGS... runs the reference tool in its container and
 # returns the tool's status. A call that gave no answer is recorded under KEY
 # and returns 124. Stopping the docker client does not stop the container, whose
 # first process ignores SIGTERM unless it installs a handler, so the container is
 # removed by name.
 reference_tool() {
-    local key="$1" output="$2" status=0
-    shift 2
+    local key="$1" status=0
+    shift
     if [ -n "$stopped" ]; then
         record "$key" "$NOT_RUN"
         return 124
     fi
     timeout -k "$KILL_AFTER" "$TOOL_LIMIT" docker run --rm --name "$TOOL_CONTAINER" \
         -v "$work:/work" rust-fs-bcachefs-ko:tools \
-        bcachefs "$@" >"$output" 2>&1 || status=$?
+        bcachefs "$@" || status=$?
     case "$status" in
         124 | 137)
             stopped="the reference tool's $1 ($key)"
@@ -115,7 +115,7 @@ reference_tool() {
 # judge_image KEY IMAGE: the reference checker's verdict on IMAGE, in KEY.
 judge_image() {
     local status=0
-    reference_tool "$1" "$OUT/$2.fsck.txt" fsck -n "/work/$2.img" || status=$?
+    reference_tool "$1" fsck -n "/work/$2.img" >"$OUT/$2.fsck.txt" 2>&1 || status=$?
     case "$status" in
         0) record "$1" clean ;;
         124) ;;
@@ -125,7 +125,12 @@ judge_image() {
 
 # list_btree BTREE IMAGE: the reference lister's view of BTREE in IMAGE.
 list_btree() {
-    reference_tool "$2.$1" "$OUT/$2.$1.txt" list -b "$1" "/work/$2.img" || true
+    local stdout="$work/listing.stdout" stderr="$work/listing.stderr"
+    # Progress is written in pieces; sharing a descriptor can put a key
+    # inside a progress line. Preserve both streams as separate lines.
+    reference_tool "$2.$1" list -b "$1" "/work/$2.img" >"$stdout" 2>"$stderr" || true
+    awk '1' "$stdout" "$stderr" >"$OUT/$2.$1.txt"
+    rm -f -- "$stdout" "$stderr"
 }
 
 # write_file KEY PATH: this crate's writer puts written.txt at PATH. It runs on

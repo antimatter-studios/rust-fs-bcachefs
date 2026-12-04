@@ -16,7 +16,7 @@
 //! ```
 //!
 //! With a passphrase bytes 16..56 do not read the magic: the magic and the
-//! key are sealed together; unsealing them is #273's.
+//! key are sealed together.
 //!
 //! An unsealed key decrypts and authenticates the btree nodes (#271). S1
 //! (9.1.4) says metadata is encrypted with ChaCha20 under the master key,
@@ -74,8 +74,7 @@ pub const FIELD_BYTES: usize = 56;
 #[derive(Clone, PartialEq, Eq)]
 pub struct CryptField {
     /// Bytes 0..16: zero without a passphrase, non-zero in bytes 8..16
-    /// with one. Whether those are S1's scrypt parameters, and how they
-    /// are encoded, is #273's to establish.
+    /// with one. Only the measured scrypt configuration is accepted.
     pub head: [u8; 16],
     /// Bytes 16..56: the key magic and the master key after it, in the
     /// clear or sealed by the passphrase's key.
@@ -133,6 +132,34 @@ impl CryptField {
         let mut k = [0u8; 32];
         k.copy_from_slice(&self.key[8..]);
         Some(MasterKey(k))
+    }
+
+    /// Unseal the master key using the passphrase and the internal UUID.
+    /// See the reference-fixture computation in docs/clean-room.md.
+    pub fn unlock(&self, uuid: &[u8; 16], passphrase: &[u8]) -> Result<MasterKey> {
+        if let Some(key) = self.master_key() {
+            return Ok(key);
+        }
+        // Accept the observed work factors only, bounding the work requested
+        // by an untrusted image to 16 MiB of scrypt working memory.
+        if self.head != [0, 0, 0, 0, 0, 0, 0, 0, 14, 0, 3, 0, 4, 0, 0, 0] {
+            return Err(Error::Unsupported(
+                "unobserved scrypt parameters in the encrypted filesystem's crypt field".into(),
+            ));
+        }
+        let params = scrypt::Params::new(14, 1 << 3, 1 << 4, 32)
+            .expect("the observed scrypt parameters are valid");
+        let mut wrapping_key = MasterKey([0; 32]);
+        scrypt::scrypt(passphrase, b"bcache\0", &params, &mut wrapping_key.0)
+            .expect("a 32-byte scrypt output is valid");
+        let mut unsealed = self.clone();
+        wrapping_key.apply(
+            [0, 0, crate::util::le32(uuid, 0), crate::util::le32(uuid, 4)],
+            &mut unsealed.key,
+        )?;
+        unsealed.master_key().ok_or_else(|| {
+            Error::Unsupported("incorrect passphrase for the encrypted filesystem".into())
+        })
     }
 }
 
@@ -320,26 +347,38 @@ pub fn journal_nonce(seq: u64) -> Result<Nonce> {
 /// 43 live sectors of a partly overwritten one (#331, nonce offset 21): the
 /// offset, in sectors, advances word 0, the block counter, by eight 64-byte
 /// blocks a sector, so the keystream runs from where those sectors sat in
-/// the original extent. What was not seen is refused rather than given a
-/// guessed nonce: a compressed extent (S1 puts the compression type in the
-/// nonce, #330), and a version of 2^32 or more (whether its high bits are
-/// word 2 or share word 3).
+/// the original extent. LZ4 instead starts at the uncompressed sector
+/// count shifted left 22, and adds its type to word 3 at bit 24. Layouts
+/// with an LZ4 nonce offset or a version past 32 bits remain unobserved.
 pub fn extent_nonce(crc: &Crc, version_hi: u32, version_lo: u64) -> Result<Nonce> {
-    if crc.compression_type != compression::NONE
-        && crc.compression_type != compression::INCOMPRESSIBLE
-    {
-        return Err(Error::Unsupported(format!(
-            "an encrypted extent with compression type {}: how a compressed extent's nonce is \
-             made has not been observed",
-            crc.compression_type
-        )));
-    }
-    let block = crc.nonce.checked_mul(512 / 64).ok_or_else(|| {
-        Error::Corrupt(format!(
-            "an encrypted extent's nonce offset of {} sectors is past the block counter",
-            crc.nonce
-        ))
-    })?;
+    let (block, domain) = match crc.compression_type {
+        compression::NONE | compression::INCOMPRESSIBLE => {
+            let block = crc.nonce.checked_mul(512 / 64).ok_or_else(|| {
+                Error::Corrupt(format!(
+                    "an encrypted extent's nonce offset of {} sectors is past the block counter",
+                    crc.nonce
+                ))
+            })?;
+            (block, NONCE_EXTENT)
+        }
+        compression::LZ4 => {
+            if crc.nonce != 0 || crc.uncompressed_size >= 1 << 10 {
+                return Err(Error::Unsupported(format!(
+                    "an encrypted LZ4 extent with {} uncompressed sectors and nonce offset {}",
+                    crc.uncompressed_size, crc.nonce
+                )));
+            }
+            (
+                crc.uncompressed_size << 22,
+                NONCE_EXTENT | (u32::from(compression::LZ4) << 24),
+            )
+        }
+        t => {
+            return Err(Error::Unsupported(format!(
+                "an encrypted extent with compression type {t}: its nonce layout is unobserved"
+            )));
+        }
+    };
     let version = u32::try_from(version_lo)
         .ok()
         .filter(|_| version_hi == 0)
@@ -349,7 +388,7 @@ pub fn extent_nonce(crc: &Crc, version_hi: u32, version_lo: u64) -> Result<Nonce
                  of 2^32 or more enters its nonce has not been observed"
             ))
         })?;
-    Ok([block, version, 0, NONCE_EXTENT])
+    Ok([block, version, 0, domain])
 }
 
 /// Verify the MAC of an encrypted extent's stored bytes `data`, then
@@ -753,7 +792,7 @@ mod tests {
                 other => panic!("{other:?}"),
             }
         };
-        for t in [compression::GZIP, compression::LZ4, compression::ZSTD] {
+        for t in [compression::GZIP, compression::ZSTD] {
             let m = unsupported(
                 Crc {
                     compression_type: t,
