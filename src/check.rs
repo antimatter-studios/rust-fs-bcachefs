@@ -2459,6 +2459,8 @@ fn check_key_fields(id: u8, k: &Bkey, r: &mut Report) {
         (btree_id::ALLOC, key_type::ALLOC_V4),
         // Differential run 41822822138 (#589).
         (RECONCILE_WORK, KEY_SET),
+        // Nightly differential run 46765366924 (#774).
+        (RECONCILE_SCAN, KEY_COOKIE),
     ];
     const SNAPSHOT_ZERO: &[(u8, u8)] = &[
         (SUBVOLUMES, KEY_SUBVOLUME),
@@ -4993,6 +4995,32 @@ mod tests {
 
             let mut unrelated = Report::default();
             check_key_fields(RECONCILE_WORK, &k, &mut unrelated);
+            assert!(unrelated.clean(), "{unrelated:?}");
+        }
+    }
+
+    #[test]
+    fn a_reconcile_scan_cookie_with_a_nonzero_size_is_named() {
+        // Run 46765366924, kernel seed 1663098 (#774): the cookie at
+        // 0:2305843009213693968:0 given size 1 is refused by the reference
+        // as bkey_size_nonzero ("size != 0").
+        for size in [0, 1, u32::MAX] {
+            let mut k = key(KEY_COOKIE, 2_305_843_009_213_693_968, vec![0; 8]);
+            k.size = size;
+            let mut report = Report::default();
+            check_key_fields(RECONCILE_SCAN, &k, &mut report);
+            if size == 0 {
+                assert!(report.clean(), "{report:?}");
+            } else {
+                assert_eq!(report.problems.len(), 1, "{report:?}");
+                assert_eq!(report.problems[0].kind, "bkey_size_nonzero");
+                assert!(report.problems[0].detail.contains(&k.pos.to_string()));
+                assert!(report.problems[0].detail.contains(&format!("size {size}")));
+            }
+
+            // A freespace run's size is its length in buckets.
+            let mut unrelated = Report::default();
+            check_key_fields(FREESPACE, &k, &mut unrelated);
             assert!(unrelated.clean(), "{unrelated:?}");
         }
     }
