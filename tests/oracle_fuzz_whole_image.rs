@@ -115,19 +115,23 @@ static ALLOCATOR: Capped = Capped;
 
 // ---------------------------------------------------------------- fixtures
 
-/// Each fixture of `WI_FIXTURES`, read once, and what a clean pass over
-/// it found to mutate.
-fn bases() -> Vec<(&'static str, Arc<Vec<u8>>, Targets)> {
-    WI_FIXTURES
-        .iter()
-        .map(|&name| {
-            let bytes = std::fs::read(common::fixture(name))
-                .unwrap_or_else(|e| panic!("reading the fixture {name}: {e}"));
-            let base = Arc::new(bytes);
-            let t = targets(&base);
-            (name, base, t)
-        })
-        .collect()
+/// Held while a fixture's bytes are in memory, by whichever test has them,
+/// so this binary holds one fixture at a time: all of them at once, in each
+/// of three tests, is about 2.7 GB, which a 2 GiB guest cannot hold (#759).
+static ONE_FIXTURE: Mutex<()> = Mutex::new(());
+
+/// Each fixture of `WI_FIXTURES` in turn, read when its turn comes and
+/// dropped before the next is read, with what a clean pass over it found
+/// to mutate.
+fn each_base(mut each: impl FnMut(usize, &'static str, &Arc<Vec<u8>>, &Targets)) {
+    for (i, &name) in WI_FIXTURES.iter().enumerate() {
+        let _one = ONE_FIXTURE.lock().unwrap_or_else(|p| p.into_inner());
+        let bytes = std::fs::read(common::fixture(name))
+            .unwrap_or_else(|e| panic!("reading the fixture {name}: {e}"));
+        let base = Arc::new(bytes);
+        let t = targets(&base);
+        each(i, name, &base, &t);
+    }
 }
 
 /// The committed reproducers, sorted so the order is the same everywhere.
@@ -171,7 +175,7 @@ fn describe(current: &Arc<Mutex<String>>) -> String {
 #[test]
 fn the_structures_a_clean_pass_reads_are_found_and_re_stamp_unchanged() {
     let mut jsets = 0;
-    for (name, base, t) in bases() {
+    each_base(|_, name, base, t| {
         assert!(
             !t.nodes.is_empty(),
             "{name}: a clean pass read no btree node"
@@ -200,29 +204,36 @@ fn the_structures_a_clean_pass_reads_are_found_and_re_stamp_unchanged() {
             );
         }
         jsets += t.jsets.len();
-    }
+    });
     assert!(jsets > 0, "no fixture's clean pass read a journal entry");
 }
 
 /// The committed reproducers, each as the explorer was given it.
 #[test]
 fn the_corpus_replays() {
-    let bases = bases();
     let corpus = corpus();
     assert!(
         !corpus.is_empty(),
         "fuzz/corpus/whole_image holds no case: the explorer would start from nothing"
     );
-    for (name, data) in corpus {
-        let Some((i, seed)) = wi_decode(&data) else {
-            panic!("fuzz/corpus/whole_image/{name} is shorter than a case");
-        };
-        let (fixture, base, t) = &bases[i % bases.len()];
-        eprintln!("replaying whole_image/{name}: {fixture} seed {seed}");
-        let dev = Overlay::new(Arc::clone(base), false);
-        apply_case(&dev, t, seed);
-        let _ = workload(&dev, true);
-    }
+    let cases: Vec<(String, usize, u64)> = corpus
+        .into_iter()
+        .map(|(name, data)| {
+            let Some((i, seed)) = wi_decode(&data) else {
+                panic!("fuzz/corpus/whole_image/{name} is shorter than a case");
+            };
+            (name, i % WI_FIXTURES.len(), seed)
+        })
+        .collect();
+    // Fixture by fixture, so each is read once; in corpus order within one.
+    each_base(|i, fixture, base, t| {
+        for (name, _, seed) in cases.iter().filter(|c| c.1 == i) {
+            eprintln!("replaying whole_image/{name}: {fixture} seed {seed}");
+            let dev = Overlay::new(Arc::clone(base), false);
+            apply_case(&dev, t, *seed);
+            let _ = workload(&dev, true);
+        }
+    });
 }
 
 #[test]
@@ -259,13 +270,13 @@ fn deterministic_cases_over_every_fixture_are_survived() {
         std::thread::Builder::new()
             .name(WORKER.into())
             .spawn(move || {
-                for (i, (name, base, t)) in bases().into_iter().enumerate() {
+                each_base(|i, name, base, t| {
                     for seed in 0..CASES {
-                        let dev = Overlay::new(Arc::clone(&base), false);
+                        let dev = Overlay::new(Arc::clone(base), false);
                         if let Ok(mut g) = current.lock() {
                             *g = format!("{name} seed {seed} (fixture {i}), being laid");
                         }
-                        let what = apply_case(&dev, &t, seed);
+                        let what = apply_case(&dev, t, seed);
                         if let Ok(mut g) = current.lock() {
                             *g = format!("{name} seed {seed} (fixture {i}): {what}");
                         }
@@ -281,7 +292,7 @@ fn deterministic_cases_over_every_fixture_are_survived() {
                         }
                         cases.fetch_add(1, Ordering::Relaxed);
                     }
-                }
+                });
                 let _ = done_tx.send(());
             })
             .expect("the cases' thread starts")
