@@ -58,6 +58,14 @@ pub const INODE_HAS_CASE_INSENSITIVE: u32 = 1 << 10;
 /// carries one and on none that does not).
 pub const INODE_HAS_OPTIONS: u64 = 1 << 12;
 
+/// Inode flag bit 13, which the reference checker prints as
+/// `has_access_acl`. OBSERVED (S3, #772): the reference checker 1.39.7
+/// printed `flags=has_access_acl(15302000)` for an inode of a mutated
+/// image, and that word's low 20 bits hold bit 13 alone; it named the
+/// inode "has BCH_INODE_has_access_acl set but no acl xattr". Which
+/// namespace number an access ACL's xattr takes is open (src/xattr.rs).
+pub const INODE_HAS_ACCESS_ACL: u64 = 1 << 13;
+
 /// The option fields (of [`FIELD_NAMES`]) a new inode takes from its
 /// directory (#142): the ones the reference tool sets per file
 /// (`set-file-option`), and the targets and erasure coding it lists with

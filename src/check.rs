@@ -50,7 +50,9 @@ use crate::bkey::{key_type, Bkey, Bpos};
 use crate::btree::{self, btree_id};
 use crate::error::{Error, Result};
 use crate::extent::DataExtent;
-use crate::inode::{Dirent, Inode, InodeV3Raw, INODE_HAS_OPTIONS, OPTION_FIELDS, ROOT_INO};
+use crate::inode::{
+    Dirent, Inode, InodeV3Raw, INODE_HAS_ACCESS_ACL, INODE_HAS_OPTIONS, OPTION_FIELDS, ROOT_INO,
+};
 use crate::journal::{self, Replay};
 use crate::superblock::{Superblock, Version};
 use crate::util::{le32, le64};
@@ -636,6 +638,12 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
         }
         inode_metadata(k, &raw, &decoded[&k.pos], &extent_sums, newest_seq, &mut r);
     }
+    access_acl_flags(
+        trees.get(&btree_id::INODES).map_or(&[], Vec::as_slice),
+        trees.get(&btree_id::XATTRS).map_or(&[], Vec::as_slice),
+        &decoded,
+        &mut r,
+    );
     // The inode a snapshot sees at `ino`.
     let inode_seen = |chain: &[u32], ino: u64| -> Option<&Inode> {
         let k = nearest(chain, inode_keys.get(&ino)?)?;
@@ -3320,6 +3328,46 @@ mod unclean_backpointer_tests;
 #[cfg(test)]
 mod snapshot_claims_tests;
 
+/// The has-access-ACL flag (#772): an inode with bit 13 of bi_flags set
+/// and no access-ACL xattr is the reference checker's
+/// `inode_has_access_acl_flag_wrong` (S3, src/inode.rs). The ACL
+/// namespace's number has not been seen (src/xattr.rs), so an inode counts
+/// as having one when any of its xattrs, in any snapshot, is in a namespace
+/// other than `user.` (0) or `trusted.` (3): the flag is named only when no
+/// xattr could be the ACL. The reverse, an ACL xattr with the flag clear,
+/// is not judged, nor `has_default_acl`, whose bit is open.
+fn access_acl_flags(
+    inodes: &[Bkey],
+    xattrs: &[Bkey],
+    decoded: &BTreeMap<Bpos, Inode>,
+    r: &mut Report,
+) {
+    // A value too short for its namespace byte could be anything.
+    let may_hold_acl: BTreeSet<u64> = xattrs
+        .iter()
+        .filter(|k| k.key_type == key_type::XATTR)
+        .filter(|k| !matches!(k.value.first(), Some(0 | 3)))
+        .map(|k| k.pos.inode)
+        .collect();
+    for k in inodes {
+        if k.key_type != key_type::INODE_V3 || !decoded.contains_key(&k.pos) {
+            continue;
+        }
+        let Ok(raw) = InodeV3Raw::parse(&k.value) else {
+            continue;
+        };
+        if raw.flags & INODE_HAS_ACCESS_ACL != 0 && !may_hold_acl.contains(&k.pos.offset) {
+            r.add(
+                "inode_has_access_acl_flag_wrong",
+                format!(
+                    "inode {}: the has-access-ACL flag is set, and it has no ACL xattr",
+                    k.pos
+                ),
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3421,6 +3469,91 @@ mod tests {
             assert_eq!(journal::btree_name(id), name);
         }
         assert_eq!(journal::btree_name(255), "btree255");
+    }
+
+    /// An inode_v3 key of a regular file at `0:ino:snapshot`, with `flags`
+    /// in bi_flags, that the inode decoder takes.
+    fn file_inode(ino: u64, flags: u64) -> Bkey {
+        let raw = InodeV3Raw {
+            journal_seq: 0,
+            hash_seed: 0x1234,
+            flags: flags | (21 << 24) | (3 << 20) | (0o100644 << 36),
+            sectors: 0,
+            size: 0,
+            version: 0,
+            varints: vec![0; 25],
+        };
+        Bkey {
+            key_type: key_type::INODE_V3,
+            size: 0,
+            version_hi: 0,
+            version_lo: 0,
+            pos: Bpos {
+                inode: 0,
+                offset: ino,
+                snapshot: u32::MAX,
+            },
+            value: raw.encode(),
+        }
+    }
+
+    /// An xattr key of inode `ino` in namespace `ns`.
+    fn xattr(ino: u64, ns: u8) -> Bkey {
+        let mut value = vec![ns, 1, 1, 0, b'a', b'v'];
+        value.resize(8, 0);
+        Bkey {
+            key_type: key_type::XATTR,
+            size: 0,
+            version_hi: 0,
+            version_lo: 0,
+            pos: Bpos {
+                inode: ino,
+                offset: 99,
+                snapshot: u32::MAX,
+            },
+            value,
+        }
+    }
+
+    fn acl_flag_report(inodes: &[Bkey], xattrs: &[Bkey]) -> Report {
+        let decoded = inodes
+            .iter()
+            .map(|k| (k.pos, Inode::from_key(k).expect("the inode decodes")))
+            .collect();
+        let mut r = Report::default();
+        access_acl_flags(inodes, xattrs, &decoded, &mut r);
+        r
+    }
+
+    #[test]
+    fn an_inode_flagged_with_an_access_acl_and_no_acl_xattr_is_named() {
+        // #772: the reference checker 1.39.7 reported "inode has
+        // BCH_INODE_has_access_acl set but no acl xattr" for a file whose
+        // flags word was 0x15302000.
+        let flagged = file_inode(4096, INODE_HAS_ACCESS_ACL);
+        for xattrs in [
+            vec![],
+            vec![xattr(4096, 0)],
+            vec![xattr(4096, 3)],
+            vec![xattr(4097, 7)],
+        ] {
+            let r = acl_flag_report(std::slice::from_ref(&flagged), &xattrs);
+            assert_eq!(
+                r.problems,
+                vec![Problem {
+                    kind: "inode_has_access_acl_flag_wrong",
+                    detail: format!(
+                        "inode {}: the has-access-ACL flag is set, and it has no ACL xattr",
+                        flagged.pos
+                    ),
+                }],
+                "xattrs {xattrs:?}"
+            );
+        }
+        // Controls: the flag clear, and the flag set beside an xattr in a
+        // namespace that could be the ACL's.
+        assert!(acl_flag_report(&[file_inode(4096, 0)], &[]).clean());
+        assert!(acl_flag_report(&[flagged], &[xattr(4096, 7)]).clean());
     }
 
     /// A key at `0:offset`, as the snapshot btrees file theirs.
