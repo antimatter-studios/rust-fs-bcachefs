@@ -720,7 +720,8 @@ fn assert_seen_by_reference(dir: &ScratchDir) {
 
 /// A damaged copy of the fixture in a private scratch directory, removed
 /// when the returned image is dropped, which the reference tools' chroot
-/// sees at the same path.
+/// sees at the same path. `damage` is given the dirents root node's bytes,
+/// and where the node starts in them (0).
 fn damaged(name: &str, damage: impl FnOnce(&mut Vec<u8>, u64)) -> ScratchImage {
     assert!(
         Path::new("/usr/local/bin/bcachefs-ref").exists(),
@@ -745,12 +746,27 @@ fn damaged(name: &str, damage: impl FnOnce(&mut Vec<u8>, u64)) -> ScratchImage {
     )
     .unwrap();
     let node = NodePtr::from_key(&k).unwrap().ptrs[0].offset * 512;
-    let mut b = std::fs::read(&src).unwrap();
-    damage(&mut b, node);
     let dir = ScratchDir::new("check-oracle");
     assert_seen_by_reference(&dir);
     let file = format!("{name}.img");
-    common::plant::write_sparse(&b, &dir.join(&file));
+    let path = dir.join(&file);
+    common::copy_sparse(&src, &path);
+    // Only the node is read, changed and written back: the damage is
+    // within it, and a whole image per case is memory the guest lacks (#759).
+    let mut b = vec![0u8; sb.btree_node_size() as usize * 512];
+    {
+        use std::io::{Read, Seek, SeekFrom, Write};
+        let mut f = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        f.seek(SeekFrom::Start(node)).unwrap();
+        f.read_exact(&mut b).unwrap();
+        damage(&mut b, 0);
+        f.seek(SeekFrom::Start(node)).unwrap();
+        f.write_all(&b).unwrap();
+    }
     dir.into_image(file)
 }
 

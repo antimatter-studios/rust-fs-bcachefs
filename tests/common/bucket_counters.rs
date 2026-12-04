@@ -2,7 +2,7 @@
 //! (#380), and an extent gone from a bucket whose key still counts it: the
 //! cases the host and the guest both judge.
 
-use super::common::{fixture, plant::write_sparse, ScratchDir, ScratchImage};
+use super::common::{copy_sparse, fixture, ScratchDir, ScratchImage};
 use fs_bcachefs::bkey::{key_type, Bkey};
 use fs_bcachefs::btree::{self, btree_id};
 use fs_bcachefs::extent::{parse_entries, ExtentEntry};
@@ -32,7 +32,7 @@ pub const COUNTERS: &[&str] = &["dirty_sectors", "cached_sectors", "stripe_secto
 fn copy(set: &str, what: &str) -> (ScratchImage, Vec<Bkey>) {
     let source = fixture(&format!("{set}.img"));
     let image = ScratchDir::new("bucket-counters").into_image(format!("{what}.img"));
-    write_sparse(&std::fs::read(&source).unwrap(), &image);
+    copy_sparse(&source, &image);
     let device = FileDevice::open(&source).unwrap();
     let superblock = Superblock::read(&device).unwrap();
     let alloc = btree::walk(&device, &superblock, btree_id::ALLOC).unwrap();
