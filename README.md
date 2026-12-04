@@ -251,12 +251,15 @@ written:
   on the file itself;
 - a temporary name already taken by anything but PATH's own stage.
 
-Removing the old file is counted at its largest, and every extent it frees
-takes about twice the journal room that writing it took. So a file larger than
-about half of what one journalled write commits at once can be written once
-with `--atomic`, but replacing it with another `--atomic` is refused (status 3,
-nothing written). That amount depends on the image's bucket size, so this
-README gives no single figure.
+The room removing the old file takes is estimated from above: every extent it
+frees takes about twice the journal room that writing it took, and the rename's
+own keys share the same entry. So `--atomic` can create a file larger than
+somewhat under half of one journalled write, but cannot replace one: any
+existing file over that limit is refused (status 3, nothing written), however
+it was written. The limit counts extents, not bytes, so it is lower for a
+fragmented file or one with extended attributes, and it depends on the image's
+bucket size: on 32 KiB buckets a file of more than 32 extents, about 1 MiB, is
+refused.
 
 Capability, path and input refusals are checked before opening the image
 for writing. Symlinks are refused. Errors use the shared stderr contract:
