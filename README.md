@@ -251,6 +251,13 @@ written:
   on the file itself;
 - a temporary name already taken by anything but PATH's own stage.
 
+Removing the old file is counted at its largest, and every extent it frees
+takes about twice the journal room that writing it took. So a file larger than
+about half of what one journalled write commits at once can be written once
+with `--atomic`, but replacing it with another `--atomic` is refused (status 3,
+nothing written). That amount depends on the image's bucket size, so this
+README gives no single figure.
+
 Capability, path and input refusals are checked before opening the image
 for writing. Symlinks are refused. Errors use the shared stderr contract:
 status 1 for failure, 2 for invalid arguments, 3 for unsupported operations,
