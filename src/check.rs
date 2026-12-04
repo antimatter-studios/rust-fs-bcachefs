@@ -2470,6 +2470,8 @@ fn check_key_fields(id: u8, k: &Bkey, r: &mut Report) {
         (btree_id::REFLINK, key_type::REFLINK_V),
         // Nightly differential run 45422331618 (#717).
         (RECONCILE_SCAN, KEY_COOKIE),
+        // Differential run of 2026-12-01, kernel.img seed 31 (#773).
+        (btree_id::ALLOC, key_type::ALLOC_V4),
     ];
     let name = journal::btree_name(id);
     if k.size != 0 && SIZE_ZERO.contains(&(id, k.key_type)) {
@@ -4415,6 +4417,17 @@ mod tests {
             k.size = 1;
             assert_eq!(field_kinds(id, &k), ["bkey_size_nonzero"]);
         }
+    }
+
+    #[test]
+    fn an_alloc_key_at_a_snapshot_is_named() {
+        // Differential run of 2026-12-01 (kernel.img seed 31, #773): the
+        // reference deleted the alloc_v4 key at 0:383:U32_MAX as "nonzero
+        // snapshot" (`bkey_snapshot_nonzero`).
+        let mut k = key(key_type::ALLOC_V4, 383, vec![0; 48]);
+        assert_eq!(field_kinds(btree_id::ALLOC, &k), Vec::<&str>::new());
+        k.pos.snapshot = u32::MAX;
+        assert_eq!(field_kinds(btree_id::ALLOC, &k), ["bkey_snapshot_nonzero"]);
     }
 
     #[test]
