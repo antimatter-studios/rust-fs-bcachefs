@@ -1179,6 +1179,7 @@ impl<D: BlockDevice> Writer<D> {
         data: &[u8],
         mode: u32,
         kind: u32,
+        xattr: Option<(&[u8], &[u8])>,
     ) -> Result<u64> {
         let is_dir = kind == S_IFDIR;
         valid_name(name)?;
@@ -1204,6 +1205,24 @@ impl<D: BlockDevice> Writer<D> {
             raw.sectors = sectors;
             new.value = raw.encode();
         }
+        if let Some((xname, value)) = xattr {
+            // In the same transaction as the inode, so it never exists
+            // without the attribute (#777's stage marker).
+            let (ns, short) = xattr_namespace(xname)?;
+            let r = InodeRef {
+                key: new.clone(),
+                raw: crate::inode::InodeV3Raw::parse(&new.value)?,
+            };
+            let (at_x, old_x, whiteout) = self.xattr_find(&r, ns, short, xname)?;
+            if self.root(XATTRS).is_err() {
+                self.create_root(XATTRS, &mut t)?;
+            }
+            t.put(
+                XATTRS,
+                old_x.as_ref().or(whiteout.as_ref()),
+                xattr_key(at_x, ns, short, value)?,
+            );
+        }
         t.put(ids::INODES, None, new);
         let old_parent = p.key.clone();
         self.touch(&mut p, now);
@@ -1228,13 +1247,25 @@ impl<D: BlockDevice> Writer<D> {
     /// `data`, laid out as the reference would (see [`inline_max`]). Returns its
     /// inode number.
     pub fn create_file(&mut self, parent: u64, name: &[u8], data: &[u8], mode: u32) -> Result<u64> {
-        self.create(parent, name, data, mode, S_IFREG)
+        self.create(parent, name, data, mode, S_IFREG, None)
+    }
+
+    /// [`Writer::create_file`] of an empty file that carries the extended
+    /// attribute `xattr` from the transaction that creates it.
+    fn create_file_with_xattr(
+        &mut self,
+        parent: u64,
+        name: &[u8],
+        mode: u32,
+        xattr: (&[u8], &[u8]),
+    ) -> Result<u64> {
+        self.create(parent, name, &[], mode, S_IFREG, Some(xattr))
     }
 
     /// Create a directory named `name` in `parent`. Returns its inode
     /// number.
     pub fn mkdir(&mut self, parent: u64, name: &[u8], mode: u32) -> Result<u64> {
-        self.create(parent, name, &[], mode, S_IFDIR)
+        self.create(parent, name, &[], mode, S_IFDIR, None)
     }
 
     fn remove(&mut self, parent: u64, name: &[u8], want_dir: bool) -> Result<()> {
@@ -1410,6 +1441,9 @@ impl<D: BlockDevice> Writer<D> {
             i.raw.flags = (i.raw.flags & !(0xffff << 36)) | u64::from(mode_bits) << 36;
             i.raw.varints[field::UID] = u64::from(p.uid);
             i.raw.varints[field::GID] = u64::from(p.gid);
+            // The file's contents change at publication: mtime is the time
+            // of the write, as ctime is.
+            i.raw.varints[field::MTIME] = now;
         }
         i.raw.varints[field::DIR] = to;
         i.raw.varints[field::DIR_OFFSET] = at.offset;
@@ -1915,7 +1949,7 @@ impl<D: BlockDevice> Writer<D> {
                 "symlink targets of 1 to {SYMLINK_MAX} bytes without NUL are written"
             )));
         }
-        self.create(parent, name, target, 0o777, S_IFLNK)
+        self.create(parent, name, target, 0o777, S_IFLNK, None)
     }
 
     /// Give inode `ino` one more name: `name` in `dir`. The inode's stored
@@ -2094,32 +2128,14 @@ impl<D: BlockDevice> Writer<D> {
         }
         let mut i = self.inode(ino)?;
         let (at, old_x, whiteout) = self.xattr_find(&i, ns, short, name)?;
-        let mut v = vec![ns, short.len() as u8];
-        v.extend_from_slice(&(value.len() as u16).to_le_bytes());
-        v.extend_from_slice(short);
-        v.extend_from_slice(value);
-        v.resize(v.len().div_ceil(8) * 8, 0);
-        if 5 + v.len() / 8 > 255 {
-            return Err(Error::Unsupported("an xattr too large for one key".into()));
-        }
+        let key = xattr_key(at, ns, short, value)?;
         let mut t = Txn::default();
         if self.root(XATTRS).is_err() {
             // The first xattr of a filesystem that never had one: its
             // btree's root is made, as for lru.
             self.create_root(XATTRS, &mut t)?;
         }
-        t.put(
-            XATTRS,
-            old_x.as_ref().or(whiteout.as_ref()),
-            Bkey {
-                key_type: key_type::XATTR,
-                size: 0,
-                version_hi: 0,
-                version_lo: 0,
-                pos: at,
-                value: v,
-            },
-        );
+        t.put(XATTRS, old_x.as_ref().or(whiteout.as_ref()), key);
         let old = i.key.clone();
         i.raw.varints[field::CTIME] = self.now();
         i.raw.journal_seq = self.journal_seq;
@@ -2169,6 +2185,29 @@ impl<D: BlockDevice> Writer<D> {
         }
         Ok(())
     }
+}
+
+/// The xattr key at `at` holding `short` in namespace `ns` with `value`.
+fn xattr_key(at: Bpos, ns: u8, short: &[u8], value: &[u8]) -> Result<Bkey> {
+    if value.len() > 0xffff {
+        return Err(Error::Unsupported("xattr values over 65535 bytes".into()));
+    }
+    let mut v = vec![ns, short.len() as u8];
+    v.extend_from_slice(&(value.len() as u16).to_le_bytes());
+    v.extend_from_slice(short);
+    v.extend_from_slice(value);
+    v.resize(v.len().div_ceil(8) * 8, 0);
+    if 5 + v.len() / 8 > 255 {
+        return Err(Error::Unsupported("an xattr too large for one key".into()));
+    }
+    Ok(Bkey {
+        key_type: key_type::XATTR,
+        size: 0,
+        version_hi: 0,
+        version_lo: 0,
+        pos: at,
+        value: v,
+    })
 }
 
 /// What publishing a staged file sets in its rename's transaction (#777):

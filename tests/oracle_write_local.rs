@@ -2151,16 +2151,15 @@ fn an_atomic_write_cut_at_every_device_write_leaves_the_old_file_or_the_new() {
         let staged = fs.lookup("/d/.fs-bcachefs-atomic-test.partial").ok();
         if let Some(st) = staged {
             // A stage a cut left is root's alone until it is published, and
-            // is marked for this name or still empty.
+            // is marked for this name from its first commit.
             let i = fs.inode(st).unwrap();
             assert_eq!((i.mode & 0o7777, i.uid, i.gid), (0o600, 0, 0), "{test}");
             let xattrs = fs.xattrs(st).unwrap();
             assert!(
-                xattrs.is_empty()
-                    || xattrs
-                        .iter()
-                        .any(|x| x.name == ATOMIC_STAGE_MARKER && x.value == b"existing"),
-                "{test}: {xattrs:?}"
+                xattrs
+                    .iter()
+                    .any(|x| x.name == ATOMIC_STAGE_MARKER && x.value == b"existing"),
+                "{test}: an unmarked stage: {xattrs:?}"
             );
         }
         if got == new {
@@ -2174,6 +2173,10 @@ fn an_atomic_write_cut_at_every_device_write_leaves_the_old_file_or_the_new() {
                 (i.mode & 0o7777, i.uid, i.gid),
                 (0o640, 1000, 100),
                 "{test}"
+            );
+            assert_eq!(
+                i.mtime, i.ctime,
+                "{test}: mtime is not the time of the write"
             );
             let xattrs = fs.xattrs(now).unwrap();
             assert!(
@@ -2212,6 +2215,7 @@ fn an_atomic_write_cut_at_every_device_write_leaves_the_old_file_or_the_new() {
     assert_ne!(now, ino, "the file was rewritten in place");
     let i = fs.inode(now).unwrap();
     assert_eq!((i.mode & 0o7777, i.uid, i.gid), (0o640, 1000, 100));
+    assert_eq!(i.mtime, i.ctime, "mtime is not the time of the write");
     let xattrs = fs.xattrs(now).unwrap();
     assert!(
         xattrs
@@ -2345,12 +2349,16 @@ fn an_atomic_write_never_removes_an_entry_it_did_not_stage() {
             .unwrap();
         w.set_xattr(other, ATOMIC_STAGE_MARKER, b"elsewhere")
             .unwrap();
+        // An empty, unmarked file of root's, mode 0600: what an unmarked
+        // stage would look like, and still not this writer's to remove.
+        w.create_file(dir, b".empty-stage", b"", 0o600).unwrap();
     }
     let before = common::sparse_snapshot(&img, "atomic-stage-taken-before");
     let mut w = Writer::open_journalled(FileDevice::open_rw(&img).unwrap()).unwrap();
     for (name, stage) in [
         (&b"existing"[..], ATOMIC_STAGE),
         (b"existing", b".other-stage"),
+        (b"existing", b".empty-stage"),
         (b"existing", b"existing"),
     ] {
         let what = String::from_utf8_lossy(stage).into_owned();
@@ -2418,4 +2426,36 @@ fn an_atomic_write_of_several_runs_is_old_or_new_and_goes_round_the_journal() {
     }
     let report = fs_bcachefs::check::check(&FileDevice::open(&whole).unwrap()).unwrap();
     assert!(report.clean(), "{:?}", report.problems);
+}
+
+/// A file that itself carries the stage marker is refused (#777): copied to
+/// the stage, it would overwrite the stage's own marker and be lost at
+/// publication. Nothing is written.
+#[test]
+fn an_atomic_write_refuses_a_file_carrying_the_stage_marker() {
+    use fs_bcachefs::write::AtomicRefusal;
+
+    let img = scratch("write-study/base.img", "atomic-marked-file");
+    let (dir, ino) = {
+        let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
+        (fs.lookup("/d").unwrap(), fs.lookup("/d/existing").unwrap())
+    };
+    Writer::open(FileDevice::open_rw(&img).unwrap())
+        .unwrap()
+        .set_xattr(ino, ATOMIC_STAGE_MARKER, b"existing")
+        .unwrap();
+    let before = common::sparse_snapshot(&img, "atomic-marked-file-before");
+    let mut w = Writer::open_journalled(FileDevice::open_rw(&img).unwrap()).unwrap();
+    assert!(
+        matches!(
+            w.atomic_refusal(dir, b"existing", ATOMIC_STAGE).unwrap(),
+            Some(AtomicRefusal::Metadata(_))
+        ),
+        "a file carrying the marker was not refused"
+    );
+    assert!(w
+        .write_atomically(dir, b"existing", ATOMIC_STAGE, b"new", 0o644)
+        .is_err());
+    drop(w);
+    common::assert_files_equal(&before, &img, "a refused atomic write");
 }
