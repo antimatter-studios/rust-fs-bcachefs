@@ -68,7 +68,8 @@ pub struct Xattr {
 /// Namespace numbers and the prefix a name carries in each. INFERRED from
 /// the aged fixture: `user.*` attributes store 0 and `trusted.*` store 3.
 /// Others (security, the POSIX ACLs) have not been seen and are refused
-/// rather than guessed.
+/// rather than guessed; the checker counts any other namespace as one an
+/// access ACL could be in (#772, src/check.rs).
 const NAMESPACES: &[(u8, &str)] = &[(0, "user."), (3, "trusted.")];
 
 impl Xattr {

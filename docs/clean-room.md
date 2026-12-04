@@ -256,7 +256,15 @@ all eight fixture sets.
   kernel tree, with the owner, link count and the other three times
   (tests/cli/test-stat-tree.sh, tests/cli/stat-oracle.py). bi_flags is the
   flags word's low 20 bits; only bit 10 has a name the lister has printed
-  (`has_case_insensitive`), so every other set bit is reported as hex. A
+  (`has_case_insensitive`), so every other set bit is reported as hex.
+  The reference checker 1.39.7 has printed one more (S3, #772): for an
+  inode of a mutated `block4k` image it printed `flags=has_access_acl(15302000)`,
+  whose low 20 bits hold bit 13 alone, and named the inode "has
+  BCH_INODE_has_access_acl set but no acl xattr"
+  (`inode_has_access_acl_flag_wrong`). The checker names that flag when
+  the inode has no xattr outside the `user.` and `trusted.` namespaces,
+  since the ACL namespace's number has not been seen. Still open: that
+  number, and the bit of `has_default_acl`. A
   device node's numbers are open question 21. No reference source was read.
 - A stored time is a SIGNED count from the time base, two's complement
   (S3, #251). The formatter copies each file's times from its source tree,
