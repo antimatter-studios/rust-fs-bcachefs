@@ -313,7 +313,11 @@ echo "$?" >"$out/read/fusemount-help.status"
 grep -qi 'fusemount' "$out/read/bcachefs-help.txt" ||
     fail "the reference bcachefs-tools $REF_VERSION lists no fusemount command (read/bcachefs-help.txt); a data read needs a FUSE-enabled reference build"
 [ -e /dev/fuse ] || fail "this runner has no /dev/fuse; the reference data read needs it"
-docker commit "$ctr" "$ctr-image" >/dev/null || fail "the reference container was not committed for the read"
+# The listing container is idle (`sleep infinity`, every exec above has returned),
+# so its filesystem is snapshotted without pausing it. A pausing commit needs the
+# container's cgroup, which containers on the VPS runners lack (run 47326872816);
+# tests/scripts/docker-commit-does-not-pause.sh holds every commit to this.
+docker commit --pause=false "$ctr" "$ctr-image" >/dev/null || fail "the reference container was not committed for the read"
 rctr="$ctr-read"
 trap 'docker rm -f "$rctr" >/dev/null 2>&1 || true; docker rmi -f "$ctr-image" >/dev/null 2>&1 || true; cleanup' EXIT
 docker run -d --name "$rctr" --memory 6g --device /dev/fuse --cap-add SYS_ADMIN \
