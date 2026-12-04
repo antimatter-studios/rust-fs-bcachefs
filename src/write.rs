@@ -27,7 +27,7 @@ use fs_core::BlockDevice;
 mod alloc;
 #[path = "write_journal.rs"]
 mod journal_commit;
-pub use journal_commit::AtomicRefusal;
+pub use journal_commit::{AtomicRefusal, ATOMIC_STAGE_MARKER};
 #[path = "write_nodes.rs"]
 mod nodes;
 
@@ -1295,6 +1295,23 @@ impl<D: BlockDevice> Writer<D> {
     /// `to_name` is replaced, as rename(2) replaces it; a directory may move
     /// to another directory.
     pub fn rename(&mut self, from: u64, name: &[u8], to: u64, to_name: &[u8]) -> Result<()> {
+        match self.rename_txn(from, name, to, to_name, None)? {
+            Some(t) => self.commit(t),
+            None => Ok(()),
+        }
+    }
+
+    /// [`Writer::rename`]'s transaction, or `None` when there is nothing to
+    /// do. With `publish`, the moved inode also takes its final mode and
+    /// owner and loses its stage marker in that same transaction (#777).
+    fn rename_txn(
+        &mut self,
+        from: u64,
+        name: &[u8],
+        to: u64,
+        to_name: &[u8],
+        publish: Option<&Publish<'_>>,
+    ) -> Result<Option<Txn>> {
         valid_name(name)?;
         valid_name(to_name)?;
         let src = self.dir(from)?;
@@ -1327,7 +1344,7 @@ impl<D: BlockDevice> Writer<D> {
             Some(k) => {
                 let r = crate::inode::Dirent::from_key(k)?.inum;
                 if r == d.inum {
-                    return Ok(());
+                    return Ok(None);
                 }
                 let ri = self.inode(r)?;
                 if ri.is_dir() || i.is_dir() {
@@ -1340,7 +1357,26 @@ impl<D: BlockDevice> Writer<D> {
             }
             None => None,
         };
-        self.remove_dirent(&mut t, &dirent)?;
+        // The new name may land in the slot just past the old one, when its
+        // probe ran through the old one: then the old slot must keep a
+        // whiteout, or a lookup of the new name stops at the emptied slot
+        // before reaching it (#777).
+        if from == to && at.offset == dirent.pos.offset.wrapping_add(1) && existing.is_none() {
+            t.put(
+                ids::DIRENTS,
+                Some(&dirent),
+                Bkey {
+                    key_type: key_type::HASH_WHITEOUT,
+                    size: 0,
+                    version_hi: 0,
+                    version_lo: 0,
+                    pos: dirent.pos,
+                    value: Vec::new(),
+                },
+            );
+        } else {
+            self.remove_dirent(&mut t, &dirent)?;
+        }
         t.put(
             ids::DIRENTS,
             existing.as_ref().or(taken.as_ref()),
@@ -1365,6 +1401,16 @@ impl<D: BlockDevice> Writer<D> {
         // the inode's ctime; move-dir changed bi_dir too).
         let moves_dir = i.is_dir() && from != to;
         let old = i.key.clone();
+        if let Some(p) = publish {
+            let (ns, short) = xattr_namespace(p.marker)?;
+            if let (_, Some(x), _) = self.xattr_find(&i, ns, short, p.marker)? {
+                self.remove_xattr_key(&mut t, &x)?;
+            }
+            let mode_bits = (i.raw.mode() & 0o170000) | (p.mode & 0o7777);
+            i.raw.flags = (i.raw.flags & !(0xffff << 36)) | u64::from(mode_bits) << 36;
+            i.raw.varints[field::UID] = u64::from(p.uid);
+            i.raw.varints[field::GID] = u64::from(p.gid);
+        }
         i.raw.varints[field::DIR] = to;
         i.raw.varints[field::DIR_OFFSET] = at.offset;
         i.raw.varints[field::CTIME] = now;
@@ -1387,7 +1433,7 @@ impl<D: BlockDevice> Writer<D> {
             }
             t.put(ids::INODES, Some(&old), p.rekey());
         }
-        self.commit(t)
+        Ok(Some(t))
     }
 
     /// The bytes `from..to` of file `ino`, a session's journal included,
@@ -2091,6 +2137,19 @@ impl<D: BlockDevice> Writer<D> {
         let old_x = old_x
             .ok_or_else(|| Error::NotFound(format!("xattr {:?}", String::from_utf8_lossy(name))))?;
         let mut t = Txn::default();
+        self.remove_xattr_key(&mut t, &old_x)?;
+        let old = i.key.clone();
+        i.raw.varints[field::CTIME] = self.now();
+        i.raw.journal_seq = self.journal_seq;
+        t.put(ids::INODES, Some(&old), i.rekey());
+        self.commit(t)
+    }
+}
+
+impl<D: BlockDevice> Writer<D> {
+    /// Remove the xattr key `old_x` in `t`: a whiteout takes its slot when
+    /// the next slot is in use, as [`Writer::remove_dirent`] does for names.
+    fn remove_xattr_key(&self, t: &mut Txn, old_x: &Bkey) -> Result<()> {
         let next = pos(old_x.pos.inode, old_x.pos.offset.wrapping_add(1));
         let in_use = self.key_at(XATTRS, next)?.is_some_and(|k| {
             k.key_type == key_type::XATTR || k.key_type == key_type::HASH_WHITEOUT
@@ -2104,16 +2163,21 @@ impl<D: BlockDevice> Writer<D> {
                 pos: old_x.pos,
                 value: Vec::new(),
             };
-            t.put(XATTRS, Some(&old_x), whiteout);
+            t.put(XATTRS, Some(old_x), whiteout);
         } else {
-            t.delete(XATTRS, &old_x);
+            t.delete(XATTRS, old_x);
         }
-        let old = i.key.clone();
-        i.raw.varints[field::CTIME] = self.now();
-        i.raw.journal_seq = self.journal_seq;
-        t.put(ids::INODES, Some(&old), i.rekey());
-        self.commit(t)
+        Ok(())
     }
+}
+
+/// What publishing a staged file sets in its rename's transaction (#777):
+/// its final permissions and owner, and the stage marker it loses.
+struct Publish<'a> {
+    pub mode: u32,
+    pub uid: u32,
+    pub gid: u32,
+    pub marker: &'a [u8],
 }
 
 #[cfg(test)]
