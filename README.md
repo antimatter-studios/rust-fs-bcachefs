@@ -231,9 +231,11 @@ new one, never a mix and never no file. It implies `--journal`: the new
 contents go into a temporary name beside PATH
 (`.fs-bcachefs-atomic-*.partial`), then one rename, one journal entry,
 replaces PATH with them and removes the old file, keeping its mode, owner and
-extended attributes. The new file's times are its own, and inode flags are not
+extended attributes. Its modification and change times are both the time of
+the write, its access and creation times are new too, and inode flags are not
 carried over. Until that rename the temporary file is mode 0600 and owned by
-root, and carries a `trusted.fs-bcachefs-atomic-stage` attribute naming PATH;
+root, and carries a `trusted.fs-bcachefs-atomic-stage` attribute naming PATH
+from the commit that creates it;
 the rename's own entry removes it and sets the final mode and owner. A crash
 before the rename can leave the temporary name; the next `--atomic` write of
 PATH removes it, and nothing else at that name is ever removed. `--atomic`
@@ -245,7 +247,8 @@ written:
 - a file whose removal does not fit one journal entry on the image, or whose
   data is shared through reflink;
 - a file carrying an extended attribute this tool cannot write (such as a
-  POSIX ACL or `security.*`), or a data option set on the file itself;
+  POSIX ACL or `security.*`) or the stage marker itself, or a data option set
+  on the file itself;
 - a temporary name already taken by anything but PATH's own stage.
 
 Capability, path and input refusals are checked before opening the image

@@ -652,6 +652,11 @@ impl<D: BlockDevice> Writer<D> {
     }
 }
 
+/// The publication's own keys, counted at a freed extent's size each: the
+/// marker removed (or its whiteout), the old dirent's removal or whiteout,
+/// the new dirent, the moved inode, the removed inode and the directory.
+const PUBLISH_KEYS: usize = 6;
+
 /// The extended attribute a staged file carries until it is published, its
 /// value the name it will replace (#777): a file at a stage's name is only
 /// ever removed when it carries this for that same name.
@@ -744,13 +749,24 @@ impl<D: BlockDevice> Writer<D> {
         }
         let xattrs = self.xattr_keys(ino, true)?;
         for x in xattrs.iter().filter(|k| k.key_type == key_type::XATTR) {
-            if let Err(e) = crate::xattr::Xattr::from_key(x) {
-                return Ok(Some(AtomicRefusal::Metadata(format!(
-                    "an extended attribute this writer cannot write ({e})"
-                ))));
+            match crate::xattr::Xattr::from_key(x) {
+                Err(e) => {
+                    return Ok(Some(AtomicRefusal::Metadata(format!(
+                        "an extended attribute this writer cannot write ({e})"
+                    ))))
+                }
+                // Copied to the stage it would replace the stage's own
+                // marker, and be removed with it at publication.
+                Ok(x) if x.name == ATOMIC_STAGE_MARKER => {
+                    return Ok(Some(AtomicRefusal::Metadata(
+                        "the stage marker attribute trusted.fs-bcachefs-atomic-stage".into(),
+                    )))
+                }
+                Ok(_) => {}
             }
         }
-        if (extents.len() + xattrs.len()) * ENTRY_BYTES_PER_FREED_EXTENT > self.entry_room()? {
+        let keys = extents.len() + xattrs.len() + PUBLISH_KEYS;
+        if keys * ENTRY_BYTES_PER_FREED_EXTENT > self.entry_room()? {
             return Ok(Some(AtomicRefusal::TooBig));
         }
         Ok(None)
@@ -780,29 +796,20 @@ impl<D: BlockDevice> Writer<D> {
 
     /// Whether `ino` is a regular file staged by [`Writer::write_atomically`]
     /// for `name`: it carries [`ATOMIC_STAGE_MARKER`] naming exactly `name`,
-    /// or it is an empty stage not yet marked.
+    /// which the stage has from the transaction that creates it.
     fn is_stage_of(&self, ino: u64, name: &[u8]) -> Result<bool> {
         let i = self.inode(ino)?;
         if i.raw.mode() & 0o170000 != 0o100000 {
             return Ok(false);
         }
-        let xattrs = self.xattr_keys(ino, false)?;
-        for k in &xattrs {
+        for k in &self.xattr_keys(ino, false)? {
             if let Ok(x) = crate::xattr::Xattr::from_key(k) {
                 if x.name == ATOMIC_STAGE_MARKER {
                     return Ok(x.value == name);
                 }
             }
         }
-        // A stop between creating the stage and marking it leaves it empty,
-        // mode 0600, root's, with no attributes: removing such a file loses
-        // nothing, so it is taken as the stage.
-        Ok(xattrs.is_empty()
-            && i.raw.varints[super::field::NLINK] == 0
-            && i.raw.mode() & 0o7777 == 0o600
-            && i.raw.varints[super::field::UID] == 0
-            && i.raw.varints[super::field::GID] == 0
-            && self.extents_of(ino)?.is_empty())
+        Ok(false)
     }
 
     /// Remove `stage` from `dir` when it is `name`'s stage, as
@@ -877,8 +884,7 @@ impl<D: BlockDevice> Writer<D> {
             None => (mode & 0o7777, 0, 0, Vec::new()),
         };
         self.remove_atomic_stage(dir, name, stage)?;
-        let ino = self.create_file(dir, stage, &[], 0o600)?;
-        self.set_xattr(ino, ATOMIC_STAGE_MARKER, name)?;
+        let ino = self.create_file_with_xattr(dir, stage, 0o600, (ATOMIC_STAGE_MARKER, name))?;
         let run = self.largest_journalled_write()?;
         for (n, chunk) in data.chunks(run).enumerate() {
             self.write_at(ino, (n * run) as u64, chunk)?;
