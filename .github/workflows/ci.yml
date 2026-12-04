@@ -556,6 +556,9 @@ jobs:
     needs: [fixtures, suite-in-vm-gate]
     runs-on: ${{ needs.suite-in-vm-gate.outputs.runner }}
     timeout-minutes: 240
+    env:
+      # Leave RAM for QEMU and the runner inside the 4 GiB job allocation.
+      FLTH_SHARED_MEMORY: 2G
     steps:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
