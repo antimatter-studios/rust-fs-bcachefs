@@ -2674,6 +2674,18 @@ fn check_key_fields(id: u8, k: &Bkey, r: &mut Report) {
             "bkey_invalid_type_for_btree",
             format!("btree {name}: key {} is a snapshot", k.pos),
         ),
+        // A `set` key has no value. Differential run 46765366924
+        // (kernel-rootsnap seed 1663113) saw the reference delete a dirent
+        // changed into one, its 16-byte value kept, as "incorrect value size
+        // (16 != 0)" (#775).
+        (btree_id::DIRENTS, KEY_SET) if !v.is_empty() => r.add(
+            "bkey_val_size_nonzero",
+            format!(
+                "btree {name}: set key {} has a {}-byte value",
+                k.pos,
+                v.len()
+            ),
+        ),
         _ => {}
     }
 }
@@ -4871,6 +4883,29 @@ mod tests {
             let mut unrelated = Report::default();
             check_key_fields(btree_id::INODES, &k, &mut unrelated);
             assert!(unrelated.clean(), "{unrelated:?}");
+        }
+    }
+
+    #[test]
+    fn a_set_key_with_a_value_in_dirents_is_named() {
+        // Run 46765366924, kernel-rootsnap seed 1663113: a dirent changed
+        // into a `set` key, its 16-byte value kept, is deleted by the
+        // reference as "incorrect value size (16 != 0)" (#775).
+        let found = |id: u8, k: &Bkey| {
+            let mut report = Report::default();
+            check_key_fields(id, k, &mut report);
+            report.problems
+        };
+        let at = 3_547_634_960_574_669_611;
+        let empty = key(KEY_SET, at, Vec::new());
+        assert!(found(btree_id::DIRENTS, &empty).is_empty());
+        for len in [8, 16] {
+            let valued = key(KEY_SET, at, vec![0; len]);
+            let problems = found(btree_id::DIRENTS, &valued);
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            assert_eq!(problems[0].kind, "bkey_val_size_nonzero");
+            assert!(problems[0].detail.contains(&valued.pos.to_string()));
+            assert!(problems[0].detail.contains(&format!("{len}-byte")));
         }
     }
 
