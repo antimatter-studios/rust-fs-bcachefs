@@ -3054,6 +3054,92 @@ fn both_checkers_reject_an_inode_key_with_a_nonzero_inode_position() {
     }
 }
 
+/// Differential run 46765366924, kernel-rootsnap seed 1663113 (#775): a
+/// dirent changed into a `set` key, its value kept, is deleted by the
+/// reference as "incorrect value size" (bkey_val_size_nonzero), and this
+/// checker called it clean. The control changes the same dirent into a `set`
+/// key with no value, which neither checker may call a value-size problem.
+/// The dirent is selected by its btree and type because a regenerated
+/// fixture may move it.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_reject_a_set_key_with_a_value_in_dirents() {
+    use fs_bcachefs::bkey::key_type;
+    use fs_bcachefs::btree;
+    use fs_bcachefs::write::Writer;
+
+    const KEY_SET: u8 = 25;
+
+    assert!(
+        Path::new("/usr/local/bin/bcachefs-ref").exists(),
+        "the reference checker is not here: run `chore test:vm`"
+    );
+    for keep_value in [false, true] {
+        let dir = ScratchDir::new("check-oracle");
+        assert_seen_by_reference(&dir);
+        let img = dir.into_image(format!("dirents-set-value-{keep_value}.img"));
+        common::copy_sparse(fixture("kernel.img"), &img);
+        let (control_bad, text) = reference_finds_a_problem(&img);
+        assert!(!control_bad, "the unchanged control must be clean:\n{text}");
+        assert!(check(&FileDevice::open(&img).unwrap()).unwrap().clean());
+        let dev = FileDevice::open(&img).unwrap();
+        let sb = Superblock::read(&dev).unwrap();
+        let mut k = btree::walk(&dev, &sb, btree_id::DIRENTS)
+            .unwrap()
+            .into_iter()
+            .find(|k| k.key_type == key_type::DIRENT && !k.value.is_empty())
+            .expect("the kernel fixture has a dirent");
+        k.key_type = KEY_SET;
+        if !keep_value {
+            k.value.clear();
+        }
+        let len = k.value.len();
+        let pos = k.pos;
+        {
+            let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+            w.insert(btree_id::DIRENTS, vec![k]).unwrap();
+        }
+        let dev = FileDevice::open(&img).unwrap();
+        let sb = Superblock::read(&dev).unwrap();
+        let stored = btree::walk(&dev, &sb, btree_id::DIRENTS)
+            .unwrap()
+            .into_iter()
+            .find(|k| k.pos == pos)
+            .expect("the changed dirents key is stored");
+        assert_eq!((stored.key_type, stored.value.len()), (KEY_SET, len));
+        let (_, text) = reference_finds_a_problem(&img);
+        let ours = check(&dev).unwrap();
+        let named = ours
+            .problems
+            .iter()
+            .any(|p| p.kind == "bkey_val_size_nonzero" && p.detail.contains(&pos.to_string()));
+        if keep_value {
+            assert!(
+                text.contains("btree=dirents")
+                    && text.contains("type set")
+                    && text.contains(&format!("incorrect value size ({len} != 0)"))
+                    && text.contains("bkey_val_size_nonzero"),
+                "the reference must refuse the set key's {len}-byte value:\n{text}"
+            );
+            assert!(
+                named,
+                "the set key's value must be named: {:?}\n{text}",
+                ours.problems
+            );
+        } else {
+            assert!(
+                !text.contains("bkey_val_size_nonzero") && !text.contains("incorrect value size"),
+                "the reference must not refuse an empty set key's value:\n{text}"
+            );
+            assert!(
+                !named,
+                "an empty set key has no value to name: {:?}",
+                ours.problems
+            );
+        }
+    }
+}
+
 /// Run 39018152705, aged seed 1659486 (#258): a size-only change to
 /// user.attr29 is refused by the reference as bkey_size_nonzero.
 #[cfg(feature = "write")]
@@ -4744,7 +4830,7 @@ fn both_checkers_agree_on_every_extent_pointer_flag_value() {
 #[test]
 fn a_shared_extent_sector_is_reported_when_bucket_totals_balance() {
     use fs_bcachefs::bkey::{key_type, Bpos};
-    use fs_bcachefs::btree::{self, btree_id};
+    use fs_bcachefs::btree;
     use fs_bcachefs::extent::DataExtent;
     use fs_bcachefs::write::Writer;
 
