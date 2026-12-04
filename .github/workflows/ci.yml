@@ -7,6 +7,7 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   # The merge queue's run on main plus the queued pull requests: the run
   # that decides whether they land.
   merge_group:
@@ -71,7 +72,7 @@ env:
 
 jobs:
   guest-write-study-gate:
-    if: github.event_name == 'workflow_dispatch' && inputs.reproducer == 'write-study-lifecycle'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'workflow_dispatch' && inputs.reproducer == 'write-study-lifecycle')
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -82,7 +83,7 @@ jobs:
 
   guest-write-study:
     name: guest write-study lifecycle (isolated, no fixtures or VM)
-    if: github.event_name == 'workflow_dispatch' && inputs.reproducer == 'write-study-lifecycle'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'workflow_dispatch' && inputs.reproducer == 'write-study-lifecycle')
     needs: guest-write-study-gate
     runs-on: ${{ needs.guest-write-study-gate.outputs.runner }}
     timeout-minutes: 10
@@ -102,11 +103,11 @@ jobs:
           if-no-files-found: error
 
   crc128-native:
-    if: github.event_name == 'workflow_dispatch' && inputs.reproducer == 'crc128-native'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'workflow_dispatch' && inputs.reproducer == 'crc128-native')
     uses: ./.github/workflows/crc128-native-repro.yml
 
   changes-gate:
-    if: github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -129,7 +130,7 @@ jobs:
   # queue. A layer of a stack answers for its own change, not the layers below.
   changes:
     name: changes (does this need the full pipeline?)
-    if: github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     needs: changes-gate
     runs-on: ${{ needs.changes-gate.outputs.runner }}
     outputs:
@@ -794,7 +795,7 @@ jobs:
           if-no-files-found: error
 
   ci-ok-gate:
-    if: always()
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
     needs: [changes-gate, changes, unit-gate, unit, lint-gate, lint, fixtures-gate, fixtures, oracle-gate, oracle, test-arm64-gate, test-arm64, suite-in-vm-gate, suite-in-vm, cli-gate, cli, semver-gate, semver, coverage-gate, coverage, guest-write-study-gate, guest-write-study, crc128-native]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -806,7 +807,7 @@ jobs:
 
   ci-ok:
     name: ci-ok
-    if: always()
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
     needs: [changes-gate, changes, unit-gate, unit, lint-gate, lint, fixtures-gate, fixtures, oracle-gate, oracle, test-arm64-gate, test-arm64, suite-in-vm-gate, suite-in-vm, cli-gate, cli, semver-gate, semver, coverage-gate, coverage, guest-write-study-gate, guest-write-study, crc128-native, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     steps:

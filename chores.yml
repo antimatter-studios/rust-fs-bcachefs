@@ -540,7 +540,7 @@ tasks:
       - bash ../rust-fs-core/scripts/agents-core-check.sh
       - bash ../rust-fs-core/scripts/changelog-check.sh
       - bash ../rust-fs-core/scripts/features-check.sh
-      - bash ../rust-fs-core/scripts/ci-gate.sh
+      - bash scripts/check-ready-ci-gate.sh
       - bash ../rust-fs-core/scripts/family-check.sh
       - cargo fmt --check
       # S1's prose stays out (#154): no run of eight words is the PDF's

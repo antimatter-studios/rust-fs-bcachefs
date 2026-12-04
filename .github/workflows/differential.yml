@@ -61,6 +61,7 @@ on:
   schedule:
     - cron: "30 4 * * *"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - .github/workflows/differential.yml
       - scripts/differential-fuzz.sh
@@ -103,7 +104,7 @@ env:
 
 jobs:
   default74-read-controls-gate:
-    if: github.event_name == 'pull_request' || inputs.fixture_run == 'kept'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'pull_request' || inputs.fixture_run == 'kept')
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -114,7 +115,7 @@ jobs:
 
   default74-read-controls:
     name: default-206 read evidence rejection controls
-    if: github.event_name == 'pull_request' || inputs.fixture_run == 'kept'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'pull_request' || inputs.fixture_run == 'kept')
     needs: default74-read-controls-gate
     runs-on: ${{ needs.default74-read-controls-gate.outputs.runner }}
     timeout-minutes: 5
@@ -142,7 +143,7 @@ jobs:
         run: bash scripts/pinned-default74-observation-controls.sh
 
   pinned-default74-gate:
-    if: github.event_name == 'pull_request' || inputs.fixture_run == 'kept'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'pull_request' || inputs.fixture_run == 'kept')
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -160,7 +161,7 @@ jobs:
   # both images, and its read of the file failing with EIO.
   pinned-default74:
     name: pinned default-206 (#219, kept fixtures sha256:6edbb7c0)
-    if: github.event_name == 'pull_request' || inputs.fixture_run == 'kept'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'pull_request' || inputs.fixture_run == 'kept')
     needs: pinned-default74-gate
     runs-on: ${{ needs.pinned-default74-gate.outputs.runner }}
     timeout-minutes: 90
@@ -269,7 +270,7 @@ jobs:
           retention-days: 30
 
   differential-gate:
-    if: ${{ !cancelled() }}
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (!cancelled())
     needs: [pinned-default74, default74-read-controls]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -283,7 +284,7 @@ jobs:
   # not judged, and a failure of theirs fails the run on its own.
   differential:
     needs: [pinned-default74, default74-read-controls, differential-gate]
-    if: ${{ !cancelled() }}
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (!cancelled())
     name: differential (this crate vs the reference checker, damaged images)
     runs-on: ${{ needs.differential-gate.outputs.runner || 'ubuntu-24.04' }}
     timeout-minutes: 90
