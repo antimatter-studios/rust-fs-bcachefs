@@ -9,7 +9,7 @@ use std::io::Read;
 
 use super::device::{Device, Target};
 use clap::{value_parser, Arg, ArgAction, ArgMatches, Command as Cmd};
-use fs_bcachefs::write::Writer;
+use fs_bcachefs::write::{AtomicRefusal, Writer};
 use fs_bcachefs::Filesystem;
 use fs_core::cli::{CliError, Json, Outcome};
 
@@ -49,8 +49,14 @@ pub fn subcommands(cmd: Cmd) -> Cmd {
                     .default_value("644"),
             )
             .arg(journal())
+            .arg(
+                Arg::new("atomic")
+                    .long("atomic")
+                    .help("Replace the file in one step: a crash leaves the old file or the new one (implies --journal)")
+                    .action(ArgAction::SetTrue),
+            )
             .after_help(
-                "Examples:\n  printf 'hello\\n' | fs.bcachefs disk.img write /hello.txt\n  fs.bcachefs disk.img write /hello.txt --from hello.txt\n  fs.bcachefs disk.img write /hello.txt --from hello.txt --mode 640 --journal\n\nput is an identical alias. --mode sets permissions only when creating a file. Each --journal write is one journal entry; a write that does not fit one journal bucket is refused, and an existing file is left unchanged.",
+                "Examples:\n  printf 'hello\\n' | fs.bcachefs disk.img write /hello.txt\n  fs.bcachefs disk.img write /hello.txt --from hello.txt\n  fs.bcachefs disk.img write /hello.txt --from hello.txt --mode 640 --journal\n  fs.bcachefs disk.img write /hello.txt --from hello.txt --atomic\n\nput is an identical alias. --mode sets permissions only when creating a file. Each --journal write is one journal entry; a write that does not fit one journal bucket is refused, and an existing file is left unchanged. Without --atomic an existing file is rewritten in place, and a crash part way through can leave it part old, part new.\n\n--atomic implies --journal. The new contents go into a temporary name beside PATH, then one rename, one journal entry, replaces PATH with them, keeping the old file's mode, owner and extended attributes. A crash leaves exactly the old file or the new one under PATH; a crash before the rename can leave the temporary name (.fs-bcachefs-atomic-*.partial), which the next --atomic write of PATH removes. --atomic refuses, exit 3, with nothing written, a file with several names (replacing one would leave the others on the old contents) and a file whose removal does not fit one journal entry.",
             ),
     )
     .subcommand(
@@ -276,6 +282,32 @@ pub(super) fn write_path(
     Ok((dir, name.as_bytes().to_vec(), existing))
 }
 
+/// `write --atomic`'s refusals (#777), judged through a writer on a
+/// read-only device, so a refused write opens nothing for writing.
+fn atomic_preflight(target: &Target<'_>, p: &str, ino: u64) -> Result<(), CliError> {
+    let w = Writer::open_journalled(target.open()?).map_err(failed)?;
+    match w.atomic_refusal(ino).map_err(failed)? {
+        None => Ok(()),
+        Some(AtomicRefusal::Names(n)) => Err(CliError::refused(format!(
+            "--atomic: {p} has {n} names; replacing one would leave the others on the old contents; nothing was written"
+        ))),
+        Some(AtomicRefusal::TooBig) => Err(CliError::refused(format!(
+            "--atomic: replacing {p} does not fit one journal entry on this image; nothing was written"
+        ))),
+    }
+}
+
+/// The temporary name `write --atomic` stages `name` under, in the same
+/// directory: fixed for a name, so the next `--atomic` write of it finds and
+/// removes a stage a crash left, and short whatever the name's length.
+pub(super) fn atomic_stage(name: &[u8]) -> Vec<u8> {
+    // FNV-1a, 64 bits: stable across builds, which std's hasher is not.
+    let hash = name.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    format!(".fs-bcachefs-atomic-{hash:016x}.partial").into_bytes()
+}
+
 /// Run a write verb, or `None` when `verb` is not one.
 pub fn run(target: &Target<'_>, verb: &str, m: &ArgMatches) -> Option<Result<Outcome, CliError>> {
     if !VERBS.contains(&verb) {
@@ -303,7 +335,12 @@ fn run_verb(target: &Target<'_>, verb: &str, m: &ArgMatches) -> Result<Outcome, 
             if mode > 0o7777 {
                 return Err(CliError::usage("mode must be between 0 and 7777 octal"));
             }
-            let (dir, name, existing) = write_path(target, &p, m.get_flag("journal"))?;
+            let atomic = m.get_flag("atomic");
+            let (dir, name, existing) = write_path(target, &p, atomic || m.get_flag("journal"))?;
+            if let Some(ino) = existing.filter(|_| atomic) {
+                // Refused before the image is opened for writing (#777).
+                atomic_preflight(target, &p, ino)?;
+            }
             let mut data = Vec::new();
             match m.get_one::<OsString>("from") {
                 Some(f) => {
@@ -314,6 +351,26 @@ fn run_verb(target: &Target<'_>, verb: &str, m: &ArgMatches) -> Result<Outcome, 
                         .read_to_end(&mut data)
                         .map_err(|e| CliError::failed(e.to_string()))?;
                 }
+            }
+            if atomic {
+                let mut w = Writer::open_journalled(target.open_rw()?).map_err(failed)?;
+                let stage = atomic_stage(&name);
+                let ino = match w.write_atomically(dir, &name, &stage, &data, mode) {
+                    Ok(ino) => ino,
+                    Err(e) => {
+                        // A writer a failed commit left is not trusted with
+                        // the clean-up; a fresh one removes the stage.
+                        drop(w);
+                        let _ = Writer::open_journalled(target.open_rw()?)
+                            .and_then(|mut w| w.unlink_in_steps(dir, &stage));
+                        return Err(failed(e));
+                    }
+                };
+                report.push(("ino", Json::UInt(ino)));
+                report.push(("size", Json::UInt(data.len() as u64)));
+                report.push(("journal", Json::Bool(true)));
+                report.push(("atomic", Json::Bool(true)));
+                return Ok(Outcome::report(Json::object(report)));
             }
             let mut w = open()?;
             let ino = match existing {
@@ -405,4 +462,40 @@ fn run_verb(target: &Target<'_>, verb: &str, m: &ArgMatches) -> Result<Outcome, 
     }
     report.push(("journal", Json::Bool(m.get_flag("journal"))));
     Ok(Outcome::report(Json::object(report)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_help_offers_atomic_and_says_what_it_refuses() {
+        let mut cmd = subcommands(Cmd::new("fs.bcachefs"));
+        let help = cmd
+            .find_subcommand_mut("write")
+            .expect("write is a verb")
+            .render_long_help()
+            .to_string();
+        assert!(help.contains("--atomic"), "{help}");
+        assert!(help.contains("implies --journal"), "{help}");
+        assert!(help.contains("several names"), "{help}");
+        assert!(help.contains("does not fit one journal entry"), "{help}");
+        assert!(help.contains("part old, part new"), "{help}");
+    }
+
+    #[test]
+    fn an_atomic_stage_is_fixed_for_a_name_and_fits_any_name() {
+        let long = vec![b'n'; 255];
+        assert_eq!(atomic_stage(b"a"), atomic_stage(b"a"));
+        assert_ne!(atomic_stage(b"a"), atomic_stage(b"b"));
+        for name in [&b"a"[..], &long] {
+            let stage = atomic_stage(name);
+            assert!(stage.starts_with(b".fs-bcachefs-atomic-"));
+            assert!(stage.ends_with(b".partial"));
+            assert_eq!(
+                stage.len(),
+                ".fs-bcachefs-atomic-".len() + 16 + ".partial".len()
+            );
+        }
+    }
 }

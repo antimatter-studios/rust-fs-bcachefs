@@ -2087,3 +2087,171 @@ fn a_reclaim_stopped_part_way_leaves_the_journal_to_replay() {
         );
     }
 }
+
+/// The stage name the atomic-write tests use.
+const ATOMIC_STAGE: &[u8] = b".fs-bcachefs-atomic-test.partial";
+
+/// A sparse copy of `img` under a fresh scratch directory.
+fn copy_of(img: &std::path::Path, test: &str) -> common::ScratchImage {
+    let copy = common::ScratchDir::new("write-local").into_image(format!("{test}.img"));
+    common::copy_sparse(img, &copy);
+    copy
+}
+
+/// `write --atomic`'s commits (#777), cut at every device write they make:
+/// replayed, the image holds exactly the old file or the new one under its
+/// name, never a mix and never none; once the new one is there the stage is
+/// gone; this crate's checker passes the image; and a second atomic write
+/// over what the cut left removes any stage and finishes. The finished
+/// write keeps the replaced file's mode, owner and extended attributes.
+#[test]
+fn an_atomic_write_cut_at_every_device_write_leaves_the_old_file_or_the_new() {
+    use std::sync::atomic::Ordering::SeqCst;
+
+    let base = scratch("write-study/base.img", "atomic-cut-base");
+    let (dir, ino) = {
+        let fs = Filesystem::open(FileDevice::open(&base).unwrap()).unwrap();
+        (fs.lookup("/d").unwrap(), fs.lookup("/d/existing").unwrap())
+    };
+    {
+        let mut w = Writer::open(FileDevice::open_rw(&base).unwrap()).unwrap();
+        w.set_attributes(ino, Some(0o600), Some(1000), Some(100))
+            .unwrap();
+        w.set_xattr(ino, b"user.kept", b"yes").unwrap();
+    }
+    let old = Filesystem::open(FileDevice::open(&base).unwrap())
+        .unwrap()
+        .read(ino)
+        .unwrap();
+    let new: Vec<u8> = (0..100_000).map(|i| (i % 239) as u8).collect();
+    assert_ne!(old, new);
+    let atomic = |img: &std::path::Path, writes_left: u64| {
+        let dev = FailingRw::new(FileDevice::open_rw(img).unwrap(), writes_left);
+        let mut w = Writer::open_journalled(dev).unwrap();
+        let made = w.write_atomically(dir, b"existing", ATOMIC_STAGE, &new, 0o644);
+        (made, w.device().written.load(SeqCst))
+    };
+    let whole = copy_of(&base, "atomic-cut-whole");
+    let (made, total) = atomic(&whole, u64::MAX);
+    made.unwrap();
+    assert!(total > 2, "an atomic write made only {total} device writes");
+
+    let mut saw = (false, false);
+    for n in 0..=total {
+        let test = format!("atomic-cut-{n}");
+        let img = copy_of(&base, &test);
+        let (made, _) = atomic(&img, n);
+        assert_eq!(made.is_ok(), n == total, "{test}: {made:?}");
+        let report = fs_bcachefs::check::check(&FileDevice::open(&img).unwrap()).unwrap();
+        assert!(report.clean(), "{test}: {:?}", report.problems);
+        let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
+        let now = fs.lookup("/d/existing").expect("the name is never missing");
+        let got = fs.read(now).unwrap();
+        let staged = fs.lookup("/d/.fs-bcachefs-atomic-test.partial").is_ok();
+        if got == new {
+            saw.1 = true;
+            assert!(
+                !staged,
+                "{test}: the new file is in place and the stage too"
+            );
+        } else {
+            saw.0 = true;
+            assert!(got == old, "{test}: neither the old file nor the new one");
+            assert_eq!(now, ino, "{test}: the old contents under another inode");
+        }
+        drop(fs);
+        atomic(&img, u64::MAX).0.unwrap();
+        let report = fs_bcachefs::check::check(&FileDevice::open(&img).unwrap()).unwrap();
+        assert!(report.clean(), "{test}, went on: {:?}", report.problems);
+        let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
+        assert_eq!(
+            fs.read(fs.lookup("/d/existing").unwrap()).unwrap(),
+            new,
+            "{test}"
+        );
+        assert!(
+            fs.lookup("/d/.fs-bcachefs-atomic-test.partial").is_err(),
+            "{test}: the stage a cut left was not removed"
+        );
+    }
+    assert_eq!(saw, (true, true), "the cuts never saw both sides");
+
+    let fs = Filesystem::open(FileDevice::open(&whole).unwrap()).unwrap();
+    let now = fs.lookup("/d/existing").unwrap();
+    assert_ne!(now, ino, "the file was rewritten in place");
+    let i = fs.inode(now).unwrap();
+    assert_eq!((i.mode & 0o7777, i.uid, i.gid), (0o600, 1000, 100));
+    let xattrs = fs.xattrs(now).unwrap();
+    assert!(
+        xattrs
+            .iter()
+            .any(|x| x.name == b"user.kept" && x.value == b"yes"),
+        "{xattrs:?}"
+    );
+    assert!(fs.inode(ino).is_err(), "the replaced inode is still there");
+}
+
+/// A file with two names is refused before anything is written: replacing
+/// one name would leave the other on the old contents (#777).
+#[test]
+fn an_atomic_write_refuses_a_file_with_two_names_and_writes_nothing() {
+    use fs_bcachefs::write::AtomicRefusal;
+
+    let img = scratch("write-study/base.img", "atomic-two-names");
+    let (dir, ino) = {
+        let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
+        (fs.lookup("/d").unwrap(), fs.lookup("/d/existing").unwrap())
+    };
+    Writer::open(FileDevice::open_rw(&img).unwrap())
+        .unwrap()
+        .link(ino, dir, b"again")
+        .unwrap();
+    let before = common::sparse_snapshot(&img, "atomic-two-names-before");
+    let mut w = Writer::open_journalled(FileDevice::open_rw(&img).unwrap()).unwrap();
+    assert_eq!(
+        w.atomic_refusal(ino).unwrap(),
+        Some(AtomicRefusal::Names(2))
+    );
+    let e = w
+        .write_atomically(dir, b"again", ATOMIC_STAGE, b"new", 0o644)
+        .unwrap_err();
+    assert!(e.to_string().contains("2 names"), "{e}");
+    drop(w);
+    common::assert_files_equal(&before, &img, "a refused atomic write");
+}
+
+/// A file whose removal does not fit the rename's one journal entry is
+/// refused before anything is written (#777). Its extended attributes go in
+/// that entry, so enough of them make the file too big to replace.
+#[test]
+fn an_atomic_write_refuses_a_file_too_big_for_one_entry_and_writes_nothing() {
+    use fs_bcachefs::write::AtomicRefusal;
+
+    let img = scratch("write-study/base.img", "atomic-too-big");
+    let (dir, ino) = {
+        let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
+        (fs.lookup("/d").unwrap(), fs.lookup("/d/existing").unwrap())
+    };
+    {
+        let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+        let mut n = 0;
+        while w.atomic_refusal(ino).unwrap().is_none() {
+            assert!(n < 10_000, "ten thousand xattrs still fit one entry");
+            w.set_xattr(ino, format!("user.k{n}").as_bytes(), b"v")
+                .unwrap();
+            n += 1;
+        }
+        assert_eq!(w.atomic_refusal(ino).unwrap(), Some(AtomicRefusal::TooBig));
+    }
+    let before = common::sparse_snapshot(&img, "atomic-too-big-before");
+    let mut w = Writer::open_journalled(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let e = w
+        .write_atomically(dir, b"existing", ATOMIC_STAGE, b"new", 0o644)
+        .unwrap_err();
+    assert!(
+        e.to_string().contains("does not fit one journal entry"),
+        "{e}"
+    );
+    drop(w);
+    common::assert_files_equal(&before, &img, "a refused atomic write");
+}
