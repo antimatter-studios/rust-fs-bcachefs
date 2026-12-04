@@ -247,7 +247,7 @@ build_step build-run "$BUILD_LIMIT" - \
     chmod -R a+rwX /work
 '
 build_step build-commit "$TOOL_LIMIT" /dev/null \
-    docker commit rust-fs-bcachefs-ko rust-fs-bcachefs-ko:tools
+    docker commit --pause=false rust-fs-bcachefs-ko rust-fs-bcachefs-ko:tools
 build_step build-remove "$CLEANUP_LIMIT" /dev/null docker rm rust-fs-bcachefs-ko
 kver="$(cat "$work/kver")"
 echo "kernel-oracle: kernel $kver; modules: $(tr '\n' ' ' <"$work/root/modules.order")"
