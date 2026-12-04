@@ -43,15 +43,24 @@
 # ssh gave up two minutes later. A run that would not fit passes on every other runner, so in CI
 # (CI=true) a run that passes and used more of the disk than DISK_BUDGET_MB fails
 # with status 66, as a tier over its output budget does. A developer's machine is
-# not judged, because other work moves its free space. With FLTH_SHARED_ROOT,
-# the guest itself is shared too: other sessions' writes make host-disk growth an
-# unreliable measure of this run, so that run is not judged.
+# told the number and not judged: the budget is the smallest CI runner's. With
+# FLTH_SHARED_ROOT the guest itself is shared: its files hold other sessions'
+# writes too, so that run is not judged.
 #
-# WHAT A RUN USED is what stops a guest: the most it held at once. The free space at
+# WHAT IS MEASURED is the guest's own files on the host, the same way on every
+# machine: the allocated size (du -sk, st_blocks) of the harness's machine
+# directory, the directory the disposable overlay is made in, and the share, all
+# named by the harness. The disk's free space is not used: on a self-hosted runner
+# that disk is shared with every other job and process on the machine, and run
+# 46814192185 failed a suite that passed for 27500 MB that other work wrote, where
+# the same suite used about 6600 MB on GitHub's runners. du counts a file linked
+# into two of them once, and gives back what a hole punched in the overlay frees.
+#
+# WHAT A RUN USED is what stops a guest: the most it held at once. What it holds at
 # the end cannot say that, because the overlay gives back what the guest deletes,
-# so a sampler looks at the disk for as long as COMMAND runs and the budget is
-# judged against the lowest free space seen (#530). A run whose low point is not
-# known cannot be called under its budget, so in CI it fails the same way.
+# so a sampler measures those files for as long as COMMAND runs and the budget is
+# judged against the most they held (#530). A run whose peak is not known cannot be
+# called under its budget, so in CI it fails the same way.
 set -uo pipefail
 
 [ "$#" -gt 0 ] || { echo "usage: guest-session.sh COMMAND [ARGS...]" >&2; exit 64; }
@@ -69,25 +78,57 @@ HOST_LOG_LINES=15
 # variation between runner images. Run 41638391605 used 9462 MB, when the end of a
 # run was its peak.
 DISK_BUDGET_MB=10240
-# Between looks at the disk. A peak that lasts less than this can be missed, by what
-# a job writes in that time. A look is one df and one awk, every this many seconds.
+# Between looks at the guest's files. A peak that lasts less than this can be missed,
+# by what the guest writes in that time. A look is one du and one awk, every this
+# many seconds.
 SAMPLE_SECONDS=1
 
 say() { echo "guest-session: $*" >&2; }
 
-free_kb() { df -Pk "$PWD" 2>/dev/null | awk 'NR == 2 { print $4 }'; }
+# The guest's own files on the host, as the harness names them: its machine (the
+# disks), the share, and the overlay's directory, which the harness makes under
+# FLTH_STATE_DIR (lib/engine-vagrant.sh, engine_vagrant_tmpdir). Sets own_files, or
+# not_judged when the harness does not name them.
+find_own_files() {
+    local config machine share state
+    config="$("$VM" config 2>/dev/null)"
+    machine="$(printf '%s\n' "$config" | sed -n 's/^machine=//p')"
+    share="$(printf '%s\n' "$config" | sed -n 's/^share\.host=//p')"
+    state="${FLTH_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/fs-linux-test-harness}"
+    if [ -z "$machine" ] || [ -z "$share" ]; then
+        not_judged="the harness did not name the guest's files"
+        return 0
+    fi
+    own_files=("$machine" "$state/tmp" "$share")
+}
 
-# In the background for as long as COMMAND runs: keeps the lowest free space seen in
-# a file, whole, because the sampler can be stopped at any moment. It stops by itself
-# when the session has gone without stopping it, which a SIGKILL does, within one
-# wait, and takes its file with it because nobody is left to read it.
-sample_free_space() {
-    local now low="$free_before"
+# Kilobytes the guest's files hold on the host now, by their allocated blocks. One du
+# for all of them, so a file in two is counted once; one that does not exist yet
+# holds nothing. A file removed while du walks makes du complain and still give its
+# total, which is the number wanted. Nothing printed when there is no total.
+held_kb() {
+    local path existing=()
+    for path in "${own_files[@]}"; do
+        [ ! -e "$path" ] || existing+=("$path")
+    done
+    if [ "${#existing[@]}" -eq 0 ]; then
+        echo 0
+        return 0
+    fi
+    du -skc -- "${existing[@]}" 2>/dev/null | awk 'END { if ($1 ~ /^[0-9]+$/) print $1 }'
+}
+
+# In the background for as long as COMMAND runs: keeps the most the guest's files
+# held in a file, whole, because the sampler can be stopped at any moment. It stops
+# by itself when the session has gone without stopping it, which a SIGKILL does,
+# within one wait, and takes its file with it because nobody is left to read it.
+sample_held() {
+    local now high="$held_before"
     while kill -0 "$$" 2>/dev/null; do
-        now="$(free_kb)"
-        if [ -n "$now" ] && [ "$now" -lt "$low" ]; then
-            low="$now"
-            printf '%s\n' "$low" >"$samples/low.new" && mv "$samples/low.new" "$samples/low"
+        now="$(held_kb)"
+        if [ -n "$now" ] && [ "$now" -gt "$high" ]; then
+            high="$now"
+            printf '%s\n' "$high" >"$samples/high.new" && mv "$samples/high.new" "$samples/high"
         fi
         sleep "$SAMPLE_SECONDS"
     done
@@ -95,7 +136,7 @@ sample_free_space() {
 }
 
 forget_samples() {
-    rm -f -- "$samples/low" "$samples/low.new"
+    rm -f -- "$samples/high" "$samples/high.new"
     rmdir -- "$samples"
 }
 
@@ -105,8 +146,8 @@ forget_samples() {
 # of that pipe has gone.
 start_sampling() {
     [ -z "$not_judged" ] || return 0
-    if [ -z "$free_before" ]; then
-        not_judged="the free space could not be read"
+    if [ -z "$held_before" ]; then
+        not_judged="the guest's files could not be measured"
         return 0
     fi
     samples="$(mktemp -d "${TMPDIR:-/tmp}/guest-session.XXXXXX")" || {
@@ -114,12 +155,12 @@ start_sampling() {
         return 0
     }
     set -m
-    sample_free_space </dev/null >/dev/null 2>&1 &
+    sample_held </dev/null >/dev/null 2>&1 &
     sampler=$!
     set +m
 }
 
-# Stops the sampler, once, and leaves what it saw in low_seen. A sampler already gone
+# Stops the sampler, once, and leaves what it saw in high_seen. A sampler already gone
 # was not stopped by this, and has not seen the rest of the run.
 stop_sampling() {
     [ -n "$sampler" ] || return 0
@@ -132,24 +173,26 @@ stop_sampling() {
         wait "$sampler"
     } 2>/dev/null
     sampler=
-    low_seen="$(cat "$samples/low" 2>/dev/null)"
+    high_seen="$(cat "$samples/high" 2>/dev/null)"
     forget_samples
 }
 
-# Sets used_mb, the most this run held of the host's disk at once, and held_mb, what
-# it still held when it ended. Neither is set for a run that cannot be judged.
+# Sets used_mb, the most this run's files grew by at once, and held_mb, what they
+# still held over their start when it ended. Neither is set for a run that cannot
+# be judged.
 judge_disk_use() {
-    local now low
+    local now high
     [ -z "$not_judged" ] || return 0
-    now="$(free_kb)"
+    now="$(held_kb)"
     if [ -z "$now" ]; then
-        not_judged="the free space could not be read"
+        not_judged="the guest's files could not be measured"
         return 0
     fi
-    low="${low_seen:-$free_before}"
-    [ "$now" -ge "$low" ] || low="$now"
-    used_mb=$(((free_before - low) / 1024))
-    held_mb=$(((free_before - now) / 1024))
+    high="${high_seen:-$held_before}"
+    [ "$now" -le "$high" ] || high="$now"
+    used_mb=$(((high - held_before) / 1024))
+    held_mb=$(((now - held_before) / 1024))
+    [ "$used_mb" -ge 0 ] || used_mb=0
     [ "$held_mb" -ge 0 ] || held_mb=0
 }
 
@@ -299,16 +342,19 @@ report_lost_guest() {
 
 sampler=
 samples=
-low_seen=
+high_seen=
 not_judged=
 used_mb=
 held_mb=
+own_files=()
+held_before=
 
 if [ -n "${FLTH_SHARED_ROOT:-}" ]; then
-    not_judged="the harness guest is shared; host disk growth includes other runs"
+    not_judged="the harness guest is shared; its files hold other runs' writes"
 fi
 
-free_before="$(free_kb)"
+[ -n "$not_judged" ] || find_own_files
+[ -n "$not_judged" ] || held_before="$(held_kb)"
 host_line
 
 # Sourced, this script is the session: an EXIT trap brings the guest down,
