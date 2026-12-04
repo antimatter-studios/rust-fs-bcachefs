@@ -652,6 +652,128 @@ impl<D: BlockDevice> Writer<D> {
     }
 }
 
+/// Why [`Writer::write_atomically`] refuses to replace a file (#777).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AtomicRefusal {
+    /// The file has this many names: renaming over one of them would leave
+    /// the others on the old contents.
+    Names(u64),
+    /// Removing the replaced file, with its extents and extended
+    /// attributes, does not fit the one journal entry of the rename.
+    TooBig,
+}
+
+impl<D: BlockDevice> Writer<D> {
+    /// Whether [`Writer::write_atomically`] refuses to replace file `ino`,
+    /// read without writing, so a caller can refuse before opening the image
+    /// for writing. The size is an estimate from above, as
+    /// [`Writer::largest_journalled_write`]'s is: a refusal may be a rename
+    /// that would just have fitted, never the other way round.
+    pub fn atomic_refusal(&self, ino: u64) -> Result<Option<AtomicRefusal>> {
+        let i = self.inode(ino)?;
+        // bi_nlink holds a file's names less one.
+        let others = i.raw.varints[super::field::NLINK];
+        if others > 0 {
+            return Ok(Some(AtomicRefusal::Names(others + 1)));
+        }
+        let extents = self.extents_of(ino)?.len();
+        let xattrs = self.xattr_keys(ino)?.len();
+        if (extents + xattrs) * ENTRY_BYTES_PER_FREED_EXTENT > self.entry_room()? {
+            return Ok(Some(AtomicRefusal::TooBig));
+        }
+        Ok(None)
+    }
+
+    fn xattr_keys(&self, ino: u64) -> Result<Vec<Bkey>> {
+        Ok(self
+            .keys_from(
+                super::XATTRS,
+                crate::bkey::Bpos {
+                    inode: ino,
+                    offset: 0,
+                    snapshot: 0,
+                },
+            )?
+            .into_iter()
+            .filter(|k| k.pos.inode == ino && k.key_type == crate::bkey::key_type::XATTR)
+            .collect())
+    }
+
+    /// Write `data` as file `name` in directory `dir` so that a crash leaves
+    /// either the old file or the new one under `name`, never a mix and
+    /// never no file (#777). The data goes into a new file named `stage`
+    /// beside it, committed in runs of [`Writer::largest_journalled_write`];
+    /// the replaced file's mode, owner and extended attributes are copied to
+    /// it; and one rename, one journal entry, puts it in place, removing the
+    /// old file in the same entry. A missing `name` is created the same way,
+    /// with `mode`.
+    ///
+    /// Journalled sessions only. A file [`Writer::atomic_refusal`] refuses
+    /// is refused here before anything is written. A stage an earlier call
+    /// left, stopped before its rename, is removed first. Returns the new
+    /// file's inode number.
+    pub fn write_atomically(
+        &mut self,
+        dir: u64,
+        name: &[u8],
+        stage: &[u8],
+        data: &[u8],
+        mode: u32,
+    ) -> Result<u64> {
+        if self.session.is_none() {
+            return Err(Error::Unsupported(
+                "an atomic write commits through the journal".into(),
+            ));
+        }
+        let d = self.dir(dir)?;
+        let existing = match self.dirent(&d, name)?.1 {
+            Some(k) => Some(crate::inode::Dirent::from_key(&k)?.inum),
+            None => None,
+        };
+        let kept = match existing {
+            Some(ino) => {
+                if let Some(why) = self.atomic_refusal(ino)? {
+                    return Err(Error::Unsupported(match why {
+                        AtomicRefusal::Names(n) => format!("the file has {n} names"),
+                        AtomicRefusal::TooBig => {
+                            "replacing the file does not fit one journal entry".into()
+                        }
+                    }));
+                }
+                let i = self.inode(ino)?;
+                let xattrs = self
+                    .xattr_keys(ino)?
+                    .iter()
+                    .map(crate::xattr::Xattr::from_key)
+                    .collect::<Result<Vec<_>>>()?;
+                Some((
+                    i.raw.mode() & 0o7777,
+                    i.raw.varints[super::field::UID] as u32,
+                    i.raw.varints[super::field::GID] as u32,
+                    xattrs,
+                ))
+            }
+            None => None,
+        };
+        if self.dirent(&d, stage)?.1.is_some() {
+            self.unlink_in_steps(dir, stage)?;
+        }
+        let ino = self.create_file(dir, stage, &[], kept.as_ref().map_or(mode, |k| k.0))?;
+        let run = self.largest_journalled_write()?;
+        for (n, chunk) in data.chunks(run).enumerate() {
+            self.write_at(ino, (n * run) as u64, chunk)?;
+        }
+        if let Some((_, uid, gid, xattrs)) = &kept {
+            self.set_attributes(ino, None, Some(*uid), Some(*gid))?;
+            for x in xattrs {
+                self.set_xattr(ino, &x.name, &x.value)?;
+            }
+        }
+        self.rename(dir, stage, dir, name)?;
+        Ok(ino)
+    }
+}
+
 /// The most of a journal of `n` buckets a replay window may hold: a quarter
 /// of them, and at least two, stay free.
 fn window_limit(n: usize) -> usize {

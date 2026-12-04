@@ -1,0 +1,3 @@
+### Added
+
+- `fs.bcachefs TARGET write --atomic PATH` replaces a file so that a crash leaves either the old file or the new one, never a mix and never no file. It implies `--journal`: the new contents are staged under a temporary name beside PATH and one rename, one journal entry, puts them in place, keeping the old file's mode, owner and extended attributes. A temporary name a crash left is removed by the next `--atomic` write of PATH. It refuses with exit 3, writing nothing, a file with several names and a file whose removal does not fit one journal entry. `write` without `--atomic` still rewrites the file in place, as before.

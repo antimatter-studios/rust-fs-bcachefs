@@ -216,6 +216,7 @@ The `cli` feature includes the library's experimental `write` feature:
 printf 'hello\n' | fs.bcachefs disk.img write /hello.txt
 fs.bcachefs disk.img write /hello.txt --from hello.txt --mode 640
 fs.bcachefs disk.img write /hello.txt --from hello.txt --journal
+fs.bcachefs disk.img write /hello.txt --from hello.txt --atomic
 ```
 
 `write PATH` creates or replaces a regular file from stdin, or from
@@ -224,6 +225,17 @@ fs.bcachefs disk.img write /hello.txt --from hello.txt --journal
 preserves the existing mode. `--journal` commits through the library's
 journal path and can continue an earlier journalled session. In-place
 writes require a clean image and are not crash-safe.
+
+`--atomic` replaces a file so that a crash leaves either the old file or the
+new one, never a mix and never no file. It implies `--journal`: the new
+contents go into a temporary name beside PATH
+(`.fs-bcachefs-atomic-*.partial`), then one rename, one journal entry,
+replaces PATH with them and removes the old file, keeping its mode, owner and
+extended attributes. A crash before the rename can leave the temporary name;
+the next `--atomic` write of PATH removes it. `--atomic` refuses with status 3,
+before opening the image for writing and with nothing written, a file with
+several names (replacing one would leave the others on the old contents) and a
+file whose removal does not fit one journal entry on the image.
 
 Capability, path and input refusals are checked before opening the image
 for writing. Symlinks are refused. Errors use the shared stderr contract:

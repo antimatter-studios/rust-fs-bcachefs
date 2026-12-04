@@ -27,6 +27,7 @@ use fs_core::BlockDevice;
 mod alloc;
 #[path = "write_journal.rs"]
 mod journal_commit;
+pub use journal_commit::AtomicRefusal;
 #[path = "write_nodes.rs"]
 mod nodes;
 
