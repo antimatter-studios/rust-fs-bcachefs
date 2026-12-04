@@ -183,12 +183,14 @@ img="$SANDBOX/atomic.img"
 cp "$FIXTURES/write-study/base.img" "$img"
 inode_before="$(fs.bcachefs "$img" stat /d/existing | jq .inode)"
 fs.bcachefs "$img" write /d/existing --from "$SANDBOX/big" >/dev/null 2>"$SANDBOX/err"
-check "write without --atomic: succeeds ($(cat "$SANDBOX/err"))" test $? -eq 0
+status=$?
+check "write without --atomic: succeeds ($(cat "$SANDBOX/err"))" test "$status" -eq 0
 check "write without --atomic: rewrites in place, same inode" \
     test "$(fs.bcachefs "$img" stat /d/existing | jq .inode)" = "$inode_before"
 fs.bcachefs "$img" chmod 600 /d/existing >/dev/null
 fs.bcachefs "$img" write /d/existing --atomic --from "$SANDBOX/big" >"$SANDBOX/out" 2>"$SANDBOX/err"
-check "write --atomic: replaces a file ($(cat "$SANDBOX/err"))" test $? -eq 0
+status=$?
+check "write --atomic: replaces a file ($(cat "$SANDBOX/err"))" test "$status" -eq 0
 check "write --atomic: the report says atomic, through the journal" \
     jq -e '.verb == "write" and .atomic == true and .journal == true and .size == 200000' "$SANDBOX/out" >/dev/null
 fs.bcachefs "$img" read /d/existing >"$SANDBOX/bytes"
@@ -198,7 +200,8 @@ check "write --atomic: the replaced file's mode is kept" jq -e '.mode == "0600"'
 check "write --atomic: no temporary name is left" \
     bash -c "! fs.bcachefs '$img' ls /d | jq -r '.[].name' | grep -q fs-bcachefs-atomic"
 printf 'fresh\n' | fs.bcachefs "$img" write /d/fresh --atomic >"$SANDBOX/out" 2>"$SANDBOX/err"
-check "write --atomic: creates a missing file ($(cat "$SANDBOX/err"))" test $? -eq 0
+status=$?
+check "write --atomic: creates a missing file ($(cat "$SANDBOX/err"))" test "$status" -eq 0
 check "write --atomic: the created file reads back" \
     bash -c "fs.bcachefs '$img' read /d/fresh | grep -qx fresh"
 fs.bcachefs "$img" ln /d/existing /d/again --journal >/dev/null
