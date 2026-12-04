@@ -2377,10 +2377,12 @@ fn an_atomic_write_never_removes_an_entry_it_did_not_stage() {
     common::assert_files_equal(&before, &img, "refused atomic writes");
 }
 
-/// A write longer than one journal entry is staged in several runs, and
-/// forty successive atomic writes on one image go on round its journal
-/// (#777): cut at a spread of device writes, the old or the new file is
-/// there; every finished write reads back and the image checks clean.
+/// A write longer than one journal entry is staged in several runs (#777):
+/// cut at a spread of device writes, the old or the new file is there. The
+/// file it leaves is too big to replace atomically again, which is refused
+/// with nothing written; forty successive atomic writes of a smaller file
+/// on one image go on round its journal. Every finished write reads back
+/// and the images check clean.
 #[test]
 fn an_atomic_write_of_several_runs_is_old_or_new_and_goes_round_the_journal() {
     use std::sync::atomic::Ordering::SeqCst;
@@ -2414,18 +2416,33 @@ fn an_atomic_write_of_several_runs_is_old_or_new_and_goes_round_the_journal() {
         let got = fs.read(fs.lookup("/d/existing").unwrap()).unwrap();
         assert!(got == old || got == new, "{test}: neither old nor new");
     }
+    // The file just written has a run's extents three times over: freeing
+    // them is more than the rename's one entry holds, so replacing it again
+    // is refused, and nothing is written.
+    let before = common::sparse_snapshot(&whole, "atomic-runs-refused-before");
+    let e = atomic(&whole, u64::MAX, b"again").0.unwrap_err();
+    assert!(
+        e.to_string().contains("does not fit one journal entry"),
+        "{e}"
+    );
+    common::assert_files_equal(&before, &whole, "a refused second atomic write");
+    // A file a quarter of a run long can be replaced again and again: forty
+    // of them go on round the journal.
+    let round = copy_of(&base, "atomic-runs-round");
     for i in 0..40u8 {
-        let data: Vec<u8> = new.iter().map(|b| b ^ i).collect();
-        atomic(&whole, u64::MAX, &data).0.unwrap();
-        let fs = Filesystem::open(FileDevice::open(&whole).unwrap()).unwrap();
+        let data: Vec<u8> = new[..run / 4].iter().map(|b| b ^ i).collect();
+        atomic(&round, u64::MAX, &data).0.unwrap();
+        let fs = Filesystem::open(FileDevice::open(&round).unwrap()).unwrap();
         assert_eq!(
             fs.read(fs.lookup("/d/existing").unwrap()).unwrap(),
             data,
             "write {i}"
         );
     }
-    let report = fs_bcachefs::check::check(&FileDevice::open(&whole).unwrap()).unwrap();
-    assert!(report.clean(), "{:?}", report.problems);
+    for img in [&whole, &round] {
+        let report = fs_bcachefs::check::check(&FileDevice::open(img).unwrap()).unwrap();
+        assert!(report.clean(), "{:?}", report.problems);
+    }
 }
 
 /// A file that itself carries the stage marker is refused (#777): copied to
