@@ -61,9 +61,12 @@ env:
   # resource profile, which on a GitHub-hosted runner is a small guest (2G,
   # 2 CPUs). With that size the kernel SIGKILLs test binaries in the guest
   # (oracle_fuzz_whole_image and check_oracle on #718, run 44964869562). The
-  # size the suites were validated on before the profiles is 4G and 4 CPUs,
-  # as in rust-fs-xfs and rust-fs-btrfs.
-  FLTH_SHARED_MEMORY: 4G
+  # size the suites were validated on before the profiles is 4G and 4 CPUs.
+  # The harness since v0.13.0 refuses a CI guest whose QEMU estimate (guest
+  # plus 384 MiB) is over 3072 MiB, so 4G no longer boots. The kills at 2G
+  # came from the differential judge's memory, which #799 streams; 2560M is
+  # the largest guest inside the budget.
+  FLTH_SHARED_MEMORY: 2560M
   FLTH_SHARED_CPUS: "4"
   # Static contract declarations for mode-conditional jobs. Runtime ci-ok
   # still requires every applicable job to succeed; these exemptions never
