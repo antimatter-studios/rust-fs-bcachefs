@@ -57,13 +57,9 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CHORE_VERSION: "0.11.0"
-  # The shared guest's size. Harness v0.8.0 and later size it by a host
-  # resource profile, which on a GitHub-hosted runner is a small guest (2G,
-  # 2 CPUs). With that size the kernel SIGKILLs test binaries in the guest
-  # (oracle_fuzz_whole_image and check_oracle on #718, run 44964869562). The
-  # size the suites were validated on before the profiles is 4G and 4 CPUs,
-  # as in rust-fs-xfs and rust-fs-btrfs.
-  FLTH_SHARED_MEMORY: 4G
+  # Retain serial test execution while sizing the guest to fit the 3072 MiB
+  # harness CI budget, including the 384 MiB QEMU overhead.
+  FLTH_SHARED_MEMORY: 2560M
   FLTH_SHARED_CPUS: "4"
   # Static contract declarations for mode-conditional jobs. Runtime ci-ok
   # still requires every applicable job to succeed; these exemptions never
@@ -199,14 +195,17 @@ jobs:
         with:
           toolchain: 1.95.0
           components: rustfmt, clippy
-      - name: Cache cargo
+      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
+      # program of the run that saved it, and this job restored it before
+      # building its own beside it, on a work volume with a 10 GiB limit (#751).
+      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
+      - name: Cache cargo's downloads
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-unit-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-unit-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
       # The unit tier must prove it needs no fixture.
       - name: No fixtures are present
         run: |
@@ -219,12 +218,34 @@ jobs:
         run: chore test:unit
       - name: chore test:scripts
         run: chore test:scripts
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors count tests; these lists name
+      # them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step. Only
+      # tiers that print one line per test are listed: the --quiet unit tiers
+      # print dots (#752).
+      # The sizes it prints last are what the build and the fixtures hold on
+      # this runner's disk at the end of the job.
+      - name: List every test's outcome
+        if: ${{ !cancelled() }}
+        run: |
+          set -u
+          status=0
+          for tier in unit-key-type-parser; do
+            python3 scripts/test-outcomes.py list "tmp/logs/$tier.log" "tmp/logs/$tier-outcomes.tsv" || status=1
+          done
+          du -sh target target/*/deps target/llvm-cov-target/*/deps .vm-share tmp 2>/dev/null || true
+          exit "$status"
       - name: Keep the tier logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: tier-logs-unit
-          path: tmp/logs/*.log
+          path: |
+            tmp/logs/*.log
+            tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
   lint-gate:
@@ -259,14 +280,17 @@ jobs:
         with:
           toolchain: 1.95.0
           components: rustfmt, clippy
-      - name: Cache cargo
+      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
+      # program of the run that saved it, and this job restored it before
+      # building its own beside it, on a work volume with a 10 GiB limit (#751).
+      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
+      - name: Cache cargo's downloads
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-lint-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-lint-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
       # The licence gate (scripts/licenses.sh) needs cargo-deny; a prebuilt
       # binary, not a 5-minute `cargo install`.
       - name: Install cargo-deny
@@ -319,6 +343,12 @@ jobs:
           if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
             sudo apt-get update && sudo apt-get install -y build-essential
           fi
+      - name: Resolve the harness commit for the fixture key and build
+        run: |
+          set -euo pipefail
+          sha="$(bash scripts/fixture-key.sh --harness-sha)"
+          printf '%s\n' "$sha" > "$RUNNER_TEMP/fixture-harness-sha"
+          printf 'LINUX_HARNESS_SHA=%s\n' "$sha" >> "$GITHUB_ENV"
       - name: A kept build, or a fresh one?
         id: source
         env:
@@ -342,7 +372,7 @@ jobs:
         # Ubuntu 24.04 packages virtiofsd 1.10.0, which never answers a
         # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
         # match LINUX_HARNESS_REF in chores.yml.
-        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@v0.9.1
+        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
       - name: KVM, QEMU and Vagrant
         id: vm-host
         if: steps.source.outputs.kept != 'true'
@@ -373,7 +403,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: fixtures
-          path: ${{ runner.temp }}/fixtures.tar.gz
+          path: |
+            ${{ runner.temp }}/fixtures.tar.gz
+            ${{ runner.temp }}/fixture-harness-sha
           if-no-files-found: error
           retention-days: 7
       # The record of a hung guest (#500). QEMU writes these as the guest runs,
@@ -434,14 +466,17 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.95.0
-      - name: Cache cargo
+      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
+      # program of the run that saved it, and this job restored it before
+      # building its own beside it, on a work volume with a 10 GiB limit (#751).
+      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
+      - name: Cache cargo's downloads
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-oracle-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-oracle-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
       - uses: actions/download-artifact@v4
         with:
           name: fixtures
@@ -454,12 +489,35 @@ jobs:
           ls -l .vm-share/fixtures
       - name: chore test:oracle
         run: chore test:oracle
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors count tests; these lists name
+      # them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step. Only
+      # tiers that print one line per test are listed: the --quiet unit tiers
+      # print dots, and the guest's log interleaves a test's output with its
+      # outcome line (#752).
+      # The sizes it prints last are what the build and the fixtures hold on
+      # this runner's disk at the end of the job.
+      - name: List every test's outcome
+        if: ${{ !cancelled() }}
+        run: |
+          set -u
+          status=0
+          for tier in oracle; do
+            python3 scripts/test-outcomes.py list "tmp/logs/$tier.log" "tmp/logs/$tier-outcomes.tsv" || status=1
+          done
+          du -sh target target/*/deps target/llvm-cov-target/*/deps .vm-share tmp 2>/dev/null || true
+          exit "$status"
       - name: Keep the tier logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: tier-logs-oracle
-          path: tmp/logs/*.log
+          path: |
+            tmp/logs/*.log
+            tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
   test-arm64-gate:
@@ -496,14 +554,17 @@ jobs:
           toolchain: 1.95.0
           components: rustfmt, clippy
           targets: aarch64-apple-darwin
-      - name: Cache cargo
+      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
+      # program of the run that saved it, and this job restored it before
+      # building its own beside it, on a work volume with a 10 GiB limit (#751).
+      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
+      - name: Cache cargo's downloads
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-aarch64-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-aarch64-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
       - uses: actions/download-artifact@v4
         with:
           name: fixtures
@@ -533,6 +594,27 @@ jobs:
         run: chore test:unit
       - name: chore test:oracle
         run: chore test:oracle
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors count tests; these lists name
+      # them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step. Only
+      # tiers that print one line per test are listed: the --quiet unit tiers
+      # print dots, and the guest's log interleaves a test's output with its
+      # outcome line (#752).
+      # The sizes it prints last are what the build and the fixtures hold on
+      # this runner's disk at the end of the job.
+      - name: List every test's outcome
+        if: ${{ !cancelled() }}
+        run: |
+          set -u
+          status=0
+          for tier in oracle unit-key-type-parser; do
+            python3 scripts/test-outcomes.py list "tmp/logs/$tier.log" "tmp/logs/$tier-outcomes.tsv" || status=1
+          done
+          du -sh target target/*/deps target/llvm-cov-target/*/deps .vm-share tmp 2>/dev/null || true
+          exit "$status"
       - name: Keep the tier logs
         # A tier keeps its whole run in tmp/logs/<tier>.log and prints a
         # verdict naming it; the runner is thrown away minutes later.
@@ -540,7 +622,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tier-logs-aarch64
-          path: tmp/logs/*.log
+          path: |
+            tmp/logs/*.log
+            tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
   suite-in-vm-gate:
@@ -580,7 +664,7 @@ jobs:
         # Ubuntu 24.04 packages virtiofsd 1.10.0, which never answers a
         # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
         # match LINUX_HARNESS_REF in chores.yml.
-        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@v0.9.1
+        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
       - name: KVM, QEMU and Vagrant
         id: vm-host
         run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
@@ -601,6 +685,9 @@ jobs:
           ls -1 .vm-share/fixtures | wc -l | xargs echo "fixture files:"
       - name: chore test:vm
         run: chore test:vm
+      - name: List every guest test's outcome
+        if: ${{ !cancelled() }}
+        run: python3 scripts/test-outcomes.py list "tmp/logs/vm.log" "tmp/logs/vm-outcomes.tsv"
       - name: Keep the tier logs
         # A tier keeps its whole run in tmp/logs/<tier>.log and prints a
         # verdict naming it; the runner is thrown away minutes later.
@@ -608,7 +695,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: tier-logs-suite-in-vm
-          path: tmp/logs/*.log
+          path: |
+            tmp/logs/*.log
+            tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
   cli-gate:
@@ -641,14 +730,17 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.95.0
-      - name: Cache cargo
+      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
+      # program of the run that saved it, and this job restored it before
+      # building its own beside it, on a work volume with a 10 GiB limit (#751).
+      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
+      - name: Cache cargo's downloads
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cli-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cli-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
       - uses: actions/download-artifact@v4
         with:
           name: fixtures
@@ -677,6 +769,12 @@ jobs:
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
           tarball="$(bash ../rust-fs-core/scripts/package-cli.sh "$version" linux-x86_64 | tail -n 1)"
           tar -tvzf "$tarball"
+      # What the build and the fixtures hold on this runner's disk at the end
+      # of the job. This tier runs shell scripts, not libtest, so there is no
+      # per-test list to write.
+      - name: Show what the job holds on disk
+        if: ${{ !cancelled() }}
+        run: du -sh target target/*/deps .vm-share tmp 2>/dev/null || true
       - name: Keep the tier logs
         # A tier keeps its whole run in tmp/logs/<tier>.log and prints a
         # verdict naming it; the runner is thrown away minutes later.
@@ -770,14 +868,17 @@ jobs:
           toolchain: 1.95.0
           components: llvm-tools-preview
       - uses: taiki-e/install-action@cargo-llvm-cov
-      - name: Cache cargo
+      # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
+      # program of the run that saved it, and this job restored it before
+      # building its own beside it, on a work volume with a 10 GiB limit (#751).
+      # tests/scripts/ci-cache-no-target.sh refuses a cache that holds it.
+      - name: Cache cargo's downloads
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-coverage-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-coverage-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
       - uses: actions/download-artifact@v4
         with:
           name: fixtures
@@ -790,12 +891,35 @@ jobs:
       - name: chore coverage
         id: tier
         run: chore coverage
+      # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,
+      # kept with the tier logs. The floors count tests; these lists name
+      # them, so two runs can be compared test by test with
+      # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
+      # nothing, and it runs after a failing tier too, when the names of what
+      # failed matter most. A missing or incomplete log fails the step. Only
+      # tiers that print one line per test are listed: the --quiet unit tiers
+      # print dots, and the guest's log interleaves a test's output with its
+      # outcome line (#752).
+      # The sizes it prints last are what the build and the fixtures hold on
+      # this runner's disk at the end of the job.
+      - name: List every test's outcome
+        if: ${{ !cancelled() }}
+        run: |
+          set -u
+          status=0
+          for tier in coverage; do
+            python3 scripts/test-outcomes.py list "tmp/logs/$tier.log" "tmp/logs/$tier-outcomes.tsv" || status=1
+          done
+          du -sh target target/*/deps target/llvm-cov-target/*/deps .vm-share tmp 2>/dev/null || true
+          exit "$status"
       - name: Keep the tier logs
         if: always() && steps.tier.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
           name: tier-logs-coverage
-          path: tmp/logs/*.log
+          path: |
+            tmp/logs/*.log
+            tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
   ci-ok-gate:
