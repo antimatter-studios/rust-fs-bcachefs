@@ -92,7 +92,7 @@ tasks:
               resolved_ref=FETCH_HEAD
               # Only update a clean detached sibling created by this task.
               # Leave branches and linked worktrees under the caller's control.
-              if [ -d "$dir/.git" ] &&
+              if [ -d "$dir/.git" ] && [ -n "$previous" ] &&
                  [ "$previous" = "$(git -C "$dir" rev-parse HEAD)" ] &&
                  ! git -C "$dir" symbolic-ref -q HEAD >/dev/null &&
                  [ -z "$(git -C "$dir" status --porcelain)" ]; then

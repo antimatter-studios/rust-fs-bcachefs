@@ -42,6 +42,10 @@ name="${2##*/}"
 shift 2
 case "$1" in
     fetch) exit 0 ;;
+    config)
+        [ "$*" = "config --local --get local-harness.managed-head" ] || exit 2
+        exit 1
+        ;;
     merge-base)
         [ "$2" = --is-ancestor ] || exit 2
         if [ "$name" != "$SIBLINGS_TEST_NAME" ]; then exit 0; fi
