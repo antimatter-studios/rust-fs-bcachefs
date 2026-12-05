@@ -17,7 +17,9 @@ const BLOCK: usize = 4096;
 const WORD: usize = 4;
 const UNPACKED_LIMIT: usize = 1 << 20;
 
-/// The image the fixture packs; a block it does not hold reads as zero.
+/// The image the fixture packs; a block it does not hold reads as zero. It
+/// stays in memory because it holds only the fixture's nonzero blocks, capped
+/// at 1 MiB by `UNPACKED_LIMIT`, never the 64 MiB image it reads as.
 struct Packed(BTreeMap<u64, Vec<u8>>);
 
 impl Packed {

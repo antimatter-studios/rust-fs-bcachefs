@@ -75,12 +75,13 @@ fn format(args: &[&str]) -> ScratchImage {
         .unwrap()
         .set_len(DEVICE_BYTES)
         .unwrap();
-    let out = Command::new("bcachefs-ref")
-        .args(["format", "-q", "--version=1.39"])
-        .args(args)
-        .arg(image.as_path())
-        .output()
-        .expect("chore test:vm provides the reference formatter");
+    let out = common::reference_runs::bounded_output(
+        Command::new("bcachefs-ref")
+            .args(["format", "-q", "--version=1.39"])
+            .args(args)
+            .arg(image.as_path()),
+    )
+    .expect("chore test:vm provides the reference formatter");
     assert!(out.status.success(), "format {args:?} failed");
     image
 }

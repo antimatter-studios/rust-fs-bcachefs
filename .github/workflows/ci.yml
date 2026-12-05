@@ -302,6 +302,10 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ needs.fixtures-gate.outputs.runner }}
     timeout-minutes: 45
+    env:
+      # The fixture guest is separate from the kernel-oracle guest.
+      FLTH_SHARED_MEMORY: 2G
+      BCACHEFS_STOP_FIXTURE_GUEST: "1"
     steps:
       - name: gh for the gated runner
         # A gated self-hosted runner has no GitHub CLI, and this job calls gh

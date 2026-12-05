@@ -70,7 +70,6 @@ fn a_superblock_root_that_names_another_btrees_node_is_read_through_the_journal(
 
     // The subvolumes btree's root key, overwritten in the superblock with the
     // inodes btree's: a pointer to a node that is not that btree's.
-    let mut raw = std::fs::read(&img).unwrap();
     let sb = Superblock::read(&FileDevice::open(&img).unwrap()).unwrap();
     let roots = sb.btree_roots().unwrap();
     let key = |id: u8| {
@@ -87,21 +86,24 @@ fn a_superblock_root_that_names_another_btrees_node_is_read_through_the_journal(
         donor.len(),
         "the two root keys differ in length"
     );
+    // The primary superblock, read and rewritten in place: offsets in `raw`
+    // are from its start.
     let start = 4096;
-    let end = start + SB_HEADER_BYTES + sb.u64s as usize * 8;
-    let at = raw[start..end]
+    let image = common::ImageFile::open(&img);
+    let mut raw = image.read(start, SB_HEADER_BYTES + sb.u64s as usize * 8);
+    let at = raw
         .windows(victim.len())
         .position(|w| w == victim.as_slice())
-        .expect("the subvolumes root key is in the primary superblock")
-        + start;
+        .expect("the subvolumes root key is in the primary superblock");
     raw[at..at + donor.len()].copy_from_slice(&donor);
     // Only the primary is damaged, and the later copy wins a tie on seq, so
     // the primary is made the newest copy for the read to choose it.
-    raw[start + 0x70..start + 0x78].copy_from_slice(&(sb.seq + 1).to_le_bytes());
-    let csum = fs_bcachefs::csum::compute(sb.csum_type(), &raw[start + 16..end]).unwrap();
-    raw[start..start + 16].fill(0);
-    raw[start..start + 8].copy_from_slice(&csum.to_le_bytes());
-    common::plant::write_sparse(&raw, &img);
+    raw[0x70..0x78].copy_from_slice(&(sb.seq + 1).to_le_bytes());
+    let csum = fs_bcachefs::csum::compute(sb.csum_type(), &raw[16..]).unwrap();
+    raw[..16].fill(0);
+    raw[..8].copy_from_slice(&csum.to_le_bytes());
+    image.write(start, &raw);
+    drop(image);
     let damaged = Superblock::read(&FileDevice::open(&img).unwrap()).unwrap();
     assert_ne!(
         damaged.btree_roots().unwrap(),

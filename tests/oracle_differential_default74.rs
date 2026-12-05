@@ -52,7 +52,7 @@ fn the_aged_unclean_1659479_journal_length_mismatch_is_reported() {
             .trim(),
         FIXTURE_DIGEST
     );
-    let base = Arc::new(std::fs::read(common::fixture("aged-unclean.img")).unwrap());
+    let base = wi_base(&common::fixture("aged-unclean.img"));
     let t = targets(&base);
     let dev = Overlay::new(Arc::clone(&base), false);
     assert!(fs_bcachefs::check::check(&*dev).unwrap().clean());
@@ -89,7 +89,7 @@ fn a_zero_length_field_in_an_unused_superblock_copy_stays_clean() {
         FIXTURE_DIGEST
     );
     for set in ["aged-unclean", "kernel"] {
-        let base = Arc::new(std::fs::read(common::fixture(&format!("{set}.img"))).unwrap());
+        let base = wi_base(&common::fixture(&format!("{set}.img")));
         let t = targets(&base);
         let dev = Overlay::new(Arc::clone(&base), false);
         assert!(fs_bcachefs::check::check(&*dev).unwrap().clean());
@@ -159,14 +159,7 @@ fn the_default_206_extent_data_mismatch_is_in_the_image() {
         "the fixtures are not the artifact default-{SEED} was reported from"
     );
 
-    let path = common::fixture("default.img");
-    let bytes = std::fs::read(&path).unwrap_or_else(|e| {
-        panic!(
-            "reading {}: {e} (built by `chore fixtures`)",
-            path.display()
-        )
-    });
-    let base = Arc::new(bytes);
+    let base = wi_base(&common::fixture("default.img"));
     let t = targets(&base);
 
     let control = Overlay::new(Arc::clone(&base), false);
@@ -238,7 +231,7 @@ fn the_aged_1659486_xattr_size_mismatch_is_reported() {
             .trim(),
         FIXTURE_DIGEST
     );
-    let base = Arc::new(std::fs::read(common::fixture("aged.img")).unwrap());
+    let base = wi_base(&common::fixture("aged.img"));
     let t = targets(&base);
     let dev = Overlay::new(Arc::clone(&base), false);
     assert!(fs_bcachefs::check::check(&*dev).unwrap().clean());
@@ -296,7 +289,7 @@ fn the_block4k_1659443_backpointer_value_mismatch_is_reported() {
         ),
         ("aged", 1659460, 1916862464, 2147487659, 1024, 128, 0),
     ] {
-        let base = Arc::new(std::fs::read(common::fixture(&format!("{set}.img"))).unwrap());
+        let base = wi_base(&common::fixture(&format!("{set}.img")));
         let t = targets(&base);
         let dev = Overlay::new(Arc::clone(&base), false);
         assert!(fs_bcachefs::check::check(&*dev).unwrap().clean());

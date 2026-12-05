@@ -29,7 +29,7 @@ fn an_unrepresentable_time_is_refused_and_writes_nothing() {
         .unwrap()
         .lookup("/d/existing")
         .unwrap();
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     let before = common::sha256_file(&img);
     let good = SystemTime::now();
     for (what, time) in [
@@ -75,7 +75,7 @@ fn created_files_read_back_and_the_old_ones_are_untouched() {
             let dir = fs.lookup(dir_path).unwrap();
             (dir, fs.readdir(dir).unwrap().len())
         };
-        let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+        let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
         let [(n1, d1, m1), (n2, d2, m2)] = CREATES;
         let a = w.create_file(dir, n1, d1, m1).unwrap();
         let b = w.create_file(dir, n2, d2, m2).unwrap();
@@ -107,7 +107,7 @@ fn what_is_refused_is_refused_before_anything_is_written() {
         let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
         fs.lookup("/d").unwrap()
     };
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     // Larger than the 64 MiB image's free space: refused while planning,
     // before any data is written.
     assert!(
@@ -131,7 +131,7 @@ fn what_is_refused_is_refused_before_anything_is_written() {
     common::assert_files_equal(&before, &img, "a refused create wrote to the image");
     let unclean = scratch("aged-unclean.img", "local-unclean");
     assert!(
-        Writer::open(FileDevice::open_rw(&unclean).unwrap()).is_err(),
+        Writer::open(common::UnsyncedDevice::open_rw(&unclean)).is_err(),
         "an unclean image"
     );
 }
@@ -145,7 +145,7 @@ fn namespace_operations_read_back() {
         let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
         fs.lookup("/d").unwrap()
     };
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     let sub = w.mkdir(d, b"sub", 0o750).unwrap();
     w.create_file(sub, b"inner.txt", b"inside\n", 0o644)
         .unwrap();
@@ -208,7 +208,7 @@ fn large_files_read_back() {
             fs.lookup(dir_path).unwrap()
         };
         let data: Vec<u8> = (0..700_001u32).map(|i| (i % 253) as u8).collect();
-        let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+        let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
         w.create_file(dir, b"large", &data, 0o644).unwrap();
         drop(w);
         let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
@@ -232,7 +232,7 @@ fn allocated_space_is_freed() {
         fs.lookup("/d").unwrap()
     };
     let big: Vec<u8> = (0..300_000u32).map(|i| (i % 249) as u8).collect();
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     w.create_file(dir, b"gone", &big, 0o644).unwrap();
     let kept = w.create_file(dir, b"kept", &big, 0o644).unwrap();
     let shrunk = w.create_file(dir, b"shrunk", &big, 0o644).unwrap();
@@ -258,7 +258,7 @@ fn journalled_commits_read_back_and_an_unmarked_one_is_ignored() {
         fs.lookup("/d").unwrap()
     };
     let big: Vec<u8> = (0..300_000u32).map(|i| (i % 247) as u8).collect();
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     w.journal_commits().unwrap();
     w.create_file(d, b"small", b"journalled\n", 0o644).unwrap();
     w.create_file(d, b"big", &big, 0o644).unwrap();
@@ -279,7 +279,7 @@ fn journalled_commits_read_back_and_an_unmarked_one_is_ignored() {
     assert!(fs.lookup("/d/existing").is_err());
 
     let img = scratch("write-study/base.img", "local-journal-crash");
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     w.journal_commits().unwrap();
     w.crash_before_superblock();
     w.create_file(d, b"lost", b"never committed\n", 0o644)
@@ -305,7 +305,7 @@ fn links_attributes_and_xattrs_read_back() {
         let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
         fs.lookup("/d").unwrap()
     };
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     let existing = {
         let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
         fs.lookup("/d/existing").unwrap()
@@ -365,7 +365,7 @@ fn a_time_precision_other_than_nanoseconds_is_refused_before_writing() {
     }
     let _ = SB_OFFSET;
     let before = common::sparse_snapshot(&img, "local-precision-before");
-    match Writer::open(FileDevice::open_rw(&img).unwrap()) {
+    match Writer::open(common::UnsyncedDevice::open_rw(&img)) {
         Err(fs_bcachefs::Error::Unsupported(m)) if m.contains("precision") => {}
         Ok(_) => panic!("a writer opened a filesystem whose time unit it does not stamp"),
         Err(e) => panic!("{e}"),
@@ -420,7 +420,7 @@ fn colliding_names_are_placed_as_the_reference_places_them() {
         .find(|k| k.2 == COLLIDING[0])
         .unwrap()
         .0;
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     w.create_file(dir, COLLIDING[4].as_bytes(), b"fifth\n", 0o644)
         .unwrap();
     w.unlink(dir, COLLIDING[2].as_bytes()).unwrap();
@@ -472,7 +472,7 @@ fn files_on_4096_byte_blocks_are_written_in_whole_blocks() {
     };
     let sizes = [1500usize, 2000, 4096, 5000, 9000];
     let file = |n: usize| -> Vec<u8> { (0..n).map(|i| (i * 31 + n) as u8).collect() };
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     for n in sizes {
         w.create_file(dir, format!("w{n}").as_bytes(), &file(n), 0o644)
             .unwrap_or_else(|e| panic!("w{n}: {e}"));
@@ -520,7 +520,7 @@ fn full_nodes_are_rewritten_and_split() {
         let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
         fs.lookup("/d").unwrap()
     };
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     for i in 0..400 {
         w.create_file(
             d,
@@ -562,14 +562,14 @@ fn a_journal_left_for_replay_is_continued() {
         let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
         fs.lookup("/d").unwrap()
     };
-    let mut w = Writer::open_journalled(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open_journalled(common::UnsyncedDevice::open_rw(&img)).unwrap();
     w.create_file(d, b"first", b"one\n", 0o644).unwrap();
     drop(w);
     assert!(
-        Writer::open(FileDevice::open_rw(&img).unwrap()).is_err(),
+        Writer::open(common::UnsyncedDevice::open_rw(&img)).is_err(),
         "in place on an unreplayed journal"
     );
-    let mut w = Writer::open_journalled(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open_journalled(common::UnsyncedDevice::open_rw(&img)).unwrap();
     w.create_file(d, b"second", b"two\n", 0o644).unwrap();
     w.unlink(d, b"existing").unwrap();
     drop(w);
@@ -582,7 +582,7 @@ fn a_journal_left_for_replay_is_continued() {
 /// Creates `<prefix>0000`, `<prefix>0001`, ... in `dir`, each holding its
 /// own name, until one is refused or `cap` are made.
 fn create_until_refused(
-    w: &mut Writer<FileDevice>,
+    w: &mut Writer<common::UnsyncedDevice>,
     dir: u64,
     prefix: &str,
     cap: usize,
@@ -611,7 +611,7 @@ fn a_full_journal_is_reclaimed_and_the_session_goes_on() {
         let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
         fs.lookup("/d").unwrap()
     };
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     w.journal_commits().unwrap();
     let (mut made, refused) = create_until_refused(&mut w, d, "j", 1100);
     drop(w);
@@ -620,7 +620,7 @@ fn a_full_journal_is_reclaimed_and_the_session_goes_on() {
         "{} journalled creates, then: {refused:?}",
         made.len()
     );
-    let mut w = Writer::open_journalled(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open_journalled(common::UnsyncedDevice::open_rw(&img)).unwrap();
     let (more, refused) = create_until_refused(&mut w, d, "k", 1100);
     drop(w);
     assert!(
@@ -660,14 +660,14 @@ fn a_create_skips_inode_numbers_already_in_use() {
         .unwrap()
         .lookup("/d")
         .unwrap();
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     let a = w.create_file(d, b"a", b"first\n", 0o644).unwrap();
     let b = w.create_file(d, b"b", b"second\n", 0o644).unwrap();
     drop(w);
     // Back to `a`: its number and the one after it are both taken.
     let mut cursor = inode_cursor(&img);
     cursor.value[8..16].copy_from_slice(&a.to_le_bytes());
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     w.insert(17, vec![cursor]).unwrap();
     let c = w
         .create_file(d, b"c", b"third\n", 0o644)
@@ -696,7 +696,7 @@ fn a_rename_over_an_existing_name_replaces_it() {
         .unwrap()
         .lookup("/d")
         .unwrap();
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     let other = w.create_file(d, b"other", b"other\n", 0o644).unwrap();
     w.rename(d, b"other", d, b"existing")
         .unwrap_or_else(|e| panic!("rename over existing: {e}"));
@@ -718,7 +718,7 @@ fn a_directory_moves_to_another_directory() {
         .unwrap()
         .lookup("/d")
         .unwrap();
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     let a = w.mkdir(d, b"a", 0o755).unwrap();
     let b = w.mkdir(d, b"b", 0o755).unwrap();
     let x = w.mkdir(a, b"x", 0o755).unwrap();
@@ -748,12 +748,12 @@ fn a_directory_cannot_move_below_itself() {
         .unwrap()
         .lookup("/d")
         .unwrap();
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     let a = w.mkdir(d, b"a", 0o755).unwrap();
     let x = w.mkdir(a, b"x", 0o755).unwrap();
     drop(w);
     let before = common::sparse_snapshot(&img, "local-move-below-before");
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     for into in [a, x] {
         assert!(
             w.rename(d, b"a", into, b"a").is_err(),
@@ -775,7 +775,7 @@ fn colliding_xattrs_on_a_crc32c_image_read_back() {
         .lookup("/d/plain")
         .unwrap();
     let names: Vec<String> = COLLIDING[..4].iter().map(|n| format!("user.{n}")).collect();
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     for n in &names {
         w.set_xattr(f, n.as_bytes(), n.as_bytes())
             .unwrap_or_else(|e| panic!("set {n}: {e}"));
@@ -819,7 +819,7 @@ fn ranged_writes_appends_and_truncations_read_back() {
         .unwrap();
     let start: Vec<u8> = (0..70_000u32).map(|i| (i % 251) as u8).collect();
     let mut model = start.clone();
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     let f = w.create_file(d, b"ranged", &start, 0o644).unwrap();
     let step = |model: &mut Vec<u8>, offset: usize, data: &[u8]| {
         if offset + data.len() > model.len() {
@@ -904,7 +904,7 @@ fn files_on_every_data_checksum_and_compression_read_back() {
             .lookup("/")
             .unwrap();
         let (inc0, cod0) = (counter(&img, 5), codec.map(|t| counter(&img, t)));
-        let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+        let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
         let p = w
             .create_file(root, b"compressible", &pattern, 0o644)
             .unwrap_or_else(|e| panic!("{set}: {e}"));
@@ -951,7 +951,7 @@ fn a_session_reuses_the_buckets_it_frees() {
         .lookup("/d")
         .unwrap();
     let big: Vec<u8> = (0..4 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     for i in 0..25 {
         w.create_file(d, b"big", &big, 0o644)
             .unwrap_or_else(|e| panic!("write {i}: {e}"));
@@ -973,7 +973,7 @@ fn many_operations(set: &str, dir: &str, test: &str, n: usize) {
         .unwrap()
         .lookup(dir)
         .unwrap();
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     for i in 0..n {
         w.create_file(
             d,
@@ -1066,7 +1066,8 @@ impl fs_core::BlockDevice for CountingRw {
         fs_core::BlockDevice::write_at(&self.inner, offset, buf)
     }
     fn flush(&self) -> fs_core::Result<()> {
-        fs_core::BlockDevice::flush(&self.inner)
+        // Not forwarded: these tests do not wait for the disk (UnsyncedDevice).
+        Ok(())
     }
     fn is_writable(&self) -> bool {
         true
@@ -1095,7 +1096,8 @@ impl fs_core::BlockDevice for CountingWrites {
         fs_core::BlockDevice::write_at(&self.inner, offset, buf)
     }
     fn flush(&self) -> fs_core::Result<()> {
-        fs_core::BlockDevice::flush(&self.inner)
+        // Not forwarded: these tests do not wait for the disk (UnsyncedDevice).
+        Ok(())
     }
     fn is_writable(&self) -> bool {
         true
@@ -1318,7 +1320,7 @@ fn an_xattr_set_reads_its_run_not_the_rest_of_the_table() {
     // The first xattr makes the btree's root through the writer; the rest
     // go in by the batch until the table spans enough nodes for the bound
     // to mean something.
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     w.set_xattr(ino, b"user.first", b"1").unwrap();
     let nodes = |img: &std::path::Path| {
         let dev = CountingRw::new(FileDevice::open(img).unwrap());
@@ -1411,7 +1413,7 @@ fn a_session_that_reuses_buckets_leaves_no_extents_of_removed_files() {
         .lookup("/d")
         .unwrap();
     let big: Vec<u8> = (0..4 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     for i in 0..25 {
         w.create_file(d, b"big", &big, 0o644)
             .unwrap_or_else(|e| panic!("write {i}: {e}"));
@@ -1467,7 +1469,7 @@ fn a_write_into_a_snapshotted_root_leaves_the_snapshot_as_it_was() {
         .resolve("/")
         .unwrap()
         .ino;
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     match w.create_file(root, b"written.txt", b"written\n", 0o644) {
         Err(Error::Unsupported(_)) => return,
         Err(e) => panic!("create in a snapshotted root: {e}"),
@@ -1527,7 +1529,7 @@ fn reflinked_files_are_freed_one_reference_at_a_time() {
         assert!(r.clean(), "after {after}: {:?}", r.problems);
     };
 
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     w.unlink(big, b"random-clone.bin")
         .unwrap_or_else(|e| panic!("unlinking the clone: {e}"));
     drop(w);
@@ -1538,7 +1540,7 @@ fn reflinked_files_are_freed_one_reference_at_a_time() {
     drop(fs);
     assert_eq!(indirect(&img), shared, "shared data freed while referenced");
 
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     w.unlink(big, b"random.bin")
         .unwrap_or_else(|e| panic!("unlinking the original: {e}"));
     drop(w);
@@ -1587,7 +1589,7 @@ fn a_reflinked_file_is_written_by_copying_its_data_out_of_the_shared_extents() {
         assert!(r.clean(), "after {after}: {:?}", r.problems);
     };
 
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     w.write_at(clone, at as u64, &[changed[at]])
         .unwrap_or_else(|e| panic!("writing a byte into the clone: {e}"));
     drop(w);
@@ -1604,7 +1606,7 @@ fn a_reflinked_file_is_written_by_copying_its_data_out_of_the_shared_extents() {
     drop(fs);
     assert_eq!(indirect(&img), shared, "shared data freed while referenced");
 
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     w.write_at(original, at as u64, &[changed[at]])
         .unwrap_or_else(|e| panic!("writing a byte into the original: {e}"));
     drop(w);
@@ -1627,7 +1629,7 @@ fn a_reflinked_file_is_written_by_copying_its_data_out_of_the_shared_extents() {
         left < shared,
         "shared data no file references is kept: {left} of {shared} indirect extents"
     );
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     for ino in [clone, original] {
         w.truncate(ino, 0)
             .unwrap_or_else(|e| panic!("cutting inode {ino} to nothing: {e}"));
@@ -1660,7 +1662,7 @@ fn data_is_written_as_the_files_options_say() {
             theirs,
         )
     };
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     w.write_file(lz4, &text).unwrap();
     let ours = w.create_file(dir, b"ours", &text, 0o644).unwrap();
     drop(w);
@@ -1767,7 +1769,7 @@ fn every_xattr_a_run_of_batches_inserts_reads_back() {
     // it; each batch is read back between them through a device of its own.
     // The first xattr makes the btree's root, if it has none, through the
     // writer's own path.
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     w.set_xattr(ino, b"user.first", b"1").unwrap();
     let before = before + 1;
     let mut made = 0;
@@ -1888,7 +1890,7 @@ fn unlinking_a_reflinked_file_reads_its_run_not_the_rest_of_the_reflink_btree() 
             usize::from(root.level) + 1,
         )
     };
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     let mut made = 0;
     let (mut reflink_nodes, mut depth) = (BTreeSet::new(), 1);
     for _ in 0..40 {
@@ -1943,7 +1945,7 @@ fn a_journal_reclaimed_by_a_later_writer_keeps_what_it_held() {
     let mut made = Vec::new();
     for i in 0..40 {
         let name = format!("fill{i}");
-        let mut w = Writer::open_journalled(FileDevice::open_rw(&img).unwrap()).unwrap();
+        let mut w = Writer::open_journalled(common::UnsyncedDevice::open_rw(&img)).unwrap();
         let written = w
             .create_file(dir, b"staged", &[], 0o644)
             .and_then(|ino| w.write_at(ino, 0, &bytes))
@@ -2006,7 +2008,8 @@ impl fs_core::BlockDevice for FailingRw {
         fs_core::BlockDevice::write_at(&self.inner, offset, buf)
     }
     fn flush(&self) -> fs_core::Result<()> {
-        fs_core::BlockDevice::flush(&self.inner)
+        // Not forwarded: these tests do not wait for the disk (UnsyncedDevice).
+        Ok(())
     }
     fn is_writable(&self) -> bool {
         true

@@ -219,7 +219,8 @@ tasks:
       # #380 adds fifteen bucket counter cases.
       # #575 adds two extent pointer flag cases.
       # #228's nightly adds one, a per-snapshot counter's btree field.
-      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored unit 172'
+      # #744 adds two unit cases.
+      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored unit 174'
       # The key-type matrix's reference-output parser cases (#163) need no
       # fixture, so they run here and fail in minutes rather than after the
       # fixture build. The filter keeps the fixture-reading matrix test in
@@ -480,7 +481,8 @@ tasks:
       # #563 adds four unit and three live-reference stale-backpointer cases.
       # #380 adds twenty bucket counter cases: fifteen unit, three oracle and
       # two against the live reference.
-      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored vm 650'
+      # #744 adds three cases: two unit and one against the live reference.
+      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored vm 653'
 
   # The command-line tools as installed. MEASURED 2026-10-06 (macOS arm64,
   # the eight formatter-made sets): 11 lines / 510 bytes, 2498 checks;
@@ -649,7 +651,12 @@ tasks:
       # above that run, to 980 lines and 52,000 bytes.
       # COVERAGE MEASURED 2026-11-30 (run 46193145625, attempt 4): 52,882
       # bytes and 89.81% line coverage. Allow about 14% more log bytes.
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored coverage coverage 980 60300 -- scripts/test-scratch-run.sh cargo llvm-cov --locked --summary-only --fail-under-lines 85 --lib --test fuzz_decoders --test "oracle_*" --test capi'
+      # The toolchain's own sources are not this crate's (run 47396717991):
+      # a runner whose Rust lives under /opt/tool-layers, outside the paths
+      # llvm-cov leaves out by default, listed std's thread_local/native/mod.rs,
+      # so the table lost its common src/ prefix and every row widened to 305
+      # characters, 57,381 bytes against the 52,000 then in force.
+      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored coverage coverage 980 60300 -- scripts/test-scratch-run.sh cargo llvm-cov --locked --summary-only --fail-under-lines 85 --ignore-filename-regex "/rustlib/src/rust/library/" --lib --test fuzz_decoders --test "oracle_*" --test capi'
       # Runs 38997027177 and 39037096192 each executed 138 coverage cases.
       # #253/#254 add two unit cases, and #218 adds two more; the new
       # write-feature oracle and parser cases are outside this command.
@@ -675,7 +682,8 @@ tasks:
       # #614 adds its six extent checksum unit cases to this tier too.
       # #563 adds its four stale-backpointer unit cases to this tier too.
       # #380 adds fifteen default-feature unit cases.
-      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored coverage 250'
+      # #744 adds two default-feature unit cases.
+      - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored coverage 252'
 
   check:semver:
     desc: Refuse a public-API break the version in Cargo.toml does not declare

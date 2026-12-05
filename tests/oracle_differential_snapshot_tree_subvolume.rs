@@ -39,13 +39,12 @@ fn kernel_1659511_reports_a_master_subvolume_in_another_snapshot_tree() {
     // Acceptance is part of this regression, including every control the
     // original 648-case differential run judged.
     for name in WI_FIXTURES {
-        let bytes = Arc::new(std::fs::read(common::fixture(name)).unwrap());
-        let control = Overlay::new(bytes, false);
+        let control = Overlay::new(wi_base(&common::fixture(name)), false);
         let report = fs_bcachefs::check::check(&*control).expect("the control is checked");
         assert!(report.clean(), "{name}: {:?}", report.problems);
     }
 
-    let base = Arc::new(std::fs::read(common::fixture("kernel.img")).unwrap());
+    let base = wi_base(&common::fixture("kernel.img"));
     let t = targets(&base);
     let dev = Overlay::new(base, false);
     assert_eq!(subvolume_snapshot(&dev, 2), u32::MAX - 3);

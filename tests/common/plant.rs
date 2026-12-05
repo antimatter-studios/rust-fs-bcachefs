@@ -13,6 +13,7 @@ use fs_bcachefs::superblock::{FIELD_CLEAN, SB_HEADER_BYTES};
 #[cfg(feature = "write")]
 use fs_core::BlockRead;
 use fs_core::FileDevice;
+#[cfg(feature = "write")]
 use std::io::{Seek, SeekFrom, Write};
 
 mod helpers {
@@ -116,23 +117,6 @@ pub fn type_name(t: u8) -> String {
         .map_or_else(|| format!("type {t}"), |n| n.to_string())
 }
 
-/// Write `image` to `dst`, leaving its zero blocks as holes, so a copy of a
-/// mostly empty 64 MiB fixture costs what it holds. It is not synced: an image
-/// deleted before its blocks are flushed never reaches the guest's disk, and so
-/// never reaches the overlay on the host (#504).
-pub fn write_sparse(image: &[u8], dst: &Path) {
-    const BLOCK: usize = 4096;
-    let mut f = std::fs::File::create(dst).unwrap();
-    for (i, b) in image.chunks(BLOCK).enumerate() {
-        if b.iter().any(|&x| x != 0) {
-            f.seek(SeekFrom::Start((i * BLOCK) as u64)).unwrap();
-            f.write_all(b).unwrap();
-        }
-    }
-    // Last, as in copy_sparse: only what a seek past the end skips is a hole on APFS.
-    f.set_len(image.len() as u64).unwrap();
-}
-
 /// A btree of `img` that records a root yet holds no keys, other than
 /// `except`: the donor `move_root` takes a root from. Which btrees that is
 /// depends on what the reference formatter wrote, so it is found, not
@@ -185,7 +169,7 @@ fn root_the_xattrs_btree(img: &Path) {
     use fs_bcachefs::inode::ROOT_INO;
     use fs_bcachefs::write::Writer;
 
-    let mut w = Writer::open(FileDevice::open_rw(img).unwrap()).unwrap();
+    let mut w = Writer::open(crate::common::UnsyncedDevice::open_rw(img)).unwrap();
     w.set_xattr(ROOT_INO, b"user.donor", b"x").unwrap();
     w.remove_xattr(ROOT_INO, b"user.donor").unwrap();
 }
@@ -195,7 +179,7 @@ fn root_the_xattrs_btree(img: &Path) {
 #[cfg(feature = "write")]
 fn compact(img: &Path, id: u8) {
     use fs_bcachefs::write::Writer;
-    let mut w = Writer::open(FileDevice::open_rw(img).unwrap()).unwrap();
+    let mut w = Writer::open(crate::common::UnsyncedDevice::open_rw(img)).unwrap();
     w.compact_root(id).unwrap();
     drop(w);
     assert_eq!(
@@ -357,10 +341,9 @@ pub fn move_root(img: &Path, from: u8, to: u8) {
         f.seek(SeekFrom::Start(sector * 512)).unwrap();
         f.write_all(b).unwrap();
     }
-    f.sync_all().unwrap();
     drop(f);
 
-    let mut writer = Writer::open(FileDevice::open_rw(img).unwrap()).unwrap();
+    let mut writer = Writer::open(crate::common::UnsyncedDevice::open_rw(img)).unwrap();
     writer.insert(13, vec![backpointer]).unwrap();
     writer
         .insert(ACCOUNTING, vec![old_usage, new_usage])

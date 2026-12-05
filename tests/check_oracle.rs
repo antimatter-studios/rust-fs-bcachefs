@@ -201,6 +201,92 @@ fn reference_on_key_field(image: &Path) -> (i32, String) {
     (status.unwrap(), text)
 }
 
+/// Nightly differential run 46013685297 (#744): one bit flipped in a bset's
+/// 16-byte checksum field, past the four bytes its crc32c fills (byte 5). The
+/// reference reported a btree node read error and this checker called the image
+/// clean. Byte 12 asks the same of the field's second half. The change is made
+/// in the last record of the extents root.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_reject_a_bset_checksum_field_changed_past_its_sum() {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    for byte in [5, 12] {
+        let image = ScratchDir::new("check-oracle").into_image("checksum-field.img");
+        common::copy_sparse(fixture("aged.img"), &image);
+        let (status, text) = reference_on_key_field(&image);
+        assert_eq!(status, 0, "the unchanged control:\n{text}");
+        assert!(check(&FileDevice::open(&image).unwrap()).unwrap().clean());
+
+        let at = last_record_of_the_extents_root(&image) + byte;
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&*image)
+            .unwrap();
+        let mut value = [0u8];
+        file.seek(SeekFrom::Start(at)).unwrap();
+        file.read_exact(&mut value).unwrap();
+        value[0] ^= 0x80;
+        file.seek(SeekFrom::Start(at)).unwrap();
+        file.write_all(&value).unwrap();
+        drop(file);
+
+        let (_, text) = reference_on_key_field(&image);
+        assert!(
+            text.contains("btree node read error") && text.contains("checksum error"),
+            "byte {byte}: the reference must report the record:\n{text}"
+        );
+        let ours = check(&FileDevice::open(&image).unwrap()).unwrap();
+        assert!(
+            ours.problems
+                .iter()
+                .any(|problem| problem.detail.contains("checksum")),
+            "byte {byte}: {ours:?}\n{text}"
+        );
+    }
+}
+
+/// The byte offset on the device of the last record (the header's, or a later
+/// `btree_node_entry`) of the extents btree's root node.
+#[cfg(feature = "write")]
+fn last_record_of_the_extents_root(image: &Path) -> u64 {
+    use fs_core::BlockRead;
+    let device = FileDevice::open(image).unwrap();
+    let superblock = Superblock::read(&device).unwrap();
+    let root = superblock
+        .btree_roots()
+        .unwrap()
+        .into_iter()
+        .find(|r| r.btree_id == btree_id::EXTENTS)
+        .expect("an extents root");
+    let key = bkey::decode(
+        &root.key,
+        &BkeyFormat {
+            key_u64s: 5,
+            nr_fields: 6,
+            bits: [0; 6],
+            field_offset: [0; 6],
+        },
+    )
+    .unwrap();
+    let ptr = NodePtr::from_key(&key).unwrap();
+    let offset = ptr.ptrs[0].offset * 512;
+    let mut node = vec![0u8; usize::from(ptr.sectors_written) * 512];
+    device.read_at(offset, &mut node).unwrap();
+    let block = (usize::from(superblock.block_size) * 512).max(512);
+    // A record's bset follows its 16-byte checksum; the first one's follows
+    // the node header, at byte 136. A bset is 24 bytes, its u64s at byte 22.
+    let (mut record, mut bset, mut last) = (0usize, 136usize, 0usize);
+    let seq = node[136..144].to_vec();
+    while bset + 24 <= node.len() && node[bset..bset + 8] == seq[..] {
+        last = record;
+        let u64s = u16::from_le_bytes([node[bset + 22], node[bset + 23]]);
+        record = (bset + 24 + usize::from(u64s) * 8).div_ceil(block) * block;
+        bset = record + 16;
+    }
+    offset + last as u64
+}
+
 #[cfg(feature = "write")]
 #[test]
 fn both_checkers_agree_on_a_snapshot_reserved_pad_field() {
@@ -502,11 +588,10 @@ fn an_image_the_reference_started_at_an_older_version_holds_its_state_words() {
             .unwrap();
         let version = format!("--version=1.{minor}");
         let reference = |args: &[&str]| {
-            let out = Command::new("bcachefs-ref")
-                .args(args)
-                .arg(image.as_path())
-                .output()
-                .expect("chore test:vm provides the reference tools");
+            let out = common::reference_runs::bounded_output(
+                Command::new("bcachefs-ref").args(args).arg(image.as_path()),
+            )
+            .expect("chore test:vm provides the reference tools");
             assert!(
                 out.status.success(),
                 "{args:?} failed; no case details retained"
@@ -720,9 +805,8 @@ fn assert_seen_by_reference(dir: &ScratchDir) {
 
 /// A damaged copy of the fixture in a private scratch directory, removed
 /// when the returned image is dropped, which the reference tools' chroot
-/// sees at the same path. `damage` is given the dirents root node's bytes,
-/// and where the node starts in them (0).
-fn damaged(name: &str, damage: impl FnOnce(&mut Vec<u8>, u64)) -> ScratchImage {
+/// sees at the same path.
+fn damaged(name: &str, damage: impl FnOnce(&common::ImageFile, u64)) -> ScratchImage {
     assert!(
         Path::new("/usr/local/bin/bcachefs-ref").exists(),
         "the reference checker is not here: this runs inside the harness guest (`chore test:vm`)"
@@ -749,34 +833,20 @@ fn damaged(name: &str, damage: impl FnOnce(&mut Vec<u8>, u64)) -> ScratchImage {
     let dir = ScratchDir::new("check-oracle");
     assert_seen_by_reference(&dir);
     let file = format!("{name}.img");
-    let path = dir.join(&file);
-    common::copy_sparse(&src, &path);
-    // Only the node is read, changed and written back: the damage is
-    // within it, and a whole image per case is memory the guest lacks (#759).
-    let mut b = vec![0u8; sb.btree_node_size() as usize * 512];
-    {
-        use std::io::{Read, Seek, SeekFrom, Write};
-        let mut f = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&path)
-            .unwrap();
-        f.seek(SeekFrom::Start(node)).unwrap();
-        f.read_exact(&mut b).unwrap();
-        damage(&mut b, 0);
-        f.seek(SeekFrom::Start(node)).unwrap();
-        f.write_all(&b).unwrap();
-    }
+    common::copy_sparse(&src, dir.join(&file));
+    damage(&common::ImageFile::open(dir.join(&file)), node);
     dir.into_image(file)
 }
 
 /// Whether the reference checker found anything: a failing status, or an
 /// error it reported and fixed nothing about (`-n`).
 fn reference_finds_a_problem(img: &Path) -> (bool, String) {
-    let out = Command::new("bcachefs-ref")
-        .args(["fsck", "-n", img.to_str().unwrap()])
-        .output()
-        .unwrap();
+    let out = common::reference_runs::bounded_output(Command::new("bcachefs-ref").args([
+        "fsck",
+        "-n",
+        img.to_str().unwrap(),
+    ]))
+    .unwrap();
     let text =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     // Any line naming an error, but not the options line, whose
@@ -1990,15 +2060,15 @@ fn both_checkers_agree_when_superblock_bucket_sizes_differ() {
 #[test]
 fn where_the_reference_finds_damage_this_checker_does_too() {
     let cases = [
-        damaged("node-header", |b, node| b[(node + 40) as usize] ^= 0xff),
+        damaged("node-header", |b, node| b.xor(node + 40, 0xff)),
         damaged("node-first-bset", |b, node| {
             // Find the first bset that holds keys and damage its first key.
-            let at = node as usize;
+            let at = node;
             let mut off = 512;
-            while u16::from_le_bytes([b[at + off + 16 + 22], b[at + off + 16 + 23]]) == 0 {
+            while u16::from_le_bytes(b.read(at + off + 16 + 22, 2).try_into().unwrap()) == 0 {
                 off += 512;
             }
-            b[at + off + 16 + 24 + 8] ^= 0xff;
+            b.xor(at + off + 16 + 24 + 8, 0xff);
         }),
     ];
     for img in &cases {

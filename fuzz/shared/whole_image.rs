@@ -11,9 +11,10 @@
 // here is one fixture with one change laid over it, and then that whole
 // workload.
 //
-// - An overlay device. The fixture is read once and shared; a case's change,
-//   and whatever the writer writes, are pages laid over it. A case costs a
-//   page or two, not a copy of the image.
+// - An overlay device. The fixture stays on disk, opened read-only and
+//   shared; a case's change, and whatever the writer writes, are pages laid
+//   over it. A case costs a page or two, not a copy of the image, and no
+//   process holds a whole fixture in memory.
 // - Only what is read is mutated. A clean pass logs every read, and the
 //   btree nodes, journal entries and superblock among them are the targets:
 //   a byte flipped in free space finds nothing.
@@ -29,17 +30,40 @@
 /// The overlay's page: a write or a patch copies the base's page once.
 const WI_PAGE: u64 = 4096;
 
+/// A fixture file, opened read-only and shared by every case over it. Its
+/// bytes stay on disk: a read is a read of the file.
+pub type WiBase = std::sync::Arc<fs_core::FileDevice>;
+
+/// Open the fixture at `path` as a case's base, failing with what builds it.
+pub fn wi_base(path: &std::path::Path) -> WiBase {
+    let dev = fs_core::FileDevice::open(path).unwrap_or_else(|e| {
+        panic!(
+            "{}: {e} (the fixtures are built by `chore fixtures`)",
+            path.display()
+        )
+    });
+    std::sync::Arc::new(dev)
+}
+
+/// The base's bytes `at..at + len`: a structure, never a whole image.
+pub fn wi_read(base: &fs_core::FileDevice, at: u64, len: usize) -> Vec<u8> {
+    let mut out = vec![0u8; len];
+    fs_core::BlockRead::read_at(base, at, &mut out)
+        .unwrap_or_else(|e| panic!("reading {len} bytes of a fixture at {at}: {e}"));
+    out
+}
+
 /// A fixture with pages laid over it. Reads see the pages where there are
 /// any and the fixture elsewhere; writes land in pages.
 pub struct Overlay {
-    base: std::sync::Arc<Vec<u8>>,
+    base: WiBase,
     pages: std::sync::Mutex<std::collections::BTreeMap<u64, Vec<u8>>>,
     /// Every read, `(offset, length)`, while a clean pass logs them.
     log: Option<std::sync::Mutex<Vec<(u64, usize)>>>,
 }
 
 impl Overlay {
-    pub fn new(base: std::sync::Arc<Vec<u8>>, logging: bool) -> std::sync::Arc<Self> {
+    pub fn new(base: WiBase, logging: bool) -> std::sync::Arc<Self> {
         std::sync::Arc::new(Overlay {
             base,
             pages: std::sync::Mutex::new(std::collections::BTreeMap::new()),
@@ -49,7 +73,7 @@ impl Overlay {
 
     /// Lay `bytes` over the image at byte `at`; past the end is dropped.
     pub fn patch(&self, at: u64, bytes: &[u8]) {
-        let size = self.base.len() as u64;
+        let size = fs_core::BlockRead::size_bytes(&*self.base);
         let end = at.saturating_add(bytes.len() as u64).min(size);
         if at >= end {
             return;
@@ -59,7 +83,7 @@ impl Overlay {
             let start = p * WI_PAGE;
             let page = pages.entry(p).or_insert_with(|| {
                 let to = (start + WI_PAGE).min(size);
-                self.base[start as usize..to as usize].to_vec()
+                wi_read(&self.base, start, (to - start) as usize)
             });
             let from = at.max(start);
             let to = end.min(start + page.len() as u64);
@@ -93,7 +117,7 @@ impl Overlay {
     }
 
     fn read_into(&self, offset: u64, buf: &mut [u8]) -> fs_core::Result<()> {
-        let size = self.base.len() as u64;
+        let size = fs_core::BlockRead::size_bytes(&*self.base);
         let end = offset
             .checked_add(buf.len() as u64)
             .filter(|&e| e <= size)
@@ -105,7 +129,7 @@ impl Overlay {
         if buf.is_empty() {
             return Ok(());
         }
-        buf.copy_from_slice(&self.base[offset as usize..end as usize]);
+        fs_core::BlockRead::read_at(&*self.base, offset, buf)?;
         let pages = self.pages.lock().unwrap_or_else(|p| p.into_inner());
         for (&p, page) in pages.range(offset / WI_PAGE..=(end - 1) / WI_PAGE) {
             let start = p * WI_PAGE;
@@ -131,13 +155,13 @@ impl fs_core::BlockRead for Overlay {
     }
 
     fn size_bytes(&self) -> u64 {
-        self.base.len() as u64
+        fs_core::BlockRead::size_bytes(&*self.base)
     }
 }
 
 impl fs_core::BlockDevice for Overlay {
     fn write_at(&self, offset: u64, buf: &[u8]) -> fs_core::Result<()> {
-        let size = self.base.len() as u64;
+        let size = fs_core::BlockRead::size_bytes(&*self.base);
         if offset
             .checked_add(buf.len() as u64)
             .is_none_or(|e| e > size)
@@ -294,7 +318,7 @@ const WI_SB_AT: u64 = 4096;
 /// Run the workload once over the fixture unchanged, logging its reads,
 /// and find the structures among them: a btree node or a journal entry is
 /// recognised by its magic at byte 16 of any block it read.
-pub fn targets(base: &std::sync::Arc<Vec<u8>>) -> Targets {
+pub fn targets(base: &WiBase) -> Targets {
     let dev = Overlay::new(std::sync::Arc::clone(base), true);
     workload(&dev, false);
     let mut t = Targets {
@@ -315,7 +339,7 @@ pub fn targets(base: &std::sync::Arc<Vec<u8>>) -> Targets {
     let node_bytes = sb.btree_node_size() as usize * 512;
     let node_magic = fs_bcachefs::btree::node_magic(&sb.uuid);
     let jset_magic = fs_bcachefs::journal::jset_magic(&sb.uuid);
-    let size = base.len() as u64;
+    let size = fs_core::BlockRead::size_bytes(&**base);
     let block = t.block as u64;
     let (mut nodes, mut jsets) = (
         std::collections::BTreeSet::new(),
@@ -324,11 +348,11 @@ pub fn targets(base: &std::sync::Arc<Vec<u8>>) -> Targets {
     for (at, len) in dev.reads() {
         let mut p = at.div_ceil(block) * block;
         while p + 64 <= (at + len as u64).min(size) {
-            let magic = le64(base, p as usize + 16);
+            let magic = le64(&wi_read(base, p + 16, 8), 0);
             if magic == node_magic && node_bytes > 0 && p + node_bytes as u64 <= size {
                 nodes.insert((p, node_bytes));
             } else if magic == jset_magic {
-                let u64s = le32(base, p as usize + 40) as u64;
+                let u64s = le32(&wi_read(base, p + 40, 4), 0) as u64;
                 let n = (56 + u64s * 8).div_ceil(block) * block;
                 if p + n <= size {
                     jsets.insert((p, n as usize));
@@ -337,7 +361,7 @@ pub fn targets(base: &std::sync::Arc<Vec<u8>>) -> Targets {
             p += block;
         }
         if at <= WI_SB_AT && WI_SB_AT < at + len as u64 {
-            let n = SB_HEADER_BYTES + le32(base, WI_SB_AT as usize + 0x7c) as usize * 8;
+            let n = SB_HEADER_BYTES + le32(&wi_read(base, WI_SB_AT + 0x7c, 4), 0) as usize * 8;
             if WI_SB_AT + n as u64 <= size {
                 t.superblock = Some((WI_SB_AT, n));
             }

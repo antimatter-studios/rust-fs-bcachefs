@@ -8,11 +8,10 @@
 include!("../shared/helpers.rs");
 include!("../shared/whole_image.rs");
 
-/// Each fixture of `WI_FIXTURES`, read once per process, and what a clean
-/// pass over it found to mutate.
-fn whole_image_bases() -> &'static [(std::sync::Arc<Vec<u8>>, Targets)] {
-    static BASES: std::sync::OnceLock<Vec<(std::sync::Arc<Vec<u8>>, Targets)>> =
-        std::sync::OnceLock::new();
+/// Each fixture of `WI_FIXTURES`, opened once per process and left on disk,
+/// and what a clean pass over it found to mutate.
+fn whole_image_bases() -> &'static [(WiBase, Targets)] {
+    static BASES: std::sync::OnceLock<Vec<(WiBase, Targets)>> = std::sync::OnceLock::new();
     BASES.get_or_init(|| {
         let dir = std::env::var_os("BCACHEFS_FIXTURES")
             .map(std::path::PathBuf::from)
@@ -23,13 +22,12 @@ fn whole_image_bases() -> &'static [(std::sync::Arc<Vec<u8>>, Targets)] {
             .iter()
             .map(|name| {
                 let path = dir.join(name);
-                let bytes = std::fs::read(&path).unwrap_or_else(|e| {
-                    panic!(
-                        "the whole_image target needs the fixtures: {}: {e}",
-                        path.display()
-                    )
-                });
-                let base = std::sync::Arc::new(bytes);
+                assert!(
+                    path.exists(),
+                    "the whole_image target needs the fixtures: {} is missing",
+                    path.display()
+                );
+                let base = wi_base(&path);
                 let t = targets(&base);
                 (base, t)
             })

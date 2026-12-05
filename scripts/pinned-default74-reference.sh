@@ -146,7 +146,7 @@ cleanup() {
     rm -rf "$out/scratch"
 }
 trap cleanup EXIT
-docker run -d --name "$ctr" --memory 6g -v "$out:/work" debian:trixie sleep infinity >/dev/null ||
+docker run -d --name "$ctr" --memory 2g -v "$out:/work" debian:trixie sleep infinity >/dev/null ||
     fail "the reference container did not start"
 docker exec -e REF_VERSION="$REF_VERSION" "$ctr" bash -euc '
     export DEBIAN_FRONTEND=noninteractive
@@ -161,7 +161,7 @@ docker exec -e REF_VERSION="$REF_VERSION" "$ctr" bash -euc '
     bcachefs version
 ' >"$out/reference-install.log" 2>&1 || fail "the reference tools did not install; see $out/reference-install.log"
 
-python3 -I scripts/differential-fuzz.py judge "$out" "$fixtures" --container "$ctr" --jobs 2 --timeout 60 \
+python3 -I scripts/differential-fuzz.py judge "$out" "$fixtures" --container "$ctr" --jobs 1 --timeout 60 \
     --keep default-control --keep default-206 || fail "the judge failed"
 
 status_of() { tr -d '\n' <"$out/ref/$1.status" 2>/dev/null; }
@@ -320,7 +320,7 @@ grep -qi 'fusemount' "$out/read/bcachefs-help.txt" ||
 docker commit --pause=false "$ctr" "$ctr-image" >/dev/null || fail "the reference container was not committed for the read"
 rctr="$ctr-read"
 trap 'docker rm -f "$rctr" >/dev/null 2>&1 || true; docker rmi -f "$ctr-image" >/dev/null 2>&1 || true; cleanup' EXIT
-docker run -d --name "$rctr" --memory 6g --device /dev/fuse --cap-add SYS_ADMIN \
+docker run -d --name "$rctr" --memory 2g --device /dev/fuse --cap-add SYS_ADMIN \
     --security-opt apparmor:unconfined -v "$out:/work" "$ctr-image" sleep infinity >/dev/null ||
     fail "the reference read container did not start"
 docker exec "$rctr" bash -euc 'apt-get install -y -qq --no-install-recommends fuse3 >/dev/null' ||
