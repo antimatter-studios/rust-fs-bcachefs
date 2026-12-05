@@ -351,6 +351,23 @@ fn an_alloc_key_on_a_device_the_filesystem_lacks_is_refused() {
     }
 }
 
+/// A local differential run of 2026-12-01 set the snapshot of the alloc key
+/// for bucket 383 of kernel.img (seed 31) to U32_MAX; the reference deleted
+/// it as "nonzero snapshot" (#773).
+#[test]
+fn an_alloc_key_at_a_snapshot_is_refused() {
+    let kind = "bkey_snapshot_nonzero";
+    let snap = Change::Snapshot(u32::MAX);
+    refused(
+        "kernel",
+        btree_id::ALLOC,
+        key_type::ALLOC_V4,
+        any,
+        snap,
+        kind,
+    );
+}
+
 #[test]
 fn a_bucket_gens_key_on_a_device_the_filesystem_lacks_is_refused() {
     let kind = "pointer_to_nonexistent_device";

@@ -256,7 +256,15 @@ all eight fixture sets.
   kernel tree, with the owner, link count and the other three times
   (tests/cli/test-stat-tree.sh, tests/cli/stat-oracle.py). bi_flags is the
   flags word's low 20 bits; only bit 10 has a name the lister has printed
-  (`has_case_insensitive`), so every other set bit is reported as hex. A
+  (`has_case_insensitive`), so every other set bit is reported as hex.
+  The reference checker 1.39.7 has printed one more (S3, #772): for an
+  inode of a mutated `block4k` image it printed `flags=has_access_acl(15302000)`,
+  whose low 20 bits hold bit 13 alone, and named the inode "has
+  BCH_INODE_has_access_acl set but no acl xattr"
+  (`inode_has_access_acl_flag_wrong`). The checker names that flag when
+  the inode has no xattr outside the `user.` and `trusted.` namespaces,
+  since the ACL namespace's number has not been seen. Still open: that
+  number, and the bit of `has_default_acl`. A
   device node's numbers are open question 21. No reference source was read.
 - A stored time is a SIGNED count from the time base, two's complement
   (S3, #251). The formatter copies each file's times from its source tree,
@@ -3641,3 +3649,17 @@ btree, in every snapshot, and compares a cleanly shut down filesystem's counter
 with that number. That this count is the reference's is held by every fixture
 checking clean, and by `check_oracle.rs`, which changes and removes the key in the
 guest and requires both checkers to report it. No GPL source was read.
+
+## A set key with a value in the dirents btree (#775)
+
+Differential [run 46765366924](https://github.com/antimatter-studios/rust-fs-bcachefs/actions/runs/46765366924)
+changed the dirent at `4096:3547634960574669611:4294967293` of `kernel-rootsnap.img`
+(seed 1663113) into a `set` key, keeping its 16-byte value, and committed it
+through the writer's raw `insert`. This crate called the image clean. The
+reference checker 1.39.7 exits 9, prints "invalid bkey in btree_node
+btree=dirents ... type set" and "incorrect value size (16 != 0), deleting", and
+counts `bkey_val_size_nonzero`. The checker now reports a `set` key with a value
+in dirents by that name. `tests/check_oracle.rs` repeats the change on
+`kernel.img` in the guest, and a control with the value removed, which neither
+checker may call a value-size problem. Other btrees were not probed for this
+rule, so they are not judged. No GPL source was read.

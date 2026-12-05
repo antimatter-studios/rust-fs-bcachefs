@@ -10,7 +10,9 @@
 //!   entry, or an entry naming another inode ("inode points to missing
 //!   dirent", "inode points to dirent that does not point back");
 //! - an inode whose has-options flag (bit 12) disagrees with its option
-//!   fields ("inode has_inode_opts flag wrong").
+//!   fields ("inode has_inode_opts flag wrong");
+//! - an inode whose has-access-ACL flag (bit 13) is set with no ACL xattr
+//!   ("inode has BCH_INODE_has_access_acl set but no acl xattr", #772).
 #![cfg(feature = "write")]
 
 mod common;
@@ -203,5 +205,44 @@ fn an_inode_flagged_with_options_it_has_not_got_is_reported() {
         &img,
         "inode_has_inode_opts_flag_wrong",
         "an inode flagged as having options, with none",
+    );
+}
+
+#[test]
+fn an_inode_flagged_with_an_access_acl_it_has_not_got_is_reported() {
+    // #772: the reference checker 1.39.7 names such an inode
+    // `inode_has_access_acl_flag_wrong`.
+    let img = scratch("access-acl-flag");
+    let k = inode_key(&img, "/hello.txt");
+    let mut raw = InodeV3Raw::parse(&k.value).unwrap();
+    assert_eq!(
+        raw.flags & (1 << 13),
+        0,
+        "the fixture's file has no access ACL"
+    );
+    assert!(
+        !keys(&img, btree_id::XATTRS)
+            .iter()
+            .any(|x| x.pos.inode == k.pos.offset && !matches!(x.value.first(), Some(0 | 3))),
+        "the fixture's file has no xattr that could be an ACL"
+    );
+    let report = check::check(&FileDevice::open(&img).unwrap()).expect("the checker runs");
+    assert!(
+        !report
+            .problems
+            .iter()
+            .any(|p| p.kind == "inode_has_access_acl_flag_wrong"),
+        "the unchanged fixture is named: {:?}",
+        report.problems
+    );
+    raw.flags |= 1 << 13;
+    let bad = rekeyed(&k, &raw);
+    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    w.insert(btree_id::INODES, vec![bad]).unwrap();
+    drop(w);
+    assert_reported(
+        &img,
+        "inode_has_access_acl_flag_wrong",
+        "an inode flagged as having an access ACL, with no xattr",
     );
 }

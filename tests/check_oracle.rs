@@ -3054,6 +3054,142 @@ fn both_checkers_reject_an_inode_key_with_a_nonzero_inode_position() {
     }
 }
 
+/// Differential run 46765366924, kernel-rootsnap seed 1663113 (#775): a
+/// dirent changed into a `set` key, its value kept, is deleted by the
+/// reference as "incorrect value size" (bkey_val_size_nonzero), and this
+/// checker called it clean. The control adds a `set` key with no value to
+/// dirents, at a free position beside the same dirent, and raises the
+/// btree's per-snapshot counter by the key it adds: the reference has to
+/// check the whole image clean, so it read the dirents btree and accepted
+/// the key, and this checker has to agree. The dirent is selected by its
+/// btree and type because a regenerated fixture may move it.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_reject_a_set_key_with_a_value_in_dirents() {
+    use fs_bcachefs::bkey::key_type;
+    use fs_bcachefs::btree;
+    use fs_bcachefs::write::Writer;
+
+    const ACCOUNTING: u8 = 20;
+    const KEY_SET: u8 = 25;
+    const KEY_ACCOUNTING: u8 = 34;
+    /// A key's bytes in a per-snapshot counter, beyond its value.
+    const KEY_HEADER_BYTES: u64 = 40;
+
+    assert!(
+        Path::new("/usr/local/bin/bcachefs-ref").exists(),
+        "the reference checker is not here: run `chore test:vm`"
+    );
+    for keep_value in [false, true] {
+        let dir = ScratchDir::new("check-oracle");
+        assert_seen_by_reference(&dir);
+        let img = dir.into_image(format!("dirents-set-value-{keep_value}.img"));
+        common::copy_sparse(fixture("kernel.img"), &img);
+        let (control_bad, text) = reference_finds_a_problem(&img);
+        assert!(!control_bad, "the unchanged control must be clean:\n{text}");
+        assert!(check(&FileDevice::open(&img).unwrap()).unwrap().clean());
+        let dev = FileDevice::open(&img).unwrap();
+        let sb = Superblock::read(&dev).unwrap();
+        let dirents = btree::walk(&dev, &sb, btree_id::DIRENTS).unwrap();
+        let dirent = dirents
+            .iter()
+            .find(|k| {
+                k.key_type == key_type::DIRENT
+                    && !k.value.is_empty()
+                    && dirents.iter().all(|o| {
+                        o.pos.inode != k.pos.inode
+                            || o.pos.snapshot != k.pos.snapshot
+                            || o.pos.offset != k.pos.offset + 1
+                    })
+            })
+            .expect("the kernel fixture has a dirent with a free position after it")
+            .clone();
+        let mut changed = vec![];
+        let mut k = dirent.clone();
+        k.key_type = KEY_SET;
+        if keep_value {
+            changed.push((btree_id::DIRENTS, k.clone()));
+        } else {
+            // The control: a new key, so the dirent stays and only the key
+            // count and bytes of its btree and snapshot change.
+            k.value.clear();
+            k.pos.offset += 1;
+            changed.push((btree_id::DIRENTS, k.clone()));
+            assert!(
+                sb.is_clean(),
+                "the kernel fixture's counters must be judged"
+            );
+            // The kind, then the snapshot id big-endian, then the btree.
+            let counter_inode = 0x0500_0000_0000_0000
+                | (u64::from(k.pos.snapshot.swap_bytes()) << 24)
+                | (u64::from(btree_id::DIRENTS) << 16);
+            let mut counter = btree::walk(&dev, &sb, ACCOUNTING)
+                .unwrap()
+                .into_iter()
+                .find(|a| {
+                    a.key_type == KEY_ACCOUNTING
+                        && a.pos.inode == counter_inode
+                        && a.value.len() >= 16
+                })
+                .expect("the kernel fixture counts dirents at the dirent's snapshot");
+            for (field, by) in [(0, 1), (1, KEY_HEADER_BYTES)] {
+                let at = field * 8..field * 8 + 8;
+                let have = u64::from_le_bytes(counter.value[at.clone()].try_into().unwrap());
+                counter.value[at].copy_from_slice(&(have + by).to_le_bytes());
+            }
+            changed.push((ACCOUNTING, counter));
+        }
+        let len = k.value.len();
+        let pos = k.pos;
+        drop(dev);
+        {
+            let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+            for (id, key) in changed {
+                w.insert(id, vec![key]).unwrap();
+            }
+        }
+        let dev = FileDevice::open(&img).unwrap();
+        let sb = Superblock::read(&dev).unwrap();
+        let after = btree::walk(&dev, &sb, btree_id::DIRENTS).unwrap();
+        let stored = after
+            .iter()
+            .find(|k| k.pos == pos)
+            .expect("the changed dirents key is stored");
+        assert_eq!((stored.key_type, stored.value.len()), (KEY_SET, len));
+        if !keep_value {
+            assert!(after.contains(&dirent), "the control keeps the dirent");
+        }
+        let (bad, text) = reference_finds_a_problem(&img);
+        let ours = check(&dev).unwrap();
+        if keep_value {
+            assert!(
+                bad && text.contains("btree=dirents")
+                    && text.contains("type set")
+                    && text.contains(&format!("incorrect value size ({len} != 0)"))
+                    && text.contains("bkey_val_size_nonzero"),
+                "the reference must refuse the set key's {len}-byte value:\n{text}"
+            );
+            assert!(
+                ours.problems.iter().any(|p| {
+                    p.kind == "bkey_val_size_nonzero" && p.detail.contains(&pos.to_string())
+                }),
+                "the set key's value must be named: {:?}\n{text}",
+                ours.problems
+            );
+        } else {
+            assert!(
+                !bad,
+                "the reference must accept a set key with no value at {pos}:\n{text}"
+            );
+            assert!(
+                ours.clean(),
+                "an empty set key at {pos} must be clean: {:?}",
+                ours.problems
+            );
+        }
+    }
+}
+
 /// Run 39018152705, aged seed 1659486 (#258): a size-only change to
 /// user.attr29 is refused by the reference as bkey_size_nonzero.
 #[cfg(feature = "write")]
@@ -3281,6 +3417,75 @@ fn both_checkers_reject_a_reconcile_work_key_with_a_nonzero_size() {
                 .iter()
                 .any(|p| p.kind == "bkey_size_nonzero" && p.detail.contains(&pos.to_string())),
             "the reconcile_work key's size must be named: {:?}\n{text}",
+            ours.problems
+        );
+    }
+}
+
+/// Differential run 46765366924, kernel seed 1663098 (#774): a size on a
+/// reconcile_scan cookie is refused by the reference as bkey_size_nonzero, and
+/// this checker called it clean. The key is selected by its btree and type
+/// because a regenerated fixture may move it.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_reject_a_reconcile_scan_cookie_with_a_nonzero_size() {
+    use fs_bcachefs::btree;
+    use fs_bcachefs::write::Writer;
+
+    const RECONCILE_SCAN: u8 = 23;
+    const KEY_COOKIE: u8 = 3;
+
+    assert!(
+        Path::new("/usr/local/bin/bcachefs-ref").exists(),
+        "the reference checker is not here: run `chore test:vm`"
+    );
+    for size in [1, u32::MAX] {
+        let dir = ScratchDir::new("check-oracle");
+        assert_seen_by_reference(&dir);
+        let img = dir.into_image(format!("reconcile-scan-size-{size}.img"));
+        common::copy_sparse(fixture("kernel.img"), &img);
+        let (control_bad, text) = reference_finds_a_problem(&img);
+        assert!(!control_bad, "the unchanged control must be clean:\n{text}");
+        assert!(check(&FileDevice::open(&img).unwrap()).unwrap().clean());
+        let dev = FileDevice::open(&img).unwrap();
+        let sb = Superblock::read(&dev).unwrap();
+        let mut k = btree::walk(&dev, &sb, RECONCILE_SCAN)
+            .unwrap()
+            .into_iter()
+            .find(|k| k.key_type == KEY_COOKIE)
+            .expect("the kernel fixture has a reconcile_scan cookie");
+        assert_eq!(k.size, 0);
+        let original = k.clone();
+        k.size = size;
+        let pos = k.pos;
+        {
+            let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+            w.insert(RECONCILE_SCAN, vec![k]).unwrap();
+        }
+        let dev = FileDevice::open(&img).unwrap();
+        let sb = Superblock::read(&dev).unwrap();
+        let mut stored = btree::walk(&dev, &sb, RECONCILE_SCAN)
+            .unwrap()
+            .into_iter()
+            .find(|k| k.key_type == KEY_COOKIE && k.pos == pos)
+            .expect("the mutated reconcile_scan cookie is stored");
+        assert_eq!(stored.size, size);
+        stored.size = 0;
+        assert_eq!(stored, original, "only the key's size must change");
+        let (damaged, text) = reference_finds_a_problem(&img);
+        assert!(damaged, "the reference must reject size {size}:\n{text}");
+        assert!(
+            text.contains("btree=reconcile_scan")
+                && text.contains("bkey_size_nonzero")
+                && text.contains("size != 0"),
+            "wrong native finding:\n{text}"
+        );
+        let ours = check(&dev).unwrap();
+        assert!(
+            ours.problems
+                .iter()
+                .any(|p| p.kind == "bkey_size_nonzero" && p.detail.contains(&pos.to_string())),
+            "the reconcile_scan cookie's size must be named: {:?}\n{text}",
             ours.problems
         );
     }
@@ -4675,7 +4880,7 @@ fn both_checkers_agree_on_every_extent_pointer_flag_value() {
 #[test]
 fn a_shared_extent_sector_is_reported_when_bucket_totals_balance() {
     use fs_bcachefs::bkey::{key_type, Bpos};
-    use fs_bcachefs::btree::{self, btree_id};
+    use fs_bcachefs::btree;
     use fs_bcachefs::extent::DataExtent;
     use fs_bcachefs::write::Writer;
 

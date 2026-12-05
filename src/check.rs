@@ -50,7 +50,9 @@ use crate::bkey::{key_type, Bkey, Bpos};
 use crate::btree::{self, btree_id};
 use crate::error::{Error, Result};
 use crate::extent::DataExtent;
-use crate::inode::{Dirent, Inode, InodeV3Raw, INODE_HAS_OPTIONS, OPTION_FIELDS, ROOT_INO};
+use crate::inode::{
+    Dirent, Inode, InodeV3Raw, INODE_HAS_ACCESS_ACL, INODE_HAS_OPTIONS, OPTION_FIELDS, ROOT_INO,
+};
 use crate::journal::{self, Replay};
 use crate::superblock::{Superblock, Version};
 use crate::util::{le32, le64};
@@ -636,6 +638,12 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
         }
         inode_metadata(k, &raw, &decoded[&k.pos], &extent_sums, newest_seq, &mut r);
     }
+    access_acl_flags(
+        trees.get(&btree_id::INODES).map_or(&[], Vec::as_slice),
+        trees.get(&btree_id::XATTRS).map_or(&[], Vec::as_slice),
+        &decoded,
+        &mut r,
+    );
     // The inode a snapshot sees at `ino`.
     let inode_seen = |chain: &[u32], ino: u64| -> Option<&Inode> {
         let k = nearest(chain, inode_keys.get(&ino)?)?;
@@ -2451,6 +2459,8 @@ fn check_key_fields(id: u8, k: &Bkey, r: &mut Report) {
         (btree_id::ALLOC, key_type::ALLOC_V4),
         // Differential run 41822822138 (#589).
         (RECONCILE_WORK, KEY_SET),
+        // Nightly differential run 46765366924 (#774).
+        (RECONCILE_SCAN, KEY_COOKIE),
     ];
     const SNAPSHOT_ZERO: &[(u8, u8)] = &[
         (SUBVOLUMES, KEY_SUBVOLUME),
@@ -2470,6 +2480,8 @@ fn check_key_fields(id: u8, k: &Bkey, r: &mut Report) {
         (btree_id::REFLINK, key_type::REFLINK_V),
         // Nightly differential run 45422331618 (#717).
         (RECONCILE_SCAN, KEY_COOKIE),
+        // Differential run of 2026-12-01, kernel.img seed 31 (#773).
+        (btree_id::ALLOC, key_type::ALLOC_V4),
     ];
     let name = journal::btree_name(id);
     if k.size != 0 && SIZE_ZERO.contains(&(id, k.key_type)) {
@@ -2673,6 +2685,18 @@ fn check_key_fields(id: u8, k: &Bkey, r: &mut Report) {
         (BACKPOINTERS, KEY_SNAPSHOT) => r.add(
             "bkey_invalid_type_for_btree",
             format!("btree {name}: key {} is a snapshot", k.pos),
+        ),
+        // A `set` key has no value. Differential run 46765366924
+        // (kernel-rootsnap seed 1663113) saw the reference delete a dirent
+        // changed into one, its 16-byte value kept, as "incorrect value size
+        // (16 != 0)" (#775).
+        (btree_id::DIRENTS, KEY_SET) if !v.is_empty() => r.add(
+            "bkey_val_size_nonzero",
+            format!(
+                "btree {name}: set key {} has a {}-byte value",
+                k.pos,
+                v.len()
+            ),
         ),
         _ => {}
     }
@@ -3318,6 +3342,46 @@ mod unclean_backpointer_tests;
 #[cfg(test)]
 mod snapshot_claims_tests;
 
+/// The has-access-ACL flag (#772): an inode with bit 13 of bi_flags set
+/// and no access-ACL xattr is the reference checker's
+/// `inode_has_access_acl_flag_wrong` (S3, src/inode.rs). The ACL
+/// namespace's number has not been seen (src/xattr.rs), so an inode counts
+/// as having one when any of its xattrs, in any snapshot, is in a namespace
+/// other than `user.` (0) or `trusted.` (3): the flag is named only when no
+/// xattr could be the ACL. The reverse, an ACL xattr with the flag clear,
+/// is not judged, nor `has_default_acl`, whose bit is open.
+fn access_acl_flags(
+    inodes: &[Bkey],
+    xattrs: &[Bkey],
+    decoded: &BTreeMap<Bpos, Inode>,
+    r: &mut Report,
+) {
+    // A value too short for its namespace byte could be anything.
+    let may_hold_acl: BTreeSet<u64> = xattrs
+        .iter()
+        .filter(|k| k.key_type == key_type::XATTR)
+        .filter(|k| !matches!(k.value.first(), Some(0 | 3)))
+        .map(|k| k.pos.inode)
+        .collect();
+    for k in inodes {
+        if k.key_type != key_type::INODE_V3 || !decoded.contains_key(&k.pos) {
+            continue;
+        }
+        let Ok(raw) = InodeV3Raw::parse(&k.value) else {
+            continue;
+        };
+        if raw.flags & INODE_HAS_ACCESS_ACL != 0 && !may_hold_acl.contains(&k.pos.offset) {
+            r.add(
+                "inode_has_access_acl_flag_wrong",
+                format!(
+                    "inode {}: the has-access-ACL flag is set, and it has no ACL xattr",
+                    k.pos
+                ),
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3419,6 +3483,91 @@ mod tests {
             assert_eq!(journal::btree_name(id), name);
         }
         assert_eq!(journal::btree_name(255), "btree255");
+    }
+
+    /// An inode_v3 key of a regular file at `0:ino:snapshot`, with `flags`
+    /// in bi_flags, that the inode decoder takes.
+    fn file_inode(ino: u64, flags: u64) -> Bkey {
+        let raw = InodeV3Raw {
+            journal_seq: 0,
+            hash_seed: 0x1234,
+            flags: flags | (21 << 24) | (3 << 20) | (0o100644 << 36),
+            sectors: 0,
+            size: 0,
+            version: 0,
+            varints: vec![0; 25],
+        };
+        Bkey {
+            key_type: key_type::INODE_V3,
+            size: 0,
+            version_hi: 0,
+            version_lo: 0,
+            pos: Bpos {
+                inode: 0,
+                offset: ino,
+                snapshot: u32::MAX,
+            },
+            value: raw.encode(),
+        }
+    }
+
+    /// An xattr key of inode `ino` in namespace `ns`.
+    fn xattr(ino: u64, ns: u8) -> Bkey {
+        let mut value = vec![ns, 1, 1, 0, b'a', b'v'];
+        value.resize(8, 0);
+        Bkey {
+            key_type: key_type::XATTR,
+            size: 0,
+            version_hi: 0,
+            version_lo: 0,
+            pos: Bpos {
+                inode: ino,
+                offset: 99,
+                snapshot: u32::MAX,
+            },
+            value,
+        }
+    }
+
+    fn acl_flag_report(inodes: &[Bkey], xattrs: &[Bkey]) -> Report {
+        let decoded = inodes
+            .iter()
+            .map(|k| (k.pos, Inode::from_key(k).expect("the inode decodes")))
+            .collect();
+        let mut r = Report::default();
+        access_acl_flags(inodes, xattrs, &decoded, &mut r);
+        r
+    }
+
+    #[test]
+    fn an_inode_flagged_with_an_access_acl_and_no_acl_xattr_is_named() {
+        // #772: the reference checker 1.39.7 reported "inode has
+        // BCH_INODE_has_access_acl set but no acl xattr" for a file whose
+        // flags word was 0x15302000.
+        let flagged = file_inode(4096, INODE_HAS_ACCESS_ACL);
+        for xattrs in [
+            vec![],
+            vec![xattr(4096, 0)],
+            vec![xattr(4096, 3)],
+            vec![xattr(4097, 7)],
+        ] {
+            let r = acl_flag_report(std::slice::from_ref(&flagged), &xattrs);
+            assert_eq!(
+                r.problems,
+                vec![Problem {
+                    kind: "inode_has_access_acl_flag_wrong",
+                    detail: format!(
+                        "inode {}: the has-access-ACL flag is set, and it has no ACL xattr",
+                        flagged.pos
+                    ),
+                }],
+                "xattrs {xattrs:?}"
+            );
+        }
+        // Controls: the flag clear, and the flag set beside an xattr in a
+        // namespace that could be the ACL's.
+        assert!(acl_flag_report(&[file_inode(4096, 0)], &[]).clean());
+        assert!(acl_flag_report(&[flagged], &[xattr(4096, 7)]).clean());
     }
 
     /// A key at `0:offset`, as the snapshot btrees file theirs.
@@ -4418,6 +4567,17 @@ mod tests {
     }
 
     #[test]
+    fn an_alloc_key_at_a_snapshot_is_named() {
+        // Differential run of 2026-12-01 (kernel.img seed 31, #773): the
+        // reference deleted the alloc_v4 key at 0:383:U32_MAX as "nonzero
+        // snapshot" (`bkey_snapshot_nonzero`).
+        let mut k = key(key_type::ALLOC_V4, 383, vec![0; 48]);
+        assert_eq!(field_kinds(btree_id::ALLOC, &k), Vec::<&str>::new());
+        k.pos.snapshot = u32::MAX;
+        assert_eq!(field_kinds(btree_id::ALLOC, &k), ["bkey_snapshot_nonzero"]);
+    }
+
+    #[test]
     fn subvolume_snapshot_and_indirect_extent_positions_are_judged() {
         // Nightly differential runs (#463).
         let subvolume = |offset| key(KEY_SUBVOLUME, offset, vec![0; SUBVOL_MIN_BYTES]);
@@ -4852,6 +5012,32 @@ mod tests {
     }
 
     #[test]
+    fn a_reconcile_scan_cookie_with_a_nonzero_size_is_named() {
+        // Run 46765366924, kernel seed 1663098 (#774): the cookie at
+        // 0:2305843009213693968:0 given size 1 is refused by the reference
+        // as bkey_size_nonzero ("size != 0").
+        for size in [0, 1, u32::MAX] {
+            let mut k = key(KEY_COOKIE, 2_305_843_009_213_693_968, vec![0; 8]);
+            k.size = size;
+            let mut report = Report::default();
+            check_key_fields(RECONCILE_SCAN, &k, &mut report);
+            if size == 0 {
+                assert!(report.clean(), "{report:?}");
+            } else {
+                assert_eq!(report.problems.len(), 1, "{report:?}");
+                assert_eq!(report.problems[0].kind, "bkey_size_nonzero");
+                assert!(report.problems[0].detail.contains(&k.pos.to_string()));
+                assert!(report.problems[0].detail.contains(&format!("size {size}")));
+            }
+
+            // A freespace run's size is its length in buckets.
+            let mut unrelated = Report::default();
+            check_key_fields(FREESPACE, &k, &mut unrelated);
+            assert!(unrelated.clean(), "{unrelated:?}");
+        }
+    }
+
+    #[test]
     fn a_snapshot_tree_key_at_a_snapshot_is_named() {
         // The same run, kernel seed 1659439: tree 2 moved to
         // 0:2:4294967294 is refused as "nonzero snapshot".
@@ -4871,6 +5057,29 @@ mod tests {
             let mut unrelated = Report::default();
             check_key_fields(btree_id::INODES, &k, &mut unrelated);
             assert!(unrelated.clean(), "{unrelated:?}");
+        }
+    }
+
+    #[test]
+    fn a_set_key_with_a_value_in_dirents_is_named() {
+        // Run 46765366924, kernel-rootsnap seed 1663113: a dirent changed
+        // into a `set` key, its 16-byte value kept, is deleted by the
+        // reference as "incorrect value size (16 != 0)" (#775).
+        let found = |id: u8, k: &Bkey| {
+            let mut report = Report::default();
+            check_key_fields(id, k, &mut report);
+            report.problems
+        };
+        let at = 3_547_634_960_574_669_611;
+        let empty = key(KEY_SET, at, Vec::new());
+        assert!(found(btree_id::DIRENTS, &empty).is_empty());
+        for len in [8, 16] {
+            let valued = key(KEY_SET, at, vec![0; len]);
+            let problems = found(btree_id::DIRENTS, &valued);
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            assert_eq!(problems[0].kind, "bkey_val_size_nonzero");
+            assert!(problems[0].detail.contains(&valued.pos.to_string()));
+            assert!(problems[0].detail.contains(&format!("{len}-byte")));
         }
     }
 
