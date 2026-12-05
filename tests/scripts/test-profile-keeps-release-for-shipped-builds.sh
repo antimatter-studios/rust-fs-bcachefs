@@ -20,6 +20,10 @@ assert re.search(r'(?m)^opt-level\s*=\s*1\s*$', test.group(1)), \
     'the test profile keeps measured optimization without release LTO'
 assert not re.search(r'(?m)^lto\s*=\s*true\s*$', test.group(1)), \
     'test binaries must not use fat LTO'
+assert re.search(r'(?m)^debug\s*=\s*(false|0|"none")\s*$', test.group(1)), \
+    'test binaries build no debug info (#751)'
+assert not re.search(r'(?m)^(debug-assertions|overflow-checks)\s*=\s*false\s*$', test.group(1)), \
+    'the test profile keeps overflow checks and debug assertions on'
 assert not re.search(r'(?m)^codegen-units\s*=\s*1\s*$', test.group(1)), \
     'test binaries must keep parallel code generation'
 

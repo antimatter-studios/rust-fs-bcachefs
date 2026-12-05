@@ -45,6 +45,8 @@ g init -q || { echo "FAIL  git init"; exit 1; }
 base="$(commit base)" || { echo "FAIL  the scratch repository has no base commit"; exit 1; }
 
 # The key, as the script prints it, and its exit status.
+export LINUX_HARNESS_SHA=1111111111111111111111111111111111111111
+
 run_key() { # OUT ERR ARGS...
     local out="$1" err="$2"
     shift 2

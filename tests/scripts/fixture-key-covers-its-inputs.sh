@@ -177,6 +177,8 @@ with tempfile.TemporaryDirectory(prefix="fixture-key-guard-") as tmp:
 
     git("init", "-q")
     base = commit("base")
+    harness_sha = "1" * 40
+    os.environ["LINUX_HARNESS_SHA"] = harness_sha
 
     def key(*args):
         result = run("bash", "scripts/fixture-key.sh", *args, cwd=tree)
@@ -197,6 +199,13 @@ with tempfile.TemporaryDirectory(prefix="fixture-key-guard-") as tmp:
         path.write_bytes(before)
         git("reset", "-q", "--hard", base)
         return result, changed
+
+    if "LINUX_HARNESS_REF: latest" in (tree / "chores.yml").read_text():
+        check(f"LINUX_HARNESS_SHA: {harness_sha}" in key("--manifest"),
+              "the fixture manifest did not record the harness commit")
+        os.environ["LINUX_HARNESS_SHA"] = "2" * 40
+        check(key() != original, "moving latest did not change the fixture key")
+        os.environ["LINUX_HARNESS_SHA"] = harness_sha
 
     # Each input moves the key, and the pull request step sees it.
     for name in files:
@@ -284,6 +293,7 @@ case "$1 $2" in
             shift
         done
         cp "$FAKE/asset" "$dir/fixtures.tar.gz"
+        printf '%s\n' "$LINUX_HARNESS_SHA" > "$dir/fixture-harness-sha"
         ;;
     *) echo "fake gh: unexpected: $*" >&2; exit 2 ;;
 esac

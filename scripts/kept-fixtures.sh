@@ -116,19 +116,20 @@ fetch() {
 }
 
 publish() {
-    local tarball="$1" run="$2" commit tag key digest work status=0 err
+    local tarball="$1" run="$2" commit tag key digest manifest work status=0 err
     [ -s "$tarball" ] || die "$tarball is empty or missing"
     [ -n "$run" ] || die "publish needs the CI run that made the build"
     commit="$(git -C "$here/.." rev-parse HEAD)"
-    tag="$(tag_of)"
-    key="$(bash "$here/fixture-key.sh")"
+    manifest="$(bash "$here/fixture-key.sh" --manifest)"
+    key="$(sha256_of /dev/stdin <<<"$manifest")"
+    tag="fixtures-${key:0:16}"
     if [ -n "$(digest_of "$tag")" ]; then
         echo "kept-fixtures: $tag already holds a build; a key has one" >&2
         return 0
     fi
     digest="$(sha256_of "$tarball")"
     work="$(mktemp -d)"
-    bash "$here/fixture-key.sh" --manifest >"$work/fixture-key-manifest.txt"
+    printf '%s\n' "$manifest" >"$work/fixture-key-manifest.txt"
     # The asset takes its file's name, whatever the tarball was called here.
     ln "$tarball" "$work/fixtures.tar.gz" 2>/dev/null || cp "$tarball" "$work/fixtures.tar.gz"
     {
@@ -183,7 +184,14 @@ promote() {
     dir="$(mktemp -d)"
     "$gh" run download "$run" --repo "$repo" --name fixtures --dir "$dir" ||
         die "gh run download: CI run $run tested $commit and holds no fixtures artifact"
-    publish "$dir/fixtures.tar.gz" "$run"
+    if git -C "$here/.." show HEAD:chores.yml | grep -Fx '  LINUX_HARNESS_REF: latest' >/dev/null; then
+        local harness_sha
+        harness_sha="$(cat "$dir/fixture-harness-sha")"
+        [[ "$harness_sha" =~ ^[0-9a-f]{40}$ ]] || die "CI run $run recorded an invalid harness commit"
+        LINUX_HARNESS_SHA="$harness_sha" publish "$dir/fixtures.tar.gz" "$run"
+    else
+        publish "$dir/fixtures.tar.gz" "$run"
+    fi
     rm -rf "$dir"
 }
 
