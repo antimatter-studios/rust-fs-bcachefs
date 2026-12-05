@@ -3,7 +3,7 @@
 //! verdict on the bytes themselves is tests/write_oracle.rs, in the guest.
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use common::fixture;
 use fs_bcachefs::write::Writer;

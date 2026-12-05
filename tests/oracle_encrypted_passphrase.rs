@@ -7,7 +7,7 @@
 //! the reference implementation, given the recorded passphrase, reads the
 //! source tree from it.
 
-mod common;
+use crate::common;
 
 use common::{fixture, fixtures_dir, manifest, read_text};
 use fs_bcachefs::superblock::Superblock;

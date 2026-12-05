@@ -7,9 +7,8 @@
 //! that says the same thing. A crash, a hang or an internal fault of the
 //! reference stays private: it fails with no output.
 
-mod common;
-#[path = "common/never_started.rs"]
-mod never_started;
+use crate::common;
+use crate::common::never_started;
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;

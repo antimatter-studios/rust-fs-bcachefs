@@ -2,7 +2,7 @@
 //! tools wrote in every fixture: decoding then encoding gives back the
 //! stored bytes, and every dirent sits at the hash of its name.
 
-mod common;
+use crate::common;
 
 use common::{fixture, SETS};
 use fs_bcachefs::bkey::key_type;

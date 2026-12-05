@@ -1,7 +1,7 @@
 //! Every superblock field this crate reads, compared with the reference
 //! superblock printer's report of the same image.
 
-mod common;
+use crate::common;
 
 use common::{fixture, parse_size, selected, super_report, SETS};
 use fs_bcachefs::superblock::{format_uuid, Superblock};

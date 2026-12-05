@@ -2,7 +2,7 @@
 //! reference lister's listing of the same image: every key's type,
 //! position and size, in order.
 
-mod common;
+use crate::common;
 
 use common::{fixture, read_text, SETS};
 use fs_bcachefs::btree::{self, btree_id};

@@ -6,7 +6,7 @@
 //! that mount, so each entry's inode number and link count are what the
 //! filesystem itself reported.
 
-mod common;
+use crate::common;
 
 use common::{fixture, manifest};
 use fs_bcachefs::Filesystem;

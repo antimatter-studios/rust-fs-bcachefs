@@ -2,7 +2,7 @@
 //! (#380), and an extent gone from a bucket whose key still counts it: the
 //! cases the host and the guest both judge.
 
-use super::common::{copy_sparse, fixture, ScratchDir, ScratchImage};
+use super::{copy_sparse, fixture, ScratchDir, ScratchImage};
 use fs_bcachefs::bkey::{key_type, Bkey};
 use fs_bcachefs::btree::{self, btree_id};
 use fs_bcachefs::extent::{parse_entries, ExtentEntry};

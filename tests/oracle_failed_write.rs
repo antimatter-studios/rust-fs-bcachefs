@@ -6,7 +6,7 @@
 //! nothing was written.
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use common::fixture;
 use fs_bcachefs::inode::ROOT_INO;

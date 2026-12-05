@@ -6,7 +6,7 @@
 //! (scripts/guest-write-study.sh). What the reference did is read from its
 //! lister's dirents dump; this crate's reader must find every entry.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

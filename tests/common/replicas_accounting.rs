@@ -3,7 +3,7 @@
 //! judge. The tables are the measurements recorded in docs/clean-room.md,
 //! "A replicas accounting key at accounting read".
 
-use super::common::{copy_sparse, fixture, ScratchDir, ScratchImage};
+use super::{copy_sparse, fixture, ScratchDir, ScratchImage};
 use fs_bcachefs::bkey::{key_type, Bkey, Bpos};
 use fs_bcachefs::btree;
 use fs_bcachefs::superblock::Superblock;

@@ -4,7 +4,7 @@
 //! all-ones position, which the cursor used to rely on and now only
 //! records (docs/clean-room.md).
 
-mod common;
+use crate::common;
 
 use common::{fixture, SETS};
 use fs_bcachefs::bkey::Bpos;

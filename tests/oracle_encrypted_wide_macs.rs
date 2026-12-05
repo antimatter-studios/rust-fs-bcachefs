@@ -8,7 +8,7 @@
 //! every data extent there carries the 128-bit MAC, so the read built on it
 //! (#335) cannot pass on an image that never exercises it.
 
-mod common;
+use crate::common;
 
 use common::{fixture, fixtures_dir, manifest, read_text};
 use fs_bcachefs::bkey;

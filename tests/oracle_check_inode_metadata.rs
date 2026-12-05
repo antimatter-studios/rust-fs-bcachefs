@@ -14,7 +14,7 @@
 //! itself in the guest (`tests/check_oracle.rs`).
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use common::fixture;
 use fs_bcachefs::bkey::{key_type, Bkey};

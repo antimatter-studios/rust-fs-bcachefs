@@ -23,7 +23,9 @@ guest = (repo / "scripts/guest-suite.sh").read_text()
 # The commands, not the comments that name them.
 code = "\n".join(line for line in guest.splitlines() if not line.lstrip().startswith("#"))
 runs = re.findall(r"cargo test[^\n]*", code)
-assert len(runs) >= 10, f"FAIL  guest-suite.sh runs {len(runs)} cargo test commands"
+assert len(runs) == 5, f"FAIL  guest-suite.sh runs {len(runs)} cargo test commands"
+# The main invocation is reused for the scratch, fixture and guest modules.
+assert len(re.findall(r"^ +run_main ", code, re.MULTILINE)) == 4
 for run in runs:
     assert "--no-fail-fast" in run, f"FAIL  guest-suite.sh stops at a failing binary: {run}"
 
@@ -31,7 +33,12 @@ tasks = yaml.safe_load((repo / "chores.yml").read_text())["tasks"]
 commands = [c for c in tasks["test:oracle"]["cmds"] if "tier.sh" in c]
 assert len(commands) == 1, "FAIL  test:oracle has one tier command"
 command = commands[0]
-assert "cargo test --no-fail-fast" in command, "FAIL  the oracle tier stops at a failing binary"
+oracle_runs = re.findall(r"cargo test[^\n]*", command)
+assert len(oracle_runs) == 2, "FAIL  the oracle tier must run both test binaries"
+for run in oracle_runs:
+    assert "--no-fail-fast" in run and "|| status=$?" in run, (
+        f"FAIL  the oracle tier stops at a failing binary: {run}"
+    )
 
 # The command as written, over stand-ins for the tier and the floor.
 for tier, floor, want in ((0, 0, 0), (101, 0, 101), (101, 1, 101), (0, 1, 1)):

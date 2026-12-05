@@ -18,7 +18,7 @@
 //! was seen on, with the value the run wrote.
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use common::fixture;
 use fs_bcachefs::bkey::{key_type, Bkey};

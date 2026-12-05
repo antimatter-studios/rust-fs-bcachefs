@@ -5,7 +5,7 @@
 //! keeps its key, and with it its pointer and its bucket.
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use common::fixture;
 use fs_bcachefs::bkey::{key_type, Bkey};
