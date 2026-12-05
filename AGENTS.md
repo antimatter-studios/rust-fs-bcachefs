@@ -412,6 +412,8 @@ chore lint            # agents-core, ci-gate, family-check, fmt, clippy
 chore test            # unit then oracle, exactly as CI runs them
 ```
 
+`chore prove` runs every Linux CI task in order, keeps going after a failure, and ends with a verdict naming each task and its log. The runner is `scripts/prove.sh`, ported from rust-fs-core #524 because no pinned core ref ships it, and `tests/scripts/test-prove-covers-ci.sh` fails when a Linux CI command has no task in it.
+
 A tier prints a verdict and writes everything it saw to `tmp/logs/<tier>.log`.
 A fixture test with no fixture **fails**, naming `chore fixtures`; nothing skips.
 When you are done, `chore vm:down`: it stops the shared guest when nobody is using it.
