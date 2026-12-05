@@ -3,11 +3,7 @@
 //! are the measurements recorded in docs/clean-room.md, "Snapshot pad,
 //! subvolume state and dirent type bytes".
 
-use super::common::{
-    fixture,
-    plant::{restamp_superblock, write_sparse},
-    ScratchDir, ScratchImage,
-};
+use super::common::{copy_sparse, fixture, plant::restamp_superblock, ScratchDir, ScratchImage};
 use fs_bcachefs::bkey::{key_type, Bkey, Bpos};
 use fs_bcachefs::btree::{self, btree_id};
 use fs_bcachefs::superblock::{Superblock, SB_HEADER_BYTES};
@@ -393,7 +389,7 @@ fn plant(
 ) -> (ScratchImage, Bpos) {
     let source = fixture(&format!("{set}.img"));
     let image = ScratchDir::new("key-field-bytes").into_image("planted.img");
-    write_sparse(&std::fs::read(&source).unwrap(), &image);
+    copy_sparse(&source, &image);
     let device = FileDevice::open(&source).unwrap();
     let superblock = Superblock::read(&device).unwrap();
     let mut key = btree::walk(&device, &superblock, id)

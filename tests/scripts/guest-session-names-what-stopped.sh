@@ -6,10 +6,13 @@
 # more of the host's disk than the smallest runner has fails too: that runner is
 # about one job in fifty, so a run on any other would not show it. What it used
 # is the most it held at once, not what it still held at the end: since harness
-# v0.5.6 the overlay gives back what the guest deletes (#530).
+# v0.5.6 the overlay gives back what the guest deletes (#530). What is measured
+# is the guest's own files on the host, never the disk's free space: on a
+# self-hosted runner the disk is shared with every other job on the machine, and
+# run 46814192185 failed a passing suite for 27500 MB that other work wrote.
 #
 # scripts/guest-session.sh runs in a sandbox beside a stand-in harness. `ps`,
-# `nc`, `df`, `sleep` and `sudo` are stand-ins too, so each scenario decides what QEMU, its
+# `nc`, `df`, `du`, `sleep` and `sudo` are stand-ins too, so each scenario decides what QEMU, its
 # monitor and the disk answer. A real guest stopped under the real harness is the proof this
 # cannot give; the pull request that added this test records that run.
 #
@@ -55,7 +58,9 @@ cat >"$harness/vm.sh" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
     config)
-        printf 'project.name=sandbox\nmachine=%s\nidentity=%s\n' "$GS_STATE/machine" "$GS_STATE/machine"
+        [ "${GS_CONFIG:-}" != fails ] || exit 1
+        printf 'project.name=sandbox\nshare.host=%s\nmachine=%s\nidentity=%s\n' \
+            "$GS_STATE/share" "$GS_STATE/machine" "$GS_STATE/machine"
         ;;
     exec)
         echo "asked the guest" >>"$GS_STATE/order"
@@ -80,9 +85,9 @@ cat >"$harness/vm-session.sh" <<'STUB'
 echo "session began" >>"$GS_STATE/order"
 teardown() {
     if [ -n "${GS_TEARDOWN_HOLD:-}" ]; then
-        printf '%s ' "$(($(wc -l <"$GS_STATE/asked-df")))" >"$GS_STATE/looks-in-teardown"
+        printf '%s ' "$(($(wc -l <"$GS_STATE/asked-du")))" >"$GS_STATE/looks-in-teardown"
         "$GS_REAL_SLEEP" "$GS_TEARDOWN_HOLD"
-        echo "$(($(wc -l <"$GS_STATE/asked-df")))" >>"$GS_STATE/looks-in-teardown"
+        echo "$(($(wc -l <"$GS_STATE/asked-du")))" >>"$GS_STATE/looks-in-teardown"
     fi
     echo "torn down" >>"$GS_STATE/order"
 }
@@ -111,21 +116,37 @@ cat >"$stubs/nc" <<'STUB'
 cat >/dev/null
 printf 'QEMU 8.2.2 monitor\r\n(qemu) info status\r\n%s\r\n(qemu) info block\r\ndisk: file (raw)\r\n    %s\r\n' "$GS_STATUS" "$GS_IO"
 STUB
-# The free space before the session begins, and at every call after that, except
-# while the suite's overlay is at its peak. `unreadable` is a df that fails.
+# The host disk's free space before the session begins, and at every call after
+# that: what every job on the machine left free, not what this run used.
 cat >"$stubs/df" <<'STUB'
 #!/usr/bin/env bash
 free="$GS_DF_AFTER"
-if [ ! -e "$GS_STATE/asked-df" ]; then
-    free="$GS_DF_BEFORE"
-elif [ -e "$GS_STATE/peak" ]; then
-    free="$(cat "$GS_STATE/peak")"
-    echo look >>"$GS_STATE/looks-at-peak"
-fi
+[ -e "$GS_STATE/asked-df" ] || free="$GS_DF_BEFORE"
 echo look >>"$GS_STATE/asked-df"
 [ "$free" != unreadable ] || exit 1
 echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
 echo "/dev/stand-in 90000000 1000 $free 1% /"
+STUB
+# Kilobytes the guest's own files hold on the host: before the session begins, at
+# every call after that, and while the suite's overlay is at its peak. Every call's
+# arguments are kept, so a scenario can see what was measured. `unreadable` is a du
+# that fails and prints nothing.
+cat >"$stubs/du" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$GS_STATE/du-args"
+held="$GS_DU_AFTER"
+if [ ! -e "$GS_STATE/asked-du" ]; then
+    held="$GS_DU_BEFORE"
+elif [ -e "$GS_STATE/peak" ]; then
+    held="$(cat "$GS_STATE/peak")"
+    echo look >>"$GS_STATE/looks-at-peak"
+fi
+echo look >>"$GS_STATE/asked-du"
+[ "$held" != unreadable ] || exit 1
+for arg in "$@"; do
+    case "$arg" in -*) ;; *) printf '1\t%s\n' "$arg" ;; esac
+done
+printf '%s\ttotal\n' "$held"
 STUB
 printf '#!/usr/bin/env bash\nexit 1\n' >"$stubs/sudo"
 # A wait, carrying the sandbox's path on its command line so that one left running
@@ -149,10 +170,10 @@ case "$1" in
         ;;
 esac
 STUB
-chmod +x "$harness/vm.sh" "$stubs/ps" "$stubs/nc" "$stubs/df" "$stubs/sudo" "$stubs/sleep"
+chmod +x "$harness/vm.sh" "$stubs/ps" "$stubs/nc" "$stubs/df" "$stubs/du" "$stubs/sudo" "$stubs/sleep"
 
 # A command that ends with the status it is given: the suite's stand-in. With
-# GS_PEAK its overlay reaches that much free space and gives it back before it
+# GS_PEAK its overlay reaches that many kilobytes and gives them back before it
 # ends. The peak lasts for two looks at the disk, because the second one proves
 # the first was recorded, or until a run with nothing looking has shown that.
 # GS_KILL_SAMPLER takes the sampler away, and GS_HOLD waits for a scenario's word.
@@ -191,10 +212,14 @@ exit "$1"
 STUB
 chmod +x "$tmp/suite"
 
-# Kilobytes free before and after and at the peak, and CI's variable, for the next
+# Kilobytes free on the host's disk before and after, kilobytes the guest's own
+# files hold before and after and at the peak, and CI's variable, for the next
 # scenarios.
 df_before=30000000
 df_after=29000000
+du_before=1000000
+du_after=2000000
+config=
 peak=
 kill_sampler=
 ci=
@@ -204,7 +229,7 @@ shared_root=
 scenario() {
     name="$1"
     state="$tmp/state-$name"
-    mkdir -p "$state/machine" "$state/tmp"
+    mkdir -p "$state/machine" "$state/tmp" "$state/share" "$state/flth-state/tmp"
     if [ "$5" != none ]; then
         printf 'boot line\n%s\n' "$5" >"$state/machine/console.log"
     fi
@@ -214,7 +239,8 @@ scenario() {
             PATH="$stubs:$PATH" GS_STATE="$state" GS_QEMU="$3" GS_GUEST="$4" \
                 GS_STATUS="$6" GS_IO="$7" FS_BCACHEFS_GUEST_ANSWER_LIMIT=2 \
                 GS_DF_BEFORE="$df_before" GS_DF_AFTER="$df_after" CI="$ci" \
-                FLTH_SHARED_ROOT="$shared_root" \
+                GS_DU_BEFORE="$du_before" GS_DU_AFTER="$du_after" GS_CONFIG="$config" \
+                FLTH_STATE_DIR="$state/flth-state" FLTH_SHARED_ROOT="$shared_root" \
                 GS_PEAK="$peak" GS_KILL_SAMPLER="$kill_sampler" GS_REAL_SLEEP="$REAL_SLEEP" \
                 TMPDIR="$state/tmp" \
                 timeout "$WATCHDOG" bash scripts/guest-session.sh "$tmp/suite" "$2" 2>&1
@@ -271,14 +297,15 @@ session_ends() {
     name="$1"
     local suite_status="$2" how="$3" expected="$4" pid n looks before after tick
     state="$tmp/state-$name"
-    mkdir -p "$state/machine" "$state/tmp"
+    mkdir -p "$state/machine" "$state/tmp" "$state/share" "$state/flth-state/tmp"
     set -m
     (
         cd "$repo" &&
             exec env PATH="$stubs:$PATH" GS_STATE="$state" GS_QEMU=gone GS_GUEST=refused \
                 GS_STATUS=x GS_IO=x FS_BCACHEFS_GUEST_ANSWER_LIMIT=2 \
                 GS_DF_BEFORE=30000000 GS_DF_AFTER=29000000 CI=true \
-                GS_PEAK=25000000 GS_HOLD=1 GS_TEARDOWN_HOLD=0.5 GS_REAL_SLEEP="$REAL_SLEEP" \
+                GS_DU_BEFORE=1000000 GS_DU_AFTER=2000000 FLTH_STATE_DIR="$state/flth-state" \
+                GS_PEAK=6000000 GS_HOLD=1 GS_TEARDOWN_HOLD=0.5 GS_REAL_SLEEP="$REAL_SLEEP" \
                 TMPDIR="$state/tmp" \
                 bash scripts/guest-session.sh "$tmp/suite" "$suite_status"
     ) </dev/null >"$state/out" 2>&1 &
@@ -340,9 +367,9 @@ session_ends() {
     fi
     no_temporary_files
 
-    before="$(($(wc -l <"$state/asked-df")))"
+    before="$(($(wc -l <"$state/asked-du")))"
     "$REAL_SLEEP" 0.3
-    after="$(($(wc -l <"$state/asked-df")))"
+    after="$(($(wc -l <"$state/asked-du")))"
     [ "$before" = "$after" ] ||
         fail "$name: the disk is still being looked at after the session ended ($before, then $after looks)"
 
@@ -457,8 +484,30 @@ scenario under-budget 0 alive answers "a line" "VM status: running" "I/O status:
 status_is 0
 says "guest-session: this run used 976 MB of the host's disk; its budget is"
 
+# What is measured is the guest's own files: its machine, the overlay's directory
+# and the share, and nothing else on the disk.
+for want in "$state/machine" "$state/flth-state/tmp" "$state/share"; do
+    grep -qF -- "$want" "$state/du-args" ||
+        fail "$name: the guest's $want was not measured: $(head -n 1 "$state/du-args")"
+done
+if grep -qE -- "(^| )($repo|/)( |\$)" "$state/du-args"; then
+    fail "$name: more than the guest's own files was measured: $(head -n 1 "$state/du-args")"
+fi
+
+# Other work on the same disk is not this run's: a self-hosted runner shares its
+# disk with every job on the machine (run 46814192185). The disk loses 28 GB while
+# the guest's files grow by 195 MB, and the run passes and says 195.
+df_after=1000000
+du_after=1200000
+scenario other-work-on-the-disk 0 alive answers "a line" "VM status: running" "I/O status: ok"
+status_is 0
+silent "guest-session: FAILED"
+says "guest-session: this run used 195 MB of the host's disk; its budget is"
+df_after=29000000
+du_after=2000000
+
 # Over it, a run that passed fails, and says what the budget is for.
-df_after=15000000
+du_after=16000000
 scenario over-budget 0 alive answers "a line" "VM status: running" "I/O status: ok"
 status_is 66
 says "guest-session: FAILED: this run used 14648 MB of the host's disk, over its budget of"
@@ -479,7 +528,7 @@ ci=
 scenario over-budget-off-ci 0 alive answers "a line" "VM status: running" "I/O status: ok"
 status_is 0
 silent "guest-session: FAILED"
-df_after=29000000
+du_after=2000000
 
 # A shared guest's host-disk growth includes other sessions, so do not report it
 # as this run's use or let it pass a CI budget check as if it were trustworthy.
@@ -499,7 +548,7 @@ shared_root=
 # the lowest free space the run saw. Over the budget at the peak and under it at
 # the end is the run that #530 is about: on a smaller runner it would have stopped.
 ci=true
-peak=15000000
+peak=16000000
 scenario peak-over-budget 0 alive answers "a line" "VM status: running" "I/O status: ok"
 status_is 66
 says "guest-session: FAILED: this run used 14648 MB of the host's disk, over its budget of"
@@ -519,7 +568,7 @@ says "this run used 14648 MB of the host's disk"
 says "held 976 MB"
 
 # Under the budget at the peak, the peak is the number a pass reports.
-peak=25000000
+peak=6000000
 scenario peak-under-budget 0 alive answers "a line" "VM status: running" "I/O status: ok"
 status_is 0
 says "guest-session: this run used 4882 MB of the host's disk; its budget is"
@@ -527,7 +576,7 @@ says "held 976 MB"
 
 # A developer's machine is told the peak, and is not judged by it.
 ci=
-peak=15000000
+peak=16000000
 scenario peak-over-budget-off-ci 0 alive answers "a line" "VM status: running" "I/O status: ok"
 status_is 0
 silent "guest-session: FAILED"
@@ -537,7 +586,7 @@ peak=
 # A sampler that stopped early saw some of the run, so what it saw is not the low
 # point. A run that cannot be judged says so, and in CI it does not pass (#530).
 ci=true
-peak=25000000
+peak=6000000
 kill_sampler=1
 scenario sampler-lost 0 alive answers "a line" "VM status: running" "I/O status: ok"
 status_is 66
@@ -556,13 +605,28 @@ silent "guest-session: FAILED"
 kill_sampler=
 peak=
 
-# As is a run whose free space could not be read at all.
+# As is a run whose own files could not be measured at all, or whose files the
+# harness did not name.
 ci=true
+du_before=unreadable
+du_after=unreadable
+scenario du-unreadable 0 alive answers "a line" "VM status: running" "I/O status: ok"
+status_is 66
+says "guest-session: FAILED: this run's use of the host's disk could not be judged"
+du_before=1000000
+du_after=2000000
+config=fails
+scenario config-unreadable 0 alive answers "a line" "VM status: running" "I/O status: ok"
+status_is 66
+says "guest-session: FAILED: this run's use of the host's disk could not be judged"
+config=
+
+# The host's free space is not the measure, so a df that fails judges nothing.
 df_before=unreadable
 df_after=unreadable
 scenario df-unreadable 0 alive answers "a line" "VM status: running" "I/O status: ok"
-status_is 66
-says "guest-session: FAILED: this run's use of the host's disk could not be judged"
+status_is 0
+says "guest-session: this run used 976 MB of the host's disk; its budget is"
 df_before=30000000
 df_after=29000000
 ci=
