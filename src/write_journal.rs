@@ -652,6 +652,259 @@ impl<D: BlockDevice> Writer<D> {
     }
 }
 
+/// The publication's own keys, counted at a freed extent's size each: the
+/// marker removed (or its whiteout), the old dirent's removal or whiteout,
+/// the new dirent, the moved inode, the removed inode and the directory.
+const PUBLISH_KEYS: usize = 6;
+
+/// The extended attribute a staged file carries until it is published, its
+/// value the name it will replace (#777): a file at a stage's name is only
+/// ever removed when it carries this for that same name.
+pub const ATOMIC_STAGE_MARKER: &[u8] = b"trusted.fs-bcachefs-atomic-stage";
+
+/// Why [`Writer::write_atomically`] refuses to replace a file (#777). Each
+/// is found by [`Writer::atomic_refusal`] without writing anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AtomicRefusal {
+    /// The file has this many names: renaming over one of them would leave
+    /// the others on the old contents.
+    Names(u64),
+    /// Removing the replaced file, with its extents and extended
+    /// attributes, does not fit the one journal entry of the rename, or
+    /// cannot be bounded: its data is shared (reflinked) with other files.
+    TooBig,
+    /// The file carries metadata the replacement would not keep: an
+    /// extended attribute this writer cannot write, or a data option set
+    /// on the file itself. The text says which.
+    Metadata(String),
+    /// The stage's name is taken by an entry that is not this name's stage,
+    /// or is the name itself.
+    StageTaken,
+}
+
+impl std::fmt::Display for AtomicRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AtomicRefusal::Names(n) => write!(f, "the file has {n} names"),
+            AtomicRefusal::TooBig => {
+                write!(f, "replacing the file does not fit one journal entry")
+            }
+            AtomicRefusal::Metadata(m) => write!(f, "the file carries {m}, which would be lost"),
+            AtomicRefusal::StageTaken => {
+                write!(
+                    f,
+                    "the temporary name is taken by an entry that is not this file's stage"
+                )
+            }
+        }
+    }
+}
+
+impl<D: BlockDevice> Writer<D> {
+    /// Whether [`Writer::write_atomically`] refuses to write `name` in
+    /// `dir` through `stage`, read without writing, so a caller can refuse
+    /// before opening the image for writing. The size is an estimate from
+    /// above: a refusal may be a rename that would just have fitted, never
+    /// the other way round. Data shared through reflink is refused, since
+    /// dropping its last reference removes indirect extents without bound.
+    pub fn atomic_refusal(
+        &self,
+        dir: u64,
+        name: &[u8],
+        stage: &[u8],
+    ) -> Result<Option<AtomicRefusal>> {
+        use crate::bkey::key_type;
+        if stage == name {
+            return Ok(Some(AtomicRefusal::StageTaken));
+        }
+        let d = self.dir(dir)?;
+        if let Some(k) = self.dirent(&d, stage)?.1 {
+            if !self.is_stage_of(crate::inode::Dirent::from_key(&k)?.inum, name)? {
+                return Ok(Some(AtomicRefusal::StageTaken));
+            }
+        }
+        let Some(k) = self.dirent(&d, name)?.1 else {
+            return Ok(None);
+        };
+        let ino = crate::inode::Dirent::from_key(&k)?.inum;
+        let i = self.inode(ino)?;
+        // bi_nlink holds a file's names less one.
+        let others = i.raw.varints[super::field::NLINK];
+        if others > 0 {
+            return Ok(Some(AtomicRefusal::Names(others + 1)));
+        }
+        if i.raw.field("fields_set").unwrap_or(0) != 0 {
+            return Ok(Some(AtomicRefusal::Metadata(
+                "a data option (checksum, compression or replicas) set on the file itself".into(),
+            )));
+        }
+        let extents = self.extents_of(ino)?;
+        if extents.iter().any(|k| {
+            !matches!(
+                k.key_type,
+                key_type::EXTENT | key_type::INLINE_DATA | key_type::RESERVATION
+            )
+        }) {
+            return Ok(Some(AtomicRefusal::TooBig));
+        }
+        let xattrs = self.xattr_keys(ino, true)?;
+        for x in xattrs.iter().filter(|k| k.key_type == key_type::XATTR) {
+            match crate::xattr::Xattr::from_key(x) {
+                Err(e) => {
+                    return Ok(Some(AtomicRefusal::Metadata(format!(
+                        "an extended attribute this writer cannot write ({e})"
+                    ))))
+                }
+                // Copied to the stage it would replace the stage's own
+                // marker, and be removed with it at publication.
+                Ok(x) if x.name == ATOMIC_STAGE_MARKER => {
+                    return Ok(Some(AtomicRefusal::Metadata(
+                        "the stage marker attribute trusted.fs-bcachefs-atomic-stage".into(),
+                    )))
+                }
+                Ok(_) => {}
+            }
+        }
+        let keys = extents.len() + xattrs.len() + PUBLISH_KEYS;
+        if keys * ENTRY_BYTES_PER_FREED_EXTENT > self.entry_room()? {
+            return Ok(Some(AtomicRefusal::TooBig));
+        }
+        Ok(None)
+    }
+
+    /// Inode `ino`'s xattr keys, with their hash whiteouts when
+    /// `whiteouts`: removing the inode deletes those too.
+    fn xattr_keys(&self, ino: u64, whiteouts: bool) -> Result<Vec<Bkey>> {
+        use crate::bkey::key_type;
+        Ok(self
+            .keys_from(
+                super::XATTRS,
+                crate::bkey::Bpos {
+                    inode: ino,
+                    offset: 0,
+                    snapshot: 0,
+                },
+            )?
+            .into_iter()
+            .filter(|k| {
+                k.pos.inode == ino
+                    && (k.key_type == key_type::XATTR
+                        || (whiteouts && k.key_type == key_type::HASH_WHITEOUT))
+            })
+            .collect())
+    }
+
+    /// Whether `ino` is a regular file staged by [`Writer::write_atomically`]
+    /// for `name`: it carries [`ATOMIC_STAGE_MARKER`] naming exactly `name`,
+    /// which the stage has from the transaction that creates it.
+    fn is_stage_of(&self, ino: u64, name: &[u8]) -> Result<bool> {
+        let i = self.inode(ino)?;
+        if i.raw.mode() & 0o170000 != 0o100000 {
+            return Ok(false);
+        }
+        for k in &self.xattr_keys(ino, false)? {
+            if let Ok(x) = crate::xattr::Xattr::from_key(k) {
+                if x.name == ATOMIC_STAGE_MARKER {
+                    return Ok(x.value == name);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Remove `stage` from `dir` when it is `name`'s stage, as
+    /// [`Writer::write_atomically`] left it after a failure; any other
+    /// entry there, or none, is left alone. Returns whether one was removed.
+    pub fn remove_atomic_stage(&mut self, dir: u64, name: &[u8], stage: &[u8]) -> Result<bool> {
+        if stage == name {
+            return Ok(false);
+        }
+        let d = self.dir(dir)?;
+        let Some(k) = self.dirent(&d, stage)?.1 else {
+            return Ok(false);
+        };
+        if !self.is_stage_of(crate::inode::Dirent::from_key(&k)?.inum, name)? {
+            return Ok(false);
+        }
+        self.unlink_in_steps(dir, stage)?;
+        Ok(true)
+    }
+
+    /// Write `data` as file `name` in directory `dir` so that a crash leaves
+    /// either the old file or the new one under `name`, never a mix and
+    /// never no file (#777).
+    ///
+    /// The data goes into a new file named `stage` beside it: created empty,
+    /// mode 0600 and owned by root, marked with [`ATOMIC_STAGE_MARKER`]
+    /// naming `name`, and filled in runs of
+    /// [`Writer::largest_journalled_write`]; the replaced file's extended
+    /// attributes are copied to it. Then one transaction, one journal entry,
+    /// renames it over `name`, removes the old file, removes the marker and
+    /// gives it the replaced file's mode and owner (or `mode` and root for a
+    /// new file). Until that entry the stage is reachable only by root.
+    /// Times are the new file's own, and inode flags are not carried over.
+    ///
+    /// Journalled sessions only. What [`Writer::atomic_refusal`] refuses is
+    /// refused here before anything is written. A stage an earlier call
+    /// left for `name` is removed first. Returns the new file's inode
+    /// number.
+    pub fn write_atomically(
+        &mut self,
+        dir: u64,
+        name: &[u8],
+        stage: &[u8],
+        data: &[u8],
+        mode: u32,
+    ) -> Result<u64> {
+        if self.session.is_none() {
+            return Err(Error::Unsupported(
+                "an atomic write commits through the journal".into(),
+            ));
+        }
+        if let Some(why) = self.atomic_refusal(dir, name, stage)? {
+            return Err(Error::Unsupported(why.to_string()));
+        }
+        let d = self.dir(dir)?;
+        let kept = match self.dirent(&d, name)?.1 {
+            Some(k) => {
+                let ino = crate::inode::Dirent::from_key(&k)?.inum;
+                let i = self.inode(ino)?;
+                let xattrs = self
+                    .xattr_keys(ino, false)?
+                    .iter()
+                    .map(crate::xattr::Xattr::from_key)
+                    .collect::<Result<Vec<_>>>()?;
+                (
+                    i.raw.mode() & 0o7777,
+                    i.raw.varints[super::field::UID] as u32,
+                    i.raw.varints[super::field::GID] as u32,
+                    xattrs,
+                )
+            }
+            None => (mode & 0o7777, 0, 0, Vec::new()),
+        };
+        self.remove_atomic_stage(dir, name, stage)?;
+        let ino = self.create_file_with_xattr(dir, stage, 0o600, (ATOMIC_STAGE_MARKER, name))?;
+        let run = self.largest_journalled_write()?;
+        for (n, chunk) in data.chunks(run).enumerate() {
+            self.write_at(ino, (n * run) as u64, chunk)?;
+        }
+        for x in &kept.3 {
+            self.set_xattr(ino, &x.name, &x.value)?;
+        }
+        let publish = super::Publish {
+            mode: kept.0,
+            uid: kept.1,
+            gid: kept.2,
+            marker: ATOMIC_STAGE_MARKER,
+        };
+        if let Some(t) = self.rename_txn(dir, stage, dir, name, Some(&publish))? {
+            self.commit(t)?;
+        }
+        Ok(ino)
+    }
+}
+
 /// The most of a journal of `n` buckets a replay window may hold: a quarter
 /// of them, and at least two, stay free.
 fn window_limit(n: usize) -> usize {

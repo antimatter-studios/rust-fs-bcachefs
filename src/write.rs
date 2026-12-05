@@ -27,6 +27,7 @@ use fs_core::BlockDevice;
 mod alloc;
 #[path = "write_journal.rs"]
 mod journal_commit;
+pub use journal_commit::{AtomicRefusal, ATOMIC_STAGE_MARKER};
 #[path = "write_nodes.rs"]
 mod nodes;
 
@@ -1178,6 +1179,7 @@ impl<D: BlockDevice> Writer<D> {
         data: &[u8],
         mode: u32,
         kind: u32,
+        xattr: Option<(&[u8], &[u8])>,
     ) -> Result<u64> {
         let is_dir = kind == S_IFDIR;
         valid_name(name)?;
@@ -1203,6 +1205,24 @@ impl<D: BlockDevice> Writer<D> {
             raw.sectors = sectors;
             new.value = raw.encode();
         }
+        if let Some((xname, value)) = xattr {
+            // In the same transaction as the inode, so it never exists
+            // without the attribute (#777's stage marker).
+            let (ns, short) = xattr_namespace(xname)?;
+            let r = InodeRef {
+                key: new.clone(),
+                raw: crate::inode::InodeV3Raw::parse(&new.value)?,
+            };
+            let (at_x, old_x, whiteout) = self.xattr_find(&r, ns, short, xname)?;
+            if self.root(XATTRS).is_err() {
+                self.create_root(XATTRS, &mut t)?;
+            }
+            t.put(
+                XATTRS,
+                old_x.as_ref().or(whiteout.as_ref()),
+                xattr_key(at_x, ns, short, value)?,
+            );
+        }
         t.put(ids::INODES, None, new);
         let old_parent = p.key.clone();
         self.touch(&mut p, now);
@@ -1227,13 +1247,25 @@ impl<D: BlockDevice> Writer<D> {
     /// `data`, laid out as the reference would (see [`inline_max`]). Returns its
     /// inode number.
     pub fn create_file(&mut self, parent: u64, name: &[u8], data: &[u8], mode: u32) -> Result<u64> {
-        self.create(parent, name, data, mode, S_IFREG)
+        self.create(parent, name, data, mode, S_IFREG, None)
+    }
+
+    /// [`Writer::create_file`] of an empty file that carries the extended
+    /// attribute `xattr` from the transaction that creates it.
+    fn create_file_with_xattr(
+        &mut self,
+        parent: u64,
+        name: &[u8],
+        mode: u32,
+        xattr: (&[u8], &[u8]),
+    ) -> Result<u64> {
+        self.create(parent, name, &[], mode, S_IFREG, Some(xattr))
     }
 
     /// Create a directory named `name` in `parent`. Returns its inode
     /// number.
     pub fn mkdir(&mut self, parent: u64, name: &[u8], mode: u32) -> Result<u64> {
-        self.create(parent, name, &[], mode, S_IFDIR)
+        self.create(parent, name, &[], mode, S_IFDIR, None)
     }
 
     fn remove(&mut self, parent: u64, name: &[u8], want_dir: bool) -> Result<()> {
@@ -1294,6 +1326,23 @@ impl<D: BlockDevice> Writer<D> {
     /// `to_name` is replaced, as rename(2) replaces it; a directory may move
     /// to another directory.
     pub fn rename(&mut self, from: u64, name: &[u8], to: u64, to_name: &[u8]) -> Result<()> {
+        match self.rename_txn(from, name, to, to_name, None)? {
+            Some(t) => self.commit(t),
+            None => Ok(()),
+        }
+    }
+
+    /// [`Writer::rename`]'s transaction, or `None` when there is nothing to
+    /// do. With `publish`, the moved inode also takes its final mode and
+    /// owner and loses its stage marker in that same transaction (#777).
+    fn rename_txn(
+        &mut self,
+        from: u64,
+        name: &[u8],
+        to: u64,
+        to_name: &[u8],
+        publish: Option<&Publish<'_>>,
+    ) -> Result<Option<Txn>> {
         valid_name(name)?;
         valid_name(to_name)?;
         let src = self.dir(from)?;
@@ -1326,7 +1375,7 @@ impl<D: BlockDevice> Writer<D> {
             Some(k) => {
                 let r = crate::inode::Dirent::from_key(k)?.inum;
                 if r == d.inum {
-                    return Ok(());
+                    return Ok(None);
                 }
                 let ri = self.inode(r)?;
                 if ri.is_dir() || i.is_dir() {
@@ -1339,7 +1388,26 @@ impl<D: BlockDevice> Writer<D> {
             }
             None => None,
         };
-        self.remove_dirent(&mut t, &dirent)?;
+        // The new name may land in the slot just past the old one, when its
+        // probe ran through the old one: then the old slot must keep a
+        // whiteout, or a lookup of the new name stops at the emptied slot
+        // before reaching it (#777).
+        if from == to && at.offset == dirent.pos.offset.wrapping_add(1) && existing.is_none() {
+            t.put(
+                ids::DIRENTS,
+                Some(&dirent),
+                Bkey {
+                    key_type: key_type::HASH_WHITEOUT,
+                    size: 0,
+                    version_hi: 0,
+                    version_lo: 0,
+                    pos: dirent.pos,
+                    value: Vec::new(),
+                },
+            );
+        } else {
+            self.remove_dirent(&mut t, &dirent)?;
+        }
         t.put(
             ids::DIRENTS,
             existing.as_ref().or(taken.as_ref()),
@@ -1364,6 +1432,19 @@ impl<D: BlockDevice> Writer<D> {
         // the inode's ctime; move-dir changed bi_dir too).
         let moves_dir = i.is_dir() && from != to;
         let old = i.key.clone();
+        if let Some(p) = publish {
+            let (ns, short) = xattr_namespace(p.marker)?;
+            if let (_, Some(x), _) = self.xattr_find(&i, ns, short, p.marker)? {
+                self.remove_xattr_key(&mut t, &x)?;
+            }
+            let mode_bits = (i.raw.mode() & 0o170000) | (p.mode & 0o7777);
+            i.raw.flags = (i.raw.flags & !(0xffff << 36)) | u64::from(mode_bits) << 36;
+            i.raw.varints[field::UID] = u64::from(p.uid);
+            i.raw.varints[field::GID] = u64::from(p.gid);
+            // The file's contents change at publication: mtime is the time
+            // of the write, as ctime is.
+            i.raw.varints[field::MTIME] = now;
+        }
         i.raw.varints[field::DIR] = to;
         i.raw.varints[field::DIR_OFFSET] = at.offset;
         i.raw.varints[field::CTIME] = now;
@@ -1386,7 +1467,7 @@ impl<D: BlockDevice> Writer<D> {
             }
             t.put(ids::INODES, Some(&old), p.rekey());
         }
-        self.commit(t)
+        Ok(Some(t))
     }
 
     /// The bytes `from..to` of file `ino`, a session's journal included,
@@ -1868,7 +1949,7 @@ impl<D: BlockDevice> Writer<D> {
                 "symlink targets of 1 to {SYMLINK_MAX} bytes without NUL are written"
             )));
         }
-        self.create(parent, name, target, 0o777, S_IFLNK)
+        self.create(parent, name, target, 0o777, S_IFLNK, None)
     }
 
     /// Give inode `ino` one more name: `name` in `dir`. The inode's stored
@@ -2047,32 +2128,14 @@ impl<D: BlockDevice> Writer<D> {
         }
         let mut i = self.inode(ino)?;
         let (at, old_x, whiteout) = self.xattr_find(&i, ns, short, name)?;
-        let mut v = vec![ns, short.len() as u8];
-        v.extend_from_slice(&(value.len() as u16).to_le_bytes());
-        v.extend_from_slice(short);
-        v.extend_from_slice(value);
-        v.resize(v.len().div_ceil(8) * 8, 0);
-        if 5 + v.len() / 8 > 255 {
-            return Err(Error::Unsupported("an xattr too large for one key".into()));
-        }
+        let key = xattr_key(at, ns, short, value)?;
         let mut t = Txn::default();
         if self.root(XATTRS).is_err() {
             // The first xattr of a filesystem that never had one: its
             // btree's root is made, as for lru.
             self.create_root(XATTRS, &mut t)?;
         }
-        t.put(
-            XATTRS,
-            old_x.as_ref().or(whiteout.as_ref()),
-            Bkey {
-                key_type: key_type::XATTR,
-                size: 0,
-                version_hi: 0,
-                version_lo: 0,
-                pos: at,
-                value: v,
-            },
-        );
+        t.put(XATTRS, old_x.as_ref().or(whiteout.as_ref()), key);
         let old = i.key.clone();
         i.raw.varints[field::CTIME] = self.now();
         i.raw.journal_seq = self.journal_seq;
@@ -2090,6 +2153,19 @@ impl<D: BlockDevice> Writer<D> {
         let old_x = old_x
             .ok_or_else(|| Error::NotFound(format!("xattr {:?}", String::from_utf8_lossy(name))))?;
         let mut t = Txn::default();
+        self.remove_xattr_key(&mut t, &old_x)?;
+        let old = i.key.clone();
+        i.raw.varints[field::CTIME] = self.now();
+        i.raw.journal_seq = self.journal_seq;
+        t.put(ids::INODES, Some(&old), i.rekey());
+        self.commit(t)
+    }
+}
+
+impl<D: BlockDevice> Writer<D> {
+    /// Remove the xattr key `old_x` in `t`: a whiteout takes its slot when
+    /// the next slot is in use, as [`Writer::remove_dirent`] does for names.
+    fn remove_xattr_key(&self, t: &mut Txn, old_x: &Bkey) -> Result<()> {
         let next = pos(old_x.pos.inode, old_x.pos.offset.wrapping_add(1));
         let in_use = self.key_at(XATTRS, next)?.is_some_and(|k| {
             k.key_type == key_type::XATTR || k.key_type == key_type::HASH_WHITEOUT
@@ -2103,16 +2179,44 @@ impl<D: BlockDevice> Writer<D> {
                 pos: old_x.pos,
                 value: Vec::new(),
             };
-            t.put(XATTRS, Some(&old_x), whiteout);
+            t.put(XATTRS, Some(old_x), whiteout);
         } else {
-            t.delete(XATTRS, &old_x);
+            t.delete(XATTRS, old_x);
         }
-        let old = i.key.clone();
-        i.raw.varints[field::CTIME] = self.now();
-        i.raw.journal_seq = self.journal_seq;
-        t.put(ids::INODES, Some(&old), i.rekey());
-        self.commit(t)
+        Ok(())
     }
+}
+
+/// The xattr key at `at` holding `short` in namespace `ns` with `value`.
+fn xattr_key(at: Bpos, ns: u8, short: &[u8], value: &[u8]) -> Result<Bkey> {
+    if value.len() > 0xffff {
+        return Err(Error::Unsupported("xattr values over 65535 bytes".into()));
+    }
+    let mut v = vec![ns, short.len() as u8];
+    v.extend_from_slice(&(value.len() as u16).to_le_bytes());
+    v.extend_from_slice(short);
+    v.extend_from_slice(value);
+    v.resize(v.len().div_ceil(8) * 8, 0);
+    if 5 + v.len() / 8 > 255 {
+        return Err(Error::Unsupported("an xattr too large for one key".into()));
+    }
+    Ok(Bkey {
+        key_type: key_type::XATTR,
+        size: 0,
+        version_hi: 0,
+        version_lo: 0,
+        pos: at,
+        value: v,
+    })
+}
+
+/// What publishing a staged file sets in its rename's transaction (#777):
+/// its final permissions and owner, and the stage marker it loses.
+struct Publish<'a> {
+    pub mode: u32,
+    pub uid: u32,
+    pub gid: u32,
+    pub marker: &'a [u8],
 }
 
 #[cfg(test)]

@@ -216,6 +216,7 @@ The `cli` feature includes the library's experimental `write` feature:
 printf 'hello\n' | fs.bcachefs disk.img write /hello.txt
 fs.bcachefs disk.img write /hello.txt --from hello.txt --mode 640
 fs.bcachefs disk.img write /hello.txt --from hello.txt --journal
+fs.bcachefs disk.img write /hello.txt --from hello.txt --atomic
 ```
 
 `write PATH` creates or replaces a regular file from stdin, or from
@@ -224,6 +225,41 @@ fs.bcachefs disk.img write /hello.txt --from hello.txt --journal
 preserves the existing mode. `--journal` commits through the library's
 journal path and can continue an earlier journalled session. In-place
 writes require a clean image and are not crash-safe.
+
+`--atomic` replaces a file so that a crash leaves either the old file or the
+new one, never a mix and never no file. It implies `--journal`: the new
+contents go into a temporary name beside PATH
+(`.fs-bcachefs-atomic-*.partial`), then one rename, one journal entry,
+replaces PATH with them and removes the old file, keeping its mode, owner and
+extended attributes. Its modification and change times are both the time of
+the write, its access and creation times are new too, and inode flags are not
+carried over. Until that rename the temporary file is mode 0600 and owned by
+root, and carries a `trusted.fs-bcachefs-atomic-stage` attribute naming PATH
+from the commit that creates it;
+the rename's own entry removes it and sets the final mode and owner. A crash
+before the rename can leave the temporary name; the next `--atomic` write of
+PATH removes it, and nothing else at that name is ever removed. `--atomic`
+refuses with status 3, before opening the image for writing and with nothing
+written:
+
+- a file with several names (replacing one would leave the others on the old
+  contents);
+- a file whose removal does not fit one journal entry on the image, or whose
+  data is shared through reflink;
+- a file carrying an extended attribute this tool cannot write (such as a
+  POSIX ACL or `security.*`) or the stage marker itself, or a data option set
+  on the file itself;
+- a temporary name already taken by anything but PATH's own stage.
+
+The room removing the old file takes is estimated from above: every extent it
+frees takes about twice the journal room that writing it took, and the rename's
+own keys share the same entry. So `--atomic` can create a file larger than
+somewhat under half of one journalled write, but cannot replace one: any
+existing file over that limit is refused (status 3, nothing written), however
+it was written. The limit counts extents, not bytes, so it is lower for a
+fragmented file or one with extended attributes, and it depends on the image's
+bucket size: on 32 KiB buckets a file of more than 32 extents, about 1 MiB, is
+refused.
 
 Capability, path and input refusals are checked before opening the image
 for writing. Symlinks are refused. Errors use the shared stderr contract:

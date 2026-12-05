@@ -176,4 +176,59 @@ for verb in write put; do
     done
 done
 
+# write --atomic (#777): one rename, one journal entry, replaces the file and
+# keeps its mode; a file with two names is refused, exit 3, image unchanged.
+verb=write
+img="$SANDBOX/atomic.img"
+cp "$FIXTURES/write-study/base.img" "$img"
+inode_before="$(fs.bcachefs "$img" stat /d/existing | jq .inode)"
+fs.bcachefs "$img" write /d/existing --from "$SANDBOX/big" >/dev/null 2>"$SANDBOX/err"
+status=$?
+check "write without --atomic: succeeds ($(cat "$SANDBOX/err"))" test "$status" -eq 0
+check "write without --atomic: rewrites in place, same inode" \
+    test "$(fs.bcachefs "$img" stat /d/existing | jq .inode)" = "$inode_before"
+fs.bcachefs "$img" chmod 600 /d/existing >/dev/null
+fs.bcachefs "$img" write /d/existing --atomic --from "$SANDBOX/big" >"$SANDBOX/out" 2>"$SANDBOX/err"
+status=$?
+check "write --atomic: replaces a file ($(cat "$SANDBOX/err"))" test "$status" -eq 0
+check "write --atomic: the report says atomic, through the journal" \
+    jq -e '.verb == "write" and .atomic == true and .journal == true and .size == 200000' "$SANDBOX/out" >/dev/null
+fs.bcachefs "$img" read /d/existing >"$SANDBOX/bytes"
+check "write --atomic: the new bytes are exact" cmp -s "$SANDBOX/big" "$SANDBOX/bytes"
+fs.bcachefs "$img" stat /d/existing >"$SANDBOX/stat"
+check "write --atomic: the replaced file's mode is kept" jq -e '.mode == "0600"' "$SANDBOX/stat" >/dev/null
+check "write --atomic: no temporary name is left" \
+    bash -c "! fs.bcachefs '$img' ls /d | jq -r '.[].name' | grep -q fs-bcachefs-atomic"
+printf 'fresh\n' | fs.bcachefs "$img" write /d/fresh --atomic >"$SANDBOX/out" 2>"$SANDBOX/err"
+status=$?
+check "write --atomic: creates a missing file ($(cat "$SANDBOX/err"))" test "$status" -eq 0
+check "write --atomic: the created file reads back" \
+    bash -c "fs.bcachefs '$img' read /d/fresh | grep -qx fresh"
+fs.bcachefs "$img" ln /d/existing /d/again --journal >/dev/null
+cp "$img" "$SANDBOX/saved.img"
+refusal 3 'several names' /d/again --atomic --from "$SANDBOX/big"
+check "write --atomic: the refusal names the reason" \
+    jq -e '.error == "--atomic: /d/again has 2 names; replacing one would leave the others on the old contents; nothing was written"' "$SANDBOX/err" >/dev/null
+
+# A file whose removal does not fit one journal entry: its extended
+# attributes go in the rename's entry, so enough of them refuse it.
+img="$SANDBOX/atomic-big.img"
+cp "$FIXTURES/write-study/base.img" "$img"
+refused_big=""
+for batch in $(seq 0 40); do
+    for n in $(seq 0 9); do
+        fs.bcachefs "$img" setfattr "user.k$batch-$n" v /d/existing >/dev/null
+    done
+    cp "$img" "$SANDBOX/probe.img"
+    if ! fs.bcachefs "$SANDBOX/probe.img" write /d/existing --atomic </dev/null >/dev/null 2>&1; then
+        refused_big=yes
+        break
+    fi
+done
+check "write --atomic: enough xattrs make a file too big to replace" test "$refused_big" = yes
+cp "$img" "$SANDBOX/saved.img"
+refusal 3 'removal too big for one entry' /d/existing --atomic --from "$SANDBOX/big"
+check "write --atomic: the too-big refusal names the reason" \
+    jq -e '.error == "--atomic: replacing /d/existing does not fit one journal entry on this image; nothing was written"' "$SANDBOX/err" >/dev/null
+
 finish
