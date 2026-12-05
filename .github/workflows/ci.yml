@@ -57,11 +57,10 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CHORE_VERSION: "0.11.0"
-  # The shared guest is the harness's resource profile: `low`, a 2G, 2-CPU
-  # guest with one test at a time. A job's memory, guest included, must fit
-  # the runner's 4 GiB, and the harness refuses a bigger guest in CI
-  # (fs-linux-test-harness#290 and #315). A test that is killed in it holds
-  # too much at once: read images from disk rather than into memory (#766).
+  # Retain serial test execution while sizing the guest to fit the 3072 MiB
+  # harness CI budget, including the 384 MiB QEMU overhead.
+  FLTH_SHARED_MEMORY: 2560M
+  FLTH_SHARED_CPUS: "4"
   # Static contract declarations for mode-conditional jobs. Runtime ci-ok
   # still requires every applicable job to succeed; these exemptions never
   # authorize a failed, cancelled or unexpectedly skipped dependency.

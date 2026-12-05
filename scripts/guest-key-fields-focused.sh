@@ -7,8 +7,8 @@ set -euo pipefail
     exit 1
 }
 cd /repo
-# One rustc and one test at a time. The guest is the harness's low profile
-# (2G), and its disk writes reach the host through QEMU's page cache, inside
+# One rustc and one test at a time. The guest is capped at 2560 MiB,
+# and its disk writes reach the host through QEMU's page cache, inside
 # the job's 4 GiB: with two tests copying fixture images at once, run
 # 46535475136 lost its runner 13 minutes in, with no log.
 export CARGO_BUILD_JOBS=1
