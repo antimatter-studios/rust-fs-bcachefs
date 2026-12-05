@@ -12,7 +12,45 @@ use common::fixture;
 use fs_bcachefs::inode::ROOT_INO;
 use fs_bcachefs::write::Writer;
 use fs_bcachefs::Filesystem;
-use fs_core::FileDevice;
+use fs_core::{BlockDevice, BlockRead, FileDevice};
+
+/// The image file without its fsyncs. Filling block4k takes thousands of
+/// commits, and every one ends in `sync_data`: on a loaded CI host that was
+/// 37 of the oracle tier's 45 minutes. What this test checks is what the
+/// next open reads, which the page cache serves whether or not the bytes
+/// reached the disk, so the flushes prove nothing here.
+struct Unsynced(FileDevice);
+
+impl BlockRead for Unsynced {
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> fs_core::Result<()> {
+        self.0.read_at(offset, buf)
+    }
+    fn size_bytes(&self) -> u64 {
+        self.0.size_bytes()
+    }
+}
+
+impl BlockDevice for Unsynced {
+    fn write_at(&self, offset: u64, buf: &[u8]) -> fs_core::Result<()> {
+        self.0.write_at(offset, buf)
+    }
+    fn flush(&self) -> fs_core::Result<()> {
+        Ok(())
+    }
+    fn is_writable(&self) -> bool {
+        self.0.is_writable()
+    }
+    fn set_len(&self, new_len: u64) -> fs_core::Result<()> {
+        self.0.set_len(new_len)
+    }
+    fn can_grow(&self) -> bool {
+        self.0.can_grow()
+    }
+}
+
+fn open_rw(img: &std::path::Path) -> Writer<Unsynced> {
+    Writer::open(Unsynced(FileDevice::open_rw(img).unwrap())).unwrap()
+}
 
 fn scratch(name: &str, test: &str) -> common::ScratchImage {
     let img = common::ScratchDir::new("failed-write").into_image(format!("{test}.img"));
@@ -32,7 +70,7 @@ fn a_write_refused_for_space_leaves_the_file_unchanged() {
     let before = read(&img, path);
 
     // Fill the filesystem until a create is refused for space.
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = open_rw(&img);
     let mut made = 0;
     while w
         .create_file(
@@ -53,7 +91,7 @@ fn a_write_refused_for_space_leaves_the_file_unchanged() {
     let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
     let ino = fs.lookup(path).unwrap();
     drop(fs);
-    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let mut w = open_rw(&img);
     let result = w.write_at(ino, before.len() as u64 - 1, &[0xAB; 11]);
     drop(w);
 
