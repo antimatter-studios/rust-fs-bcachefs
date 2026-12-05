@@ -57,14 +57,17 @@ with tempfile.TemporaryDirectory(prefix="siblings-real-git-") as temporary:
     for name, url_variable, ref_variable in siblings:
         git(remote, "tag", "--no-sign", str(source["vars"][ref_variable]), pinned)
 
-    for kind in ("tag", "branch", "commit"):
+    git(remote, "tag", "--no-sign", "fixed-test-pin", pinned)
+    for kind in ("tag", "branch", "commit", "moving-tag"):
         checkout = sandbox / kind / "rust-fs-bcachefs"
         checkout.mkdir(parents=True)
         git(checkout, "init", "--quiet")
         variables = dict(source["vars"])
         for name, url_variable, ref_variable in siblings:
             variables[url_variable] = str(remote)
-            if kind != "tag":
+            if kind == "tag":
+                variables[ref_variable] = "fixed-test-pin"
+            elif kind in ("branch", "commit"):
                 variables[ref_variable] = "pinned" if kind == "branch" else pinned
             check(not (checkout.parent / name).exists(),
                   f"{kind}: {name} exists before the first run")
@@ -101,6 +104,13 @@ with tempfile.TemporaryDirectory(prefix="siblings-real-git-") as temporary:
             check(git(sibling, "rev-parse", "HEAD") == newer,
                   f"{kind}: {name} ahead-pin checkout was moved")
             git(sibling, "checkout", "--quiet", pinned)
+
+        if kind == "moving-tag":
+            git(remote, "tag", "--force", "--no-sign", "latest", newer)
+            moved = run(checkout)
+            harness = checkout.parent / "fs-linux-test-harness"
+            check(moved.returncode == 0 and git(harness, "rev-parse", "HEAD") == newer,
+                  f"moving tag: the detached checkout did not refresh:\n{moved.stdout}")
 
         if kind == "tag":
             for name, url_variable, ref_variable in siblings:

@@ -61,6 +61,12 @@ jobs:
         with:
           name: fixtures
           path: ${{ runner.temp }}/fresh
+      - name: Use the harness commit recorded with the fresh build
+        run: |
+          set -euo pipefail
+          sha="$(cat "$RUNNER_TEMP/fresh/fixture-harness-sha")"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          printf 'LINUX_HARNESS_SHA=%s\n' "$sha" >> "$GITHUB_ENV"
       - name: The kept build for this tree
         id: source
         env:
