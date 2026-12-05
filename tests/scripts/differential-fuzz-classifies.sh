@@ -329,6 +329,30 @@ for line in (
 sys.exit(bad)
 PY
 
+# The reference's output is read as a stream (run 46541103012): a repeated line
+# is kept once, a long stream keeps its start and its end, and a run past its
+# deadline is stopped with its children and reads as status 124.
+python3 - "$PY" >"$tmp/bounded.txt" 2>&1 <<'PY' || fail "the reference's output is not read as a bounded stream: $(cat "$tmp/bounded.txt")"
+import importlib.util, sys, time
+spec = importlib.util.spec_from_file_location("differential", sys.argv[1])
+d = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(d)
+st, text = d.bounded_run(["sh", "-c", "echo first; yes 'reconstructing subvol 1' | head -n 200000; echo last; exit 3"], 60)
+assert (st, text) == (3, "first\nreconstructing subvol 1\nlast\n"), (st, text[:200])
+st, text = d.bounded_run(["sh", "-c", "seq 1 2000000; echo the end"], 60)
+assert st == 0 and text.startswith("1\n2\n") and text.endswith("the end\n"), (st, len(text))
+assert len(text) <= d.KEPT_HEAD + d.KEPT_TAIL, len(text)
+st, text = d.bounded_run(
+    ["sh", "-c", "seq 1 2000000; echo BUG; seq 2000001 2300000"],
+    60,
+    reject=d.INTERNAL.search,
+)
+assert (st, text) == (0, None), "an internal fault in omitted output was retained"
+t = time.monotonic()
+assert d.bounded_run(["sh", "-c", "echo x; sleep 60"], 1) == (124, "")
+assert time.monotonic() - t < 30, "a child holding the pipe kept the read open"
+PY
+
 if [ "$fails" -gt 0 ]; then
     echo "differential-fuzz-classifies: $fails check(s) failed" >&2
     exit 1
