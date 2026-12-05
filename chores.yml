@@ -304,9 +304,12 @@ tasks:
     # MEASURED 2026-11-16 with #653's Cargo target-directory guard on macOS
     # arm64: all scripts pass and print 110 lines / 6449 bytes. Thirty percent
     # headroom, rounded up, is 143 lines / 8384 bytes.
+    # MEASURED 2026-12-05 on Linux after folding #797 into #794: all 54
+    # guards passed and printed 148 lines / 8703 bytes. Thirty percent
+    # headroom, rounded up, is 193 lines / 11314 bytes.
     cmds:
       - |
-        bash ../rust-fs-core/scripts/tier.sh test:scripts scripts 143 8384 -- bash -c '
+        bash ../rust-fs-core/scripts/tier.sh test:scripts scripts 193 11314 -- bash -c '
           set -u
           failed=0
           for t in tests/scripts/*.sh; do
