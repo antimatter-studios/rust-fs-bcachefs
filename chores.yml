@@ -48,6 +48,45 @@ lifecycle:
     - '[ ! -x ../fs-linux-test-harness/scripts/vm.sh ] || ../fs-linux-test-harness/scripts/vm.sh reap'
 
 tasks:
+  prove:
+    desc: Run the Linux CI tiers in order and report every result with its log
+    cmds:
+      - >-
+        bash scripts/prove.sh
+        --not-covered "*-gate: GitHub runner selection"
+        --not-covered "changes: GitHub event and diff classification"
+        --not-covered "ci-ok: GitHub job aggregation"
+        --not-covered "crc128-native: a dispatched reproducer in its own reusable workflow"
+        --not-covered "test-arm64: native arm64 coverage requires an arm64 Linux runner"
+        check:test-images test:unit test:scripts lint fixtures test:oracle staticlib test:vm
+        test:staged-cli check:cli-package check:semver coverage test:guest-write-study
+
+  check:test-images:
+    desc: Check the committed test images, as the CI unit job does first
+    cmds: ['python3 scripts/check-test-images.py']
+
+  test:guest-write-study:
+    desc: The guest write-study lifecycle regression, as the dispatched CI job runs it
+    cmds: ['bash tests/scripts/guest-write-study-cleans-up.sh']
+
+  test:staged-cli:
+    desc: Build and test the command-line tools from this checkout
+    cmds:
+      - task: cli:install
+      - 'PATH="$(scripts/cli-install.sh --print-bin-dir):$PATH" "{{.CHORE_EXE}}" test:cli'
+
+  check:cli-package:
+    desc: Package the staged CLI and check the Linux release archive layout
+    cmds:
+      - |
+        set -eu
+        version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+        bin_dir="$(scripts/cli-install.sh --print-bin-dir)"
+        mkdir -p tmp/package
+        cd tmp/package
+        tarball="$(bash ../../../rust-fs-core/scripts/package-cli.sh "$version" "linux-$(uname -m)" "$bin_dir" | tail -n 1)"
+        tar -tvzf "$tarball"
+
   siblings:
     desc: Check out the sibling repos this crate builds and tests against, at their pinned refs
     cmds:
