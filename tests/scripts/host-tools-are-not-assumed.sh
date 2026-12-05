@@ -38,6 +38,10 @@ for directory in os.environ['PATH'].split(os.pathsep):
         path = os.path.join(directory, name)
         if name in ('setsid', 'timeout') or os.path.lexists(link):
             continue
+        if name == 'python3':
+            # The interpreter itself: a version manager's shim (mise, pyenv)
+            # cannot find its configuration on this narrowed PATH.
+            path = sys.executable
         if os.path.isfile(path) and os.access(path, os.X_OK):
             os.symlink(path, link)
 PY
