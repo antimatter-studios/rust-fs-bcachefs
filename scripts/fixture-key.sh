@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # fixture-key.sh [TREE]              print the key of TREE's fixtures (default HEAD)
 # fixture-key.sh --manifest [TREE]   print what that key is a hash of
+# fixture-key.sh --harness-sha       resolve the moving harness tag for HEAD
 # fixture-key.sh --files             print the files the key reads, one a line
 # fixture-key.sh --changed-from BASE print changed=true or changed=false, for HEAD
 #
@@ -22,8 +23,8 @@
 # tests/scripts/fixture-key-covers-its-inputs.sh fails if a script the fixture
 # build reaches, or a source file the writer reaches, is missing below.
 #
-# The key is read from the tree, by blob, so it needs git and nothing else and
-# does not depend on what is checked out.
+# Read repository inputs by blob. Resolve the moving harness tag unless CI
+# supplies the commit it is building or the commit recorded with an artifact.
 set -euo pipefail
 
 # Raise this to ask for a new build when no input changed: a fresh build differs
@@ -97,8 +98,22 @@ block() {
         inside { print }'
 }
 
+harness_sha() {
+    local tree="$1" sha="${LINUX_HARNESS_SHA:-}" url refs
+    if [ -z "$sha" ]; then
+        url="$(git show "$tree:chores.yml" | awk '$1 == "LINUX_HARNESS_URL:" { print $2 }')"
+        [ -n "$url" ] || die "chores.yml does not name the harness URL"
+        refs="$(git ls-remote --exit-code "$url" refs/tags/latest 'refs/tags/latest^{}')" ||
+            die "cannot resolve the harness latest tag"
+        # For an annotated tag use the peeled commit.
+        sha="$(printf '%s\n' "$refs" | awk '$2 == "refs/tags/latest" { tag=$1 } $2 == "refs/tags/latest^{}" { commit=$1 } END { print commit ? commit : tag }')"
+    fi
+    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "invalid harness commit SHA"
+    printf '%s\n' "$sha"
+}
+
 manifest() {
-    local tree="$1" file listed text
+    local tree="$1" file listed text sha
     git rev-parse --verify --quiet "$tree^{tree}" >/dev/null || die "$tree is not a tree"
     # The tree's own generation, so a pull request's raise reads as a change.
     git show "$tree:scripts/fixture-key.sh" | awk -F= '!found && $1 == "GENERATION" { print "generation " $2; found = 1 }'
@@ -110,6 +125,10 @@ manifest() {
     printf '%s\n' "$listed"
     text="$(git show "$tree:chores.yml" | awk '$1 == "FS_CORE_REF:" || $1 == "LINUX_HARNESS_REF:"')"
     [ "$(printf '%s\n' "$text" | grep -c .)" = 2 ] || die "chores.yml does not name both sibling pins"
+    if [[ "$text" == *'LINUX_HARNESS_REF: latest'* ]]; then
+        sha="$(harness_sha "$tree")" || return
+        text="$(printf '%s\n' "$text" | sed "s/LINUX_HARNESS_REF: latest/LINUX_HARNESS_SHA: $sha/")"
+    fi
     printf '%s\n' "$text"
     text="$(block chores.yml "$tree" fixtures)"
     [ -n "$text" ] || die "chores.yml has no fixtures task"
@@ -125,10 +144,15 @@ sha256() {
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 case "${1:-}" in
+    --harness-sha) harness_sha HEAD ;;
     --files) printf '%s\n' "${FILES[@]}" ;;
     --manifest) manifest "${2:-HEAD}" ;;
     --changed-from)
         # A base that lacks an input cannot have this tree's key: the input is new.
+        # Compare both trees against the same snapshot of the moving tag.
+        if git show HEAD:chores.yml | grep -Fx '  LINUX_HARNESS_REF: latest' >/dev/null; then
+            LINUX_HARNESS_SHA="$(harness_sha HEAD)"
+        fi
         head="$(manifest HEAD)"
         if base="$(manifest "${2:?--changed-from needs a base}" 2>/dev/null)" && [ "$base" = "$head" ]; then
             echo "changed=false"

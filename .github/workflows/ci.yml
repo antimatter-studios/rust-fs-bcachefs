@@ -344,6 +344,12 @@ jobs:
           if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
             sudo apt-get update && sudo apt-get install -y build-essential
           fi
+      - name: Resolve the harness commit for the fixture key and build
+        run: |
+          set -euo pipefail
+          sha="$(bash scripts/fixture-key.sh --harness-sha)"
+          printf '%s\n' "$sha" > "$RUNNER_TEMP/fixture-harness-sha"
+          printf 'LINUX_HARNESS_SHA=%s\n' "$sha" >> "$GITHUB_ENV"
       - name: A kept build, or a fresh one?
         id: source
         env:
@@ -367,7 +373,7 @@ jobs:
         # Ubuntu 24.04 packages virtiofsd 1.10.0, which never answers a
         # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
         # match LINUX_HARNESS_REF in chores.yml.
-        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@v0.9.1
+        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
       - name: KVM, QEMU and Vagrant
         id: vm-host
         if: steps.source.outputs.kept != 'true'
@@ -398,7 +404,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: fixtures
-          path: ${{ runner.temp }}/fixtures.tar.gz
+          path: |
+            ${{ runner.temp }}/fixtures.tar.gz
+            ${{ runner.temp }}/fixture-harness-sha
           if-no-files-found: error
           retention-days: 7
       # The record of a hung guest (#500). QEMU writes these as the guest runs,
@@ -657,7 +665,7 @@ jobs:
         # Ubuntu 24.04 packages virtiofsd 1.10.0, which never answers a
         # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
         # match LINUX_HARNESS_REF in chores.yml.
-        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@v0.9.1
+        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
       - name: KVM, QEMU and Vagrant
         id: vm-host
         run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh

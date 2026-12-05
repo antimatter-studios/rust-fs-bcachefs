@@ -35,7 +35,9 @@ vars:
   # one. The shared guest is sized by a host resource profile.
   # v0.9.1: a macOS host needs the virtiofsd port 1.14.0.1 or newer, and a
   # grep check under pipefail no longer fails on its own match.
-  LINUX_HARNESS_REF: v0.9.1
+  # Follow the harness's moving tag, including the runner-pod KVM setup.
+  # Keep the install-virtiofsd action refs in .github/workflows in sync.
+  LINUX_HARNESS_REF: latest
 
 includes:
   vm:
@@ -88,7 +90,7 @@ tasks:
         tar -tvzf "$tarball"
 
   siblings:
-    desc: Check out the sibling repos this crate builds and tests against, at their pinned refs
+    desc: Check out the sibling repos this crate builds and tests against, at their configured refs
     cmds:
       - |
         set -eu
@@ -100,6 +102,14 @@ tasks:
         | while IFS="$(printf '\t')" read -r name url ref; do
             dir="$siblings_root/$name"
             fetch_ref() {
+              if [ "$ref" = latest ]; then
+                if [ -n "${LINUX_HARNESS_SHA:-}" ]; then
+                  git -C "$dir" fetch --quiet origin "$LINUX_HARNESS_SHA"
+                else
+                  git -C "$dir" fetch --quiet origin '+refs/tags/latest:refs/tags/latest'
+                fi
+                return
+              fi
               git -C "$dir" fetch --quiet origin tag "$ref" 2>/dev/null ||
                 git -C "$dir" fetch --quiet origin "$ref"
             }
@@ -109,10 +119,28 @@ tasks:
               git -C "$dir" remote add origin "$url"
               fetch_ref
               git -C "$dir" checkout --quiet FETCH_HEAD
+              if [ "$ref" = latest ]; then
+                git -C "$dir" config local-harness.managed-head "$(git -C "$dir" rev-parse HEAD)"
+              fi
               continue
             fi
             resolved_ref="$ref"
-            if fetch_ref; then resolved_ref=FETCH_HEAD; fi
+            if [ "$ref" = latest ]; then
+              previous="$(git -C "$dir" config --local --get local-harness.managed-head || true)"
+              fetch_ref
+              resolved_ref=FETCH_HEAD
+              # Only update a clean detached sibling created by this task.
+              # Leave branches and linked worktrees under the caller's control.
+              if [ -d "$dir/.git" ] &&
+                 [ "$previous" = "$(git -C "$dir" rev-parse HEAD)" ] &&
+                 ! git -C "$dir" symbolic-ref -q HEAD >/dev/null &&
+                 [ -z "$(git -C "$dir" status --porcelain)" ]; then
+                git -C "$dir" checkout --quiet --detach FETCH_HEAD
+                git -C "$dir" config local-harness.managed-head "$(git -C "$dir" rev-parse HEAD)"
+              fi
+            elif fetch_ref; then
+              resolved_ref=FETCH_HEAD
+            fi
             if git -C "$dir" merge-base --is-ancestor "$resolved_ref" HEAD 2>/dev/null; then
               echo "siblings: $name at or ahead of $ref"
               if ! git -C "$dir" merge-base --is-ancestor HEAD "$resolved_ref" 2>/dev/null; then
