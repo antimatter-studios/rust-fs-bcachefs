@@ -53,6 +53,28 @@ else
     fail "list names every test by its target, with its outcome"
 fi
 
+# A test that prints without capture splits its line: the verdict comes
+# alone, after the test's own output (bcachefs CI run 47519789502).
+cat > "$work/split.log" <<'LOG'
+     Running tests/check_oracle.rs (target/debug/deps/check_oracle-0123456789abcdef)
+
+running 2 tests
+test prints_while_it_runs ... reference refusal: invalid bkey
+ours: invalid
+ok
+test quiet ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+LOG
+want=$(printf '%s\n' \
+    $'tests/check_oracle.rs::prints_while_it_runs\tok' \
+    $'tests/check_oracle.rs::quiet\tok')
+if got=$(python3 -I "$TOOL" list "$work/split.log") && [ "$got" = "$want" ]; then
+    ok "a verdict printed after the test's own output still counts"
+else
+    fail "a verdict printed after the test's own output still counts"
+fi
+
 python3 -I "$TOOL" list "$work/a.log" "$work/a.tsv"
 if python3 -I "$TOOL" compare "$work/a.tsv" "$work/a.tsv" >/dev/null; then
     ok "a list matches itself"

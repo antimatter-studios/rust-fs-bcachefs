@@ -34,6 +34,10 @@ RUNNING = re.compile(r"^\s+Running (.+?)(?: \([^()]*\))?$")
 DOCTESTS = re.compile(r"^\s+(Doc-tests \S+)$")
 COUNT = re.compile(r"^running (\d+) tests?$")
 OUTCOME = re.compile(r"^test (.+) \.\.\. (ok|FAILED|ignored)(?:, .*)?$")
+# A test that prints without capture splits its line: `test NAME ... <its
+# output>`, then its output, then the verdict alone on a later line.
+STARTED = re.compile(r"^test (.+?) \.\.\. ")
+VERDICT = re.compile(r"^(ok|FAILED|ignored)(?:, .*)?$")
 
 
 def parse(path):
@@ -41,6 +45,7 @@ def parse(path):
     target = None
     expected = {}
     seen = {}
+    pending = None
     with open(path, encoding="utf-8", errors="replace") as log:
         for raw in log:
             line = ANSI.sub("", raw.rstrip("\n"))
@@ -58,13 +63,23 @@ def parse(path):
                 continue
             m = OUTCOME.match(line)
             if m:
-                if target is None:
-                    raise SystemExit(f"test-outcomes: {path}: a test outcome before any target: {line}")
-                name = f"{target}::{m.group(1)}"
-                if name in outcomes:
-                    raise SystemExit(f"test-outcomes: {path}: two outcomes for {name}")
-                outcomes[name] = m.group(2)
-                seen[target] += 1
+                test, verdict = m.group(1), m.group(2)
+                pending = None
+            elif pending is not None and VERDICT.match(line):
+                test, verdict = pending, VERDICT.match(line).group(1)
+                pending = None
+            else:
+                m = STARTED.match(line)
+                if m:
+                    pending = m.group(1)
+                continue
+            if target is None:
+                raise SystemExit(f"test-outcomes: {path}: a test outcome before any target: {line}")
+            name = f"{target}::{test}"
+            if name in outcomes:
+                raise SystemExit(f"test-outcomes: {path}: two outcomes for {name}")
+            outcomes[name] = verdict
+            seen[target] += 1
     for target, want in expected.items():
         if want is None:
             raise SystemExit(f"test-outcomes: {path}: {target} has no `running N tests` line")
