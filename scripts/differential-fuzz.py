@@ -58,6 +58,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import default74_native_proof as native74
+from bounded_output import KEPT_HEAD, KEPT_TAIL, bounded_run  # noqa: F401
 
 # The lines the reference checker prints on a clean image (the fixtures'
 # NAME.fsck.txt, recorded when they are built). Anything else it prints is
@@ -180,7 +181,7 @@ def grade_native_read(root):
         shutil.copyfile(root / "evidence.txt", copy / "evidence.txt")
         for directory in ("read", "listing"):
             shutil.copytree(root / directory, copy / directory)
-        subprocess.run(
+        status, text = bounded_run(
             [
                 "bash",
                 str(Path(__file__).with_name("pinned-default74-reference.sh")),
@@ -188,10 +189,10 @@ def grade_native_read(root):
                 str(copy),
                 READ_BINDING["inode"],
             ],
-            check=True,
-            capture_output=True,
-            timeout=30,
+            30,
         )
+        if status != 0:
+            raise ValueError(f"the native read grader refused the evidence ({status}):\n{text}")
 
 
 def export_read_proof(args):
@@ -331,23 +332,13 @@ def judge_one(case, out, chunks, size, args):
     # In the container, `timeout` stops the checker and this is a backstop
     # for docker itself; a stand-in has only this.
     limit = args.timeout + 30 if args.container else args.timeout
-    try:
-        r = subprocess.run(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=limit,
-            check=False,
-        )
-        status, text = r.returncode, r.stdout.decode("utf-8", "replace")
-    except subprocess.TimeoutExpired:
-        status, text = 124, ""
+    status, text = bounded_run(cmd, limit, reject=INTERNAL.search)
     if cid in args.keep and args.listings and args.container:
         listings = reference_listings(case, out, scratch, args)
     else:
         listings = {}
     os.remove(scratch)
-    if crashed(status) or any(INTERNAL.search(l) for l in text.splitlines()):
+    if crashed(status) or text is None:
         # Kept as a count and nothing else (DISCLOSURE above).
         status = status if crashed(status) else 134
         text = None
@@ -388,18 +379,8 @@ def reference_listings(case, out, scratch, args):
             for name, argv in runs:
                 cmd = ["docker", "exec", args.container, "timeout", "-k", "5"]
                 cmd += [str(args.timeout), "bcachefs"] + argv
-                try:
-                    r = subprocess.run(
-                        cmd,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.STDOUT,
-                        timeout=args.timeout + 30,
-                        check=False,
-                    )
-                    st, text = r.returncode, r.stdout.decode("utf-8", "replace")
-                except subprocess.TimeoutExpired:
-                    st, text = 124, ""
-                if crashed(st) or any(INTERNAL.search(l) for l in text.splitlines()):
+                st, text = bounded_run(cmd, args.timeout + 30, reject=INTERNAL.search)
+                if crashed(st):
                     text = None
                 got[f"{image}.{name}"] = (st, text)
     finally:
