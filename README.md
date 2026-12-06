@@ -14,9 +14,10 @@ about.
 ## Status
 
 Reading is supported for single-device filesystems, clean or not, with
-every checksum and compression the reference writes, and encrypted ones
-whose master key is stored unsealed (their uncompressed data); `fsck.bcachefs`
-checks without repairing; writing is experimental. **[docs/features.md](docs/features.md)
+every checksum and compression the reference writes. For encrypted
+filesystems, the reader handles uncompressed and LZ4 extents and can unlock
+the master key with a passphrase. `fsck.bcachefs` checks unencrypted images
+without repairing. Writing is experimental. **[docs/features.md](docs/features.md)
 is the full list**: every feature, its state (supported, experimental,
 partial, refused, upcoming, or unobservable clean-room), the release it
 shipped in, its tracking issue and the test that checks it. Every pull
@@ -180,6 +181,16 @@ or `trusted.*`, or a value too large for one key, refuses that item by name.
 imports on a freshly formatted image can be refused when its journal cannot
 be reclaimed (#490): that item is reported, and later writes are refused until
 the journal is replayed.
+
+To read a passphrase-sealed image, supply the passphrase on standard input:
+
+```sh
+fs.bcachefs --passphrase-stdin encrypted.img read /hello.txt < passphrase-file
+```
+
+The CLI removes one trailing newline. The Rust and C APIs take the
+passphrase through `Filesystem::open_with_passphrase` and
+`fs_bcachefs_mount_with_passphrase`.
 
 `read` streams regular-file bytes to stdout. With `-o FILE`, it writes
 `FILE.partial` and renames that file to `FILE` after a successful read;

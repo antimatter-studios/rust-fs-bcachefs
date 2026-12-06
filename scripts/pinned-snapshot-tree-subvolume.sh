@@ -20,7 +20,7 @@ timeout 1800 target/release/examples/differential "$fixtures" "$out" 80 1659440
 ctr="rust-fs-bcachefs-snapshot-tree-subvolume-$$"
 cleanup() { docker rm -f "$ctr" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
-docker run -d --name "$ctr" --memory 2g -v "$out:/work" debian:trixie sleep infinity >/dev/null
+docker run -d --security-opt seccomp=unconfined --name "$ctr" --memory 2g -v "$out:/work" debian:trixie sleep infinity >/dev/null
 docker exec "$ctr" bash -euc '
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq

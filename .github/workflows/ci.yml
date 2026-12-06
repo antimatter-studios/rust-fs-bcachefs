@@ -117,7 +117,8 @@ jobs:
   # merge queue runs everything on the exact tree it is about to land, and
   # so do tags, manual dispatches, and a release calling this workflow (its
   # event is the caller's: a tag push or a dispatch). A push to main does not
-  # repeat the queue's oracle work. Anything unexpected runs everything. The
+  # repeat the queue's oracle work. A red: pull request runs every tier.
+  # Anything unexpected runs everything. The
   # jobs that boot the VM or read its fixtures run only when the answer is
   # true, and ci-ok accepts their skip when, and only when, it is false.
   # A pull request that changes what the fixtures are made from
@@ -147,11 +148,17 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
+          TITLE: ${{ github.event.pull_request.title }}
         run: |
           set -euo pipefail
           code=true
           case "$EVENT" in
-            pull_request) code=false ;;
+            pull_request)
+              case "$TITLE" in
+                [rR][eE][dD]:*) ;;
+                *) code=false ;;
+              esac
+              ;;
             push) [ "$REF" != refs/heads/main ] || code=false ;;
           esac
           echo "full pipeline: $code ($EVENT $REF)"
@@ -299,6 +306,9 @@ jobs:
           tool: cargo-deny
       - name: chore lint
         run: chore lint
+      # An outside project depends on this crate by git alone (#706).
+      - name: An external consumer resolves and builds by git
+        run: bash scripts/check-external-consumer.sh
 
   fixtures-gate:
     if: needs.changes.outputs.code == 'true'
@@ -950,6 +960,7 @@ jobs:
           CODE: ${{ needs.changes.outputs.code }}
           EVENT: ${{ github.event_name }}
           REPRODUCER: ${{ inputs.reproducer }}
+          TITLE: ${{ github.event.pull_request.title }}
           # Retained as an independently checked declaration for ci-depth.
           FULL_JOBS: '["fixtures", "fixtures-gate", "oracle", "oracle-gate", "test-arm64", "test-arm64-gate", "suite-in-vm", "suite-in-vm-gate", "cli", "cli-gate", "coverage", "coverage-gate"]'
         run: python3 scripts/ci-verdict.py

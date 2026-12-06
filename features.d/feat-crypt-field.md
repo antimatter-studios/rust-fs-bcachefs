@@ -1,3 +1,3 @@
 ## Reading
 
-| Encrypted filesystems | Read when the master key is stored unsealed (#272); refused, saying so, when a passphrase seals it | Unreleased (#270) | #159 | `oracle_refused.rs` |
+| Encrypted filesystems | Read with an unsealed master key (#272) or a passphrase (#699); refused, saying so, when neither opens it | Unreleased (#761) | #159, #699 | `oracle_refused.rs`, `oracle_encrypted_passphrase.rs`, `test-passphrase.sh` |

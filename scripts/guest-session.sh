@@ -163,6 +163,7 @@ start_sampling() {
 # Stops the sampler, once, and leaves what it saw in high_seen. A sampler already gone
 # was not stopped by this, and has not seen the rest of the run.
 stop_sampling() {
+    local other
     [ -n "$sampler" ] || return 0
     {
         if kill -0 "$sampler"; then
@@ -367,6 +368,13 @@ host_line
 trap 'stop_sampling; exit 129' HUP
 trap 'stop_sampling; exit 130' INT
 trap 'stop_sampling; exit 143' TERM
+
+machine="$("$VM" config 2>/dev/null | sed -n 's/^machine=//p')"
+if [ -n "$machine" ]; then
+    sessions="$machine/sessions"
+else
+    not_judged="${not_judged:-the harness did not say where it lists the runs on its guest}"
+fi
 
 start_sampling
 

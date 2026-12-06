@@ -74,25 +74,32 @@ pub struct Filesystem<D: BlockRead> {
     /// This device's index and bucket size (sectors), for judging pointers.
     dev_idx: u8,
     bucket_size: u64,
-    /// The master key of an encrypted filesystem, stored unsealed in its
-    /// crypt field: every data extent is decrypted with it (#272).
+    /// The master key used to authenticate and decrypt metadata and data.
     key: Option<crate::crypt::MasterKey>,
 }
 
 impl<D: BlockRead> Filesystem<D> {
+    /// Open a read-only filesystem. A sealed key requires a passphrase.
     pub fn open(dev: D) -> Result<Self> {
+        Self::open_inner(dev, None)
+    }
+
+    /// Open a read-only filesystem, supplying the exact passphrase bytes
+    /// for a sealed master key.
+    pub fn open_with_passphrase(dev: D, passphrase: &[u8]) -> Result<Self> {
+        Self::open_inner(dev, Some(passphrase))
+    }
+
+    fn open_inner(dev: D, passphrase: Option<&[u8]>) -> Result<Self> {
         let sb = Superblock::read(&dev)?;
-        // An encrypted filesystem is read when its master key is stored
-        // unsealed: its btree nodes by crate::btree (#271), its data here
-        // (#272). One whose key a passphrase seals is refused, saying so,
-        // since that is what the person holding the image can act on.
         let key = match sb.crypt()? {
             Some(crypt) if crypt.is_sealed() => {
-                return Err(Error::Unsupported(
-                    "the filesystem is encrypted, its master key sealed by a passphrase: \
-                     passphrase unlocking is not supported"
-                        .into(),
-                ))
+                let passphrase = passphrase.ok_or_else(|| {
+                    Error::Unsupported(
+                        "the encrypted filesystem is sealed by a passphrase: a passphrase is required".into(),
+                    )
+                })?;
+                Some(crypt.unlock(&sb.uuid, passphrase)?)
             }
             Some(crypt) => crypt.master_key(),
             None => None,
@@ -112,7 +119,7 @@ impl<D: BlockRead> Filesystem<D> {
         // after an unclean one everything since is in the journal, which
         // is replayed here, in memory. So is a clean one whose superblock
         // records a root that will not read (#166).
-        let replay = crate::btree::journal_for(&dev, &sb)?;
+        let replay = crate::btree::journal_for_keyed(&dev, &sb, key.as_ref())?;
         // The root inode must be there: a filesystem without it is not
         // one to read. Its snapshot is the one every other key must carry.
         let member = sb
@@ -323,7 +330,14 @@ impl<D: BlockRead> Filesystem<D> {
     }
 
     fn cursor(&self, id: u8) -> Result<Cursor<'_>> {
-        Ok(Cursor::new(&self.dev, &self.sb, id, self.replay.as_ref())?.with_cache(&self.cache))
+        Ok(Cursor::new_keyed(
+            &self.dev,
+            &self.sb,
+            id,
+            self.replay.as_ref(),
+            self.key.as_ref(),
+        )?
+        .with_cache(&self.cache))
     }
 
     /// The keys of btree `id` at `inode` that a snapshot whose chain is
@@ -913,9 +927,9 @@ pub(crate) struct Decrypt<'a> {
 /// In an encrypted filesystem, `decrypt` carries its key: the stored bytes
 /// are authenticated by their MAC and decrypted before anything else is
 /// done with them (S1 9.1.4: every data pointer of an encrypted filesystem
-/// carries a nonce and a MAC), and an extent without one is refused. Only
-/// an extent whose whole data is live has been observed encrypted; one
-/// partly overwritten is refused (#275).
+/// carries a nonce and a MAC), and an extent without one is refused. For a
+/// partly overwritten extent, the MAC covers the full stored range before
+/// the reader takes the live slice.
 pub(crate) fn extent_bytes(
     e: &DataExtent,
     decrypt: Option<Decrypt<'_>>,
@@ -940,15 +954,6 @@ pub(crate) fn extent_bytes(
                 "an encrypted extent at sector {}, and no master key to decrypt it",
                 e.ptr.offset
             )))
-        }
-    }
-    if let (Some(c), Some(_)) = (e.crc, decrypt) {
-        if e.skip != 0 || e.len != u64::from(c.uncompressed_size) {
-            return Err(Error::Unsupported(format!(
-                "an encrypted extent at sector {} of which {} of {} sectors from sector {} are \
-                 live: a partly overwritten encrypted extent has not been observed",
-                e.ptr.offset, e.len, c.uncompressed_size, e.skip
-            )));
         }
     }
     let stored_sectors = match e.crc {
