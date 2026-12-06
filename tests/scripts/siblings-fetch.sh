@@ -58,6 +58,7 @@ with tempfile.TemporaryDirectory(prefix="siblings-real-git-") as temporary:
         git(remote, "tag", "--no-sign", str(source["vars"][ref_variable]), pinned)
 
     git(remote, "tag", "--no-sign", "fixed-test-pin", pinned)
+    git(remote, "tag", "--no-sign", "latest", pinned)
     for kind in ("tag", "branch", "commit", "moving-tag"):
         checkout = sandbox / kind / "rust-fs-bcachefs"
         checkout.mkdir(parents=True)
@@ -69,6 +70,9 @@ with tempfile.TemporaryDirectory(prefix="siblings-real-git-") as temporary:
                 variables[ref_variable] = "fixed-test-pin"
             elif kind in ("branch", "commit"):
                 variables[ref_variable] = "pinned" if kind == "branch" else pinned
+            elif kind == "moving-tag":
+                # The harness pin is a full commit now, so the moving-tag case needs a tag that moves.
+                variables[ref_variable] = "latest"
             check(not (checkout.parent / name).exists(),
                   f"{kind}: {name} exists before the first run")
         task = {"version": source["version"], "vars": variables,
