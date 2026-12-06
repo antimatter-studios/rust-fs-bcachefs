@@ -5,8 +5,31 @@
 //! Nothing skips: a skipped oracle reads exactly like a passing one.
 #![allow(dead_code)]
 
+#[cfg(feature = "write")]
+pub mod alloc_v4;
+#[cfg(feature = "write")]
+pub mod backpointer;
+#[cfg(feature = "write")]
+pub mod bucket_counters;
+#[cfg(feature = "write")]
+pub mod freespace;
+pub mod journal_length;
+#[cfg(feature = "write")]
+pub mod key_field_bytes;
+pub mod never_started;
+#[cfg(feature = "write")]
+pub mod nr_inodes;
 pub mod plant;
 pub mod reference_runs;
+#[cfg(feature = "write")]
+pub mod replicas_accounting;
+pub mod started_superblock;
+#[cfg(feature = "write")]
+pub mod subvolume_states;
+pub mod superblock_copy;
+pub mod superblock_field;
+#[cfg(feature = "write")]
+pub mod writer_superblock;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

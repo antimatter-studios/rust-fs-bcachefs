@@ -11,7 +11,7 @@
 //! started". A crash, a hang or an internal fault of the reference stays
 //! private: it fails with no output.
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;

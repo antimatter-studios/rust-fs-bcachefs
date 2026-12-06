@@ -11,7 +11,7 @@
 //!
 //! No tool, no fixture, no VM: the unit tier, built with `--features cli`.
 
-mod common;
+use crate::common;
 
 use common::ScratchDir;
 use std::process::Command;

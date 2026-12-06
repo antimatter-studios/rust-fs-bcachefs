@@ -5,11 +5,9 @@
 //! made here, byte for byte, and checked against what the untouched image
 //! says.
 
-mod common;
-#[path = "common/superblock_copy.rs"]
-mod superblock_copy;
-#[path = "common/superblock_field.rs"]
-mod superblock_field;
+use crate::common;
+use crate::common::superblock_copy;
+use crate::common::superblock_field;
 
 use common::fixture;
 use fs_bcachefs::check;

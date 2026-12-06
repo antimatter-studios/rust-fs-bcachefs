@@ -3,7 +3,7 @@
 //! changed by one operation shows exactly that change, and its btrees agree
 //! key for key with the reference lister's dump of them.
 
-mod common;
+use crate::common;
 
 use common::{fixture, read_text};
 use fs_bcachefs::btree::{self, btree_id};

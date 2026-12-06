@@ -6,7 +6,7 @@
 //! which is read (#272, tests/oracle_encrypted.rs), and sealed by a known
 //! passphrase, which is refused.
 
-mod common;
+use crate::common;
 
 use common::{fixture, read_text};
 use fs_bcachefs::superblock::Superblock;

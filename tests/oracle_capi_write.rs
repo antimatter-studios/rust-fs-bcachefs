@@ -5,7 +5,7 @@
 //! verdict on the same calls is in tests/write_oracle.rs.
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use std::ffi::{c_void, CString};
 

@@ -8,7 +8,7 @@
 //! here, naming the btree, and this crate must read the same keys the
 //! reference lister printed.
 
-mod common;
+use crate::common;
 
 use common::{fixture, read_text};
 use fs_bcachefs::btree;

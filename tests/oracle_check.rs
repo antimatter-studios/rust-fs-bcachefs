@@ -2,7 +2,7 @@
 //! damaged in ways the reference checker also catches (tests/check_oracle.rs
 //! holds the reference to that, in the guest).
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 

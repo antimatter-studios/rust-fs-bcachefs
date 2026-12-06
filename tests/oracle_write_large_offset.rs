@@ -10,7 +10,7 @@
 //! a hole, and the write.
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use common::fixture;
 use fs_bcachefs::inode::ROOT_INO;
@@ -32,7 +32,11 @@ const CHILD: &str = "RUST_FS_BCACHEFS_LARGE_OFFSET_CHILD";
 /// it printed; the child does the write, so an abort ends only the child.
 fn in_child(name: &str) -> (std::process::ExitStatus, String) {
     let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([name, "--exact", "--nocapture", "--test-threads=1"])
+        .arg(format!(
+            "{}::{name}",
+            module_path!().split_once("::").unwrap().1
+        ))
+        .args(["--exact", "--nocapture", "--test-threads=1"])
         .env(CHILD, name)
         .output()
         .unwrap();

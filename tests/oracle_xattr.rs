@@ -2,7 +2,7 @@
 //! reference implementation's mount listed for every path of the aged
 //! images (names and values, every namespace the guest could set).
 
-mod common;
+use crate::common;
 
 use common::{fixture, manifest};
 use fs_bcachefs::Filesystem;

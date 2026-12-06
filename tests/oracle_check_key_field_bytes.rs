@@ -4,9 +4,8 @@
 //! reference checker itself, in the guest.
 #![cfg(feature = "write")]
 
-mod common;
-#[path = "common/key_field_bytes.rs"]
-mod key_field_bytes;
+use crate::common;
+use crate::common::key_field_bytes;
 
 use fs_bcachefs::check::{check, Report};
 use fs_core::FileDevice;

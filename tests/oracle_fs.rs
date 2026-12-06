@@ -3,7 +3,7 @@
 //! SHA-256 of every file's contents) and with the reference lister's view
 //! of every inode and directory entry.
 
-mod common;
+use crate::common;
 
 use common::{fixture, manifest, read_text, SETS};
 

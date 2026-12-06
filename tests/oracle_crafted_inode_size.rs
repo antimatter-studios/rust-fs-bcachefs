@@ -7,7 +7,7 @@
 //! `insert` gives a fixture copy's file the size.
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use common::fixture;
 use fs_bcachefs::bkey::{key_type, Bkey};
@@ -75,7 +75,11 @@ fn a_file_claiming_16_tib_is_refused_without_aborting() {
         return;
     }
     let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([name, "--exact", "--nocapture", "--test-threads=1"])
+        .arg(format!(
+            "{}::{name}",
+            module_path!().split_once("::").unwrap().1
+        ))
+        .args(["--exact", "--nocapture", "--test-threads=1"])
         .env(CHILD, "1")
         .output()
         .unwrap();

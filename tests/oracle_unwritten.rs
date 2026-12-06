@@ -8,7 +8,7 @@
 //! of zeros, and the nocow file's preallocated space is held by extents
 //! whose pointers carry a flag.
 
-mod common;
+use crate::common;
 
 use common::{fixture, read_text};
 use fs_bcachefs::bkey::key_type;
