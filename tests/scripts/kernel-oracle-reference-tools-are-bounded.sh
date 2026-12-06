@@ -91,6 +91,11 @@ if [ -n "$judge" ]; then
         elif [ "$KO_DOCKER" = list-hang ]; then
             echo "ORACLE L $image $tree 137" >>"$log"
             stopped=1
+        elif [ "$KO_DOCKER" = split-listing ]; then
+            printf 'ORACLE L %s %s 0\n' "$image" "$tree" >>"$log"
+            printf 'ORACLE D %s\n' "$(printf 'u64s 6 type stand-in key' | base64 -w 0)" >>"$log"
+            printf 'ORACLE D %s\n' "$(printf 'stand-in_pass... done (0 seconds)' | base64 -w 0)" >>"$log"
+            echo "ORACLE L end" >>"$log"
         else
             printf 'ORACLE L %s %s 0\nORACLE D bGlzdGluZw==\nORACLE L end\n' "$image" "$tree" >>"$log"
         fi
@@ -181,15 +186,6 @@ case "$KO_DOCKER" in
         case "$*" in *" fsck "*)
             echo "stand-in checker: errors"
             exit 1
-            ;;
-        esac
-        ;;
-    split-listing)
-        case "$*" in *" list "*)
-            printf 'stand-in_pass...' >&2
-            echo "u64s 6 type stand-in key"
-            echo " done (0 seconds)" >&2
-            exit 0
             ;;
         esac
         ;;
@@ -313,10 +309,15 @@ case "$build_limit" in
         ;;
 esac
 
-# A listing's two streams reach the record apart (#703). Written into one file
-# as they arrive, a key lands inside a progress line: no line then starts with
-# the key, and the nightly comparison names a line no other build holds (fresh
-# fixtures runs 45385968765, 45595524229 and 45797683159).
+# A listing's two streams reach the record apart (#703). The guest keeps the
+# lister's keys (stdout) and its progress (stderr) in separate files, so a key
+# never lands inside a progress line and the nightly comparison does not name a
+# line no other build holds (fresh fixtures runs 45385968765, 45595524229,
+# 45797683159).
+if sed -n '/bcachefs list -b/,/status=\$?/p' "$REPO/scripts/kernel-oracle-init.sh" |
+    grep -q '2>&1'; then
+    fail "split-listing: the guest merges the lister's stdout and stderr"
+fi
 scenario split-listing 0 split-listing none
 exits 0
 for btree in subvolumes snapshots snapshot_trees inodes dirents extents; do

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # ci.yml's event profile and its ci-ok aggregate, exercised from the
 # workflow's own text: the planner step and the aggregate step are extracted
-# and run under every event, so no VM and no fixture is needed. Pull requests
-# and pushes to main are quick; the merge queue, manual dispatches, tags and
-# anything unexpected run the full pipeline, and so does a pull request whose
-# title starts "red:", so its failing oracle regression really runs (#410).
-# ci-ok must accept only the declared full jobs' skips, and only on a quick
-# run, and never a quick run of a red: pull request.
+# and run under every event, so no VM and no fixture is needed. A pull request
+# is planned from its own diff: one that changes code runs the full pipeline,
+# and only one that changes documentation alone is quick. A push to main is
+# quick; the merge queue, manual dispatches, tags and anything unexpected run
+# the full pipeline. ci-ok must accept only the declared full jobs' skips, and
+# only on a quick run.
 #
 #   bash tests/scripts/ci-depth.sh
 set -euo pipefail
@@ -16,6 +16,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,16 @@ while True:
     expected = expanded
 assert full == expected, (full, expected)
 assert {"unit", "lint", "semver"}.isdisjoint(full), "quick jobs are never exempt"
+
+# The path answer decides the heavy jobs on its own. The fixtures' key is
+# asked by the fixtures job (kept-fixtures.sh select), not here: a change to
+# what the fixtures are made from is a code change, so this answer already
+# runs everything it needs.
+assert jobs["changes"]["outputs"] == {"code": "${{ steps.c.outputs.code }}"}, jobs["changes"]["outputs"]
+assert all(step.get("id") != "k" for step in jobs["changes"]["steps"]), (
+    "the changes job asks the fixture key again; the path answer already runs "
+    "everything a key change needs"
+)
 focused = {"guest-write-study", "guest-write-study-gate", "crc128-native"}
 assert focused <= set(jobs)
 assert events["workflow_call"]["inputs"]["reproducer"]["default"] == "full"
@@ -83,31 +94,103 @@ for selected in ["write-study-lifecycle", "crc128-native", None]:
         raise AssertionError((selected, "an unsafe dispatch default was accepted"))
 check_dispatch_default(doc)
 
-classify = next(s for s in jobs["changes"]["steps"] if s.get("id") == "c")
-assert classify["env"].get("TITLE") == "${{ github.event.pull_request.title }}", classify["env"]
-assert aggregate["env"].get("TITLE") == "${{ github.event.pull_request.title }}", aggregate["env"]
+# The planner runs against a real repository, with the shared path filter
+# beside it: a pull request is diffed, and a documentation-only one is the
+# only kind that skips the heavy jobs.
+core_source = (
+    Path(sys.argv[1]).resolve().parents[2].parent
+    / "rust-fs-core"
+    / "scripts"
+    / "code-changed.sh"
+)
+assert core_source.is_file(), f"{core_source} missing: run `chore siblings` first"
 
-for event, ref, title, decision in [
-    ("pull_request", "refs/pull/1/merge", "fix: the run-end bound is checked", "false"),
-    ("pull_request", "refs/pull/1/merge", "red: the run-end bound is checked", "true"),
-    ("pull_request", "refs/pull/1/merge", "Red: the run-end bound is checked", "true"),
-    ("pull_request", "refs/pull/1/merge", "reduce: a title that only starts alike", "false"),
-    ("pull_request", "refs/pull/1/merge", "fix: a red: run is never cancelled", "false"),
-    ("pull_request", "refs/pull/1/merge", 'red: $(exit 7) `exit 7` "', "true"),
-    ("merge_group", "refs/heads/gh-readonly-queue/main/pr-1", "", "true"),
-    ("workflow_dispatch", "refs/heads/ci/oracle-red", "", "true"),
-    ("push", "refs/heads/main", "", "false"),
-    ("push", "refs/tags/v1.0.0", "", "true"),
-    ("unexpected", "", "", "true"),
-]:
-    with tempfile.TemporaryDirectory() as tmp:
-        output = Path(tmp) / "output"
-        env = dict(os.environ, EVENT=event, REF=ref, TITLE=title, GITHUB_OUTPUT=str(output))
-        result = subprocess.run(["bash", "-c", planner], env=env, capture_output=True, text=True)
-        assert result.returncode == 0, result.stderr
-        assert output.read_text().splitlines() == ["code=" + decision], (event, title, result.stdout)
 
-def verdict(code, results, event=None, reproducer=None, title="fix: an ordinary change"):
+def git(cwd, *args):
+    result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    assert result.returncode == 0, (args, result.stderr)
+    return result.stdout.strip()
+
+
+def plan(cwd, event, ref, title="", **declared):
+    output = Path(cwd) / "output"
+    output.unlink(missing_ok=True)
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"PR_BASE", "PR_HEAD", "EVENT", "REF", "TITLE", "GITHUB_OUTPUT"}
+    }
+    env.update(
+        EVENT=event, REF=ref, TITLE=title, GITHUB_OUTPUT=str(output), **declared
+    )
+    result = subprocess.run(
+        ["bash", "-c", planner], cwd=cwd, env=env, capture_output=True, text=True
+    )
+    assert result.returncode == 0, (event, declared, result.stderr)
+    return output.read_text().splitlines()
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    (root / "rust-fs-core" / "scripts").mkdir(parents=True)
+    shutil.copy(core_source, root / "rust-fs-core" / "scripts" / "code-changed.sh")
+    project = root / "project"
+    project.mkdir()
+    git(project, "init", "-q", "-b", "main")
+    git(project, "config", "user.email", "ci-depth@example.invalid")
+    git(project, "config", "user.name", "ci-depth")
+    (project / "README.md").write_text("# the tree\n")
+    git(project, "add", "-A")
+    git(project, "commit", "-qm", "the tree")
+    base = git(project, "rev-parse", "HEAD")
+    (project / "docs").mkdir()
+    (project / "docs" / "design.md").write_text("the design\n")
+    git(project, "add", "-A")
+    git(project, "commit", "-qm", "docs: the design is written")
+    docs = git(project, "rev-parse", "HEAD")
+    (project / "src").mkdir()
+    (project / "src" / "lib.rs").write_text("// the reader\n")
+    git(project, "add", "-A")
+    git(project, "commit", "-qm", "fix: the reader reads")
+    code = git(project, "rev-parse", "HEAD")
+
+    for event, ref, declared, decision in [
+        ("pull_request", "refs/pull/1/merge", {"PR_BASE": base, "PR_HEAD": docs}, "false"),
+        ("pull_request", "refs/pull/1/merge", {"PR_BASE": docs, "PR_HEAD": code}, "true"),
+        ("pull_request", "refs/pull/1/merge", {}, "true"),
+        ("pull_request", "refs/pull/1/merge", {"PR_BASE": "0" * 40, "PR_HEAD": code}, "true"),
+        ("pull_request", "refs/pull/1/merge", {"PR_BASE": "", "PR_HEAD": code}, "true"),
+        ("merge_group", "refs/heads/gh-readonly-queue/main/pr-1", {}, "true"),
+        ("workflow_call", "refs/tags/v1.0.0", {}, "true"),
+        ("workflow_dispatch", "refs/heads/ci/oracle-red", {}, "true"),
+        ("push", "refs/heads/main", {}, "false"),
+        ("push", "refs/tags/v1.0.0", {}, "true"),
+        ("unexpected", "", {}, "true"),
+    ]:
+        assert plan(project, event, ref, **declared) == ["code=" + decision], (
+            event,
+            declared,
+        )
+
+    # A red: pull request runs every tier, whatever its paths say; a title
+    # that only starts alike, or names red: later, does not.
+    for title, decision in [
+        ("red: the run-end bound is checked", "true"),
+        ("Red: the run-end bound is checked", "true"),
+        ("reduce: a title that only starts alike", "false"),
+        ("fix: a red: run is never cancelled", "false"),
+        ('red: $(exit 7) `exit 7` "', "true"),
+    ]:
+        assert plan(
+            project,
+            "pull_request",
+            "refs/pull/1/merge",
+            title,
+            PR_BASE=base,
+            PR_HEAD=docs,
+        ) == ["code=" + decision], title
+
+def verdict(code, results, event=None, reproducer=None, title=""):
     event = event or ("workflow_dispatch" if code == "true" else "pull_request")
     if reproducer is None:
         reproducer = "full" if event == "workflow_dispatch" else ""
@@ -122,16 +205,12 @@ for code, results in [("true", success), ("false", quick)]:
     result = verdict(code, results)
     assert result.returncode == 0, result.stdout + result.stderr
 
-# A red: pull request is never merge-ready by the quick path, whatever the
-# planner said, and its full run is judged job by job like any other.
-red = "red: the run-end bound is checked"
-assert verdict("false", quick, "pull_request", title=red).returncode != 0, "a quick red: run passed"
-assert verdict("true", success, "pull_request", title=red).returncode == 0
-failing = dict(success, oracle={"result": "failure"})
-assert verdict("true", failing, "pull_request", title=red).returncode != 0, "a failing regression passed"
-
 for code in ["", "invalid"]:
     assert verdict(code, success).returncode != 0, "a missing decision must fail closed"
+assert verdict("false", quick, "pull_request", title="red: the bound is checked").returncode != 0, (
+    "a quick red: run passed"
+)
+assert verdict("true", success, "pull_request", title="red: the bound is checked").returncode == 0
 assert verdict("true", quick).returncode != 0, "a full run with skipped full jobs must fail"
 for name in success.keys() - focused:
     for state in ["failure", "cancelled", "skipped"]:

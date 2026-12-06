@@ -74,9 +74,14 @@ if grep -qw oracle=judge /proc/cmdline; then
             continue
         fi
         status=0
-        timeout -s KILL "$limit" bcachefs list -b "$tree" "$device" >/tmp/list.out 2>&1 || status=$?
+        # Keep the lister's keys (stdout) and its progress (stderr) apart:
+        # sharing a descriptor can put a progress line inside a key line, and
+        # the nightly comparison then names a line no other build holds.
+        timeout -s KILL "$limit" bcachefs list -b "$tree" "$device" \
+            >/tmp/list.out 2>/tmp/list.err || status=$?
         say "L $name $tree $status"
         base64 /tmp/list.out | sed 's/^/ORACLE D /' >&3
+        base64 /tmp/list.err | sed 's/^/ORACLE D /' >&3
         say "L end"
         case "$status" in 124|137) stopped=1 ;; esac
     done

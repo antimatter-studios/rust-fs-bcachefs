@@ -10,9 +10,7 @@
 //! `encrypted-unclean.img` was left without a clean shutdown. The reference
 //! checker replayed a copy of it and the reference mount recorded the tree.
 
-mod common;
-
-use common::{fixture, manifest, read_text, Entry, ScratchDir};
+use crate::common::{fixture, manifest, read_text, sha256_file, Entry, ScratchDir};
 use fs_bcachefs::extent::{compression, DataExtent};
 use fs_bcachefs::superblock::Superblock;
 use fs_bcachefs::{bkey, btree, Filesystem};
@@ -131,7 +129,7 @@ fn compressed_encrypted_files_match_the_reference_mount() {
 #[test]
 fn an_unclean_encrypted_filesystem_reads_as_the_reference_replayed_it() {
     let img = fixture(&format!("{UNCLEAN}.img"));
-    let before = common::sha256_file(&img);
+    let before = sha256_file(&img);
     let fs = open(&img);
     let m = manifest(UNCLEAN);
     for i in 0..8u64 {
@@ -200,7 +198,7 @@ fn an_unclean_encrypted_filesystem_reads_as_the_reference_replayed_it() {
     drop(fs);
     assert_eq!(
         before,
-        common::sha256_file(&img),
+        sha256_file(&img),
         "the image changed while it was read"
     );
 }

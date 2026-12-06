@@ -3,9 +3,7 @@
 //! copy of a reference-made fixture.
 #![cfg(feature = "write")]
 
-mod common;
-
-use common::{copy_sparse, fixture, ScratchDir};
+use crate::common::{copy_sparse, fixture, ScratchDir};
 use fs_bcachefs::bkey::Bkey;
 use fs_bcachefs::btree;
 use fs_bcachefs::check::check;
