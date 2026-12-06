@@ -139,6 +139,11 @@ const ALLOC_DATA_TYPE: usize = 14;
 /// changing one field at a time and reading the reference checker's verdict.
 /// alloc_v4's dirty sectors: word 2's low half (docs/clean-room.md).
 const ALLOC_DIRTY_SECTORS: usize = 16;
+/// alloc_v4's flags, word 8's low half, and the bit that says the bucket
+/// waits for discard: a replay that already discarded it leaves the data
+/// type set and clears this (aged.img's bucket 17:41).
+const ALLOC_FLAGS: usize = 32;
+const NEED_DISCARD_FLAG: u16 = 0x80;
 const ALLOC_STRIPE_SECTORS: usize = 56;
 const DATA_SUPERBLOCK: u8 = 1;
 const DATA_JOURNAL: u8 = 2;
@@ -1071,19 +1076,30 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
         }
     }
 
-    // Every bucket waiting for discard has its need_discard key, and every
-    // need_discard key is one of those (#163). On one device only, as the
-    // lru: where another device's keys sit is unobserved.
+    // A bucket waits for discard when its alloc key's data type names it and
+    // its flags still give it the need_discard bit (#163): a replay that
+    // already discarded the bucket keeps the data type and clears the flag
+    // (aged.img's bucket 17:41). The need_discard btree then holds its set
+    // key, or a whiteout saying the discard is done; any other key there is
+    // a problem, and a whiteout never stands for a bucket still waiting. A
+    // set or a whiteout where no bucket waits is what the reference leaves,
+    // so they are not judged there. On one device only, as the lru: where
+    // another device's keys sit is unobserved.
     if judge_alloc && trees.contains_key(&btree_id::ALLOC) && sb.nr_devices == 1 {
-        let want: std::collections::BTreeSet<(u64, u64)> = trees
+        let want: BTreeSet<(u64, u64)> = trees
             .get(&btree_id::ALLOC)
             .into_iter()
             .flatten()
             .filter(|k| k.key_type == key_type::ALLOC_V4 && k.pos.inode == u64::from(sb.dev_idx))
             .filter(|k| k.value.get(ALLOC_DATA_TYPE) == Some(&DATA_NEED_DISCARD))
+            .filter(|k| {
+                k.value
+                    .get(ALLOC_FLAGS..ALLOC_FLAGS + 2)
+                    .is_some_and(|f| u16::from_le_bytes([f[0], f[1]]) & NEED_DISCARD_FLAG != 0)
+            })
             .filter_map(|k| Some((le64(k.value.get(48..56)?, 0), k.pos.offset)))
             .collect();
-        let have: std::collections::BTreeSet<(u64, u64)> = trees
+        let have: BTreeSet<(u64, u64)> = trees
             .get(&NEED_DISCARD)
             .into_iter()
             .flatten()
@@ -1096,13 +1112,16 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
                 format!("bucket {bucket}: waiting for discard and no need_discard key at {seq}:{bucket}"),
             );
         }
-        for &(seq, bucket) in have.difference(&want) {
-            r.add(
-                "incorrect_need_discard_entry",
-                format!(
-                    "need_discard key {seq}:{bucket}: bucket {bucket}'s alloc key gives it no key there"
-                ),
-            );
+        for k in trees.get(&NEED_DISCARD).into_iter().flatten() {
+            if k.key_type != KEY_SET && k.key_type != key_type::WHITEOUT {
+                r.add(
+                    "incorrect_need_discard_entry",
+                    format!(
+                        "need_discard key {}:{}: key type {} is neither a set nor a whiteout",
+                        k.pos.inode, k.pos.offset, k.key_type
+                    ),
+                );
+            }
         }
     }
 
