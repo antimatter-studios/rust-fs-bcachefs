@@ -43,8 +43,11 @@ VERDICT = re.compile(r"^(ok|FAILED|ignored)(?:, .*)?$")
 def parse(path):
     outcomes = {}
     target = None
-    expected = {}
-    seen = {}
+    # A target may run several times: the consolidated suite runs one module
+    # per cargo invocation, and each run prints its own `Running` and count.
+    # Keep a (want, seen) pair per run and judge each on its own.
+    runs = {}
+    run = None
     pending = None
     with open(path, encoding="utf-8", errors="replace") as log:
         for raw in log:
@@ -52,14 +55,12 @@ def parse(path):
             m = RUNNING.match(line) or DOCTESTS.match(line)
             if m:
                 target = m.group(1)
-                if target in expected:
-                    raise SystemExit(f"test-outcomes: {path}: target ran twice: {target}")
-                expected[target] = None
-                seen[target] = 0
+                run = [None, 0]
+                runs.setdefault(target, []).append(run)
                 continue
             m = COUNT.match(line)
-            if m and target is not None and expected[target] is None:
-                expected[target] = int(m.group(1))
+            if m and run is not None and run[0] is None:
+                run[0] = int(m.group(1))
                 continue
             m = OUTCOME.match(line)
             if m:
@@ -79,13 +80,14 @@ def parse(path):
             if name in outcomes:
                 raise SystemExit(f"test-outcomes: {path}: two outcomes for {name}")
             outcomes[name] = verdict
-            seen[target] += 1
-    for target, want in expected.items():
-        if want is None:
-            raise SystemExit(f"test-outcomes: {path}: {target} has no `running N tests` line")
-        if seen[target] != want:
-            raise SystemExit(
-                f"test-outcomes: {path}: {target} ran {want} tests but {seen[target]} outcomes were found")
+            run[1] += 1
+    for target, held in runs.items():
+        for want, seen in held:
+            if want is None:
+                raise SystemExit(f"test-outcomes: {path}: {target} has no `running N tests` line")
+            if seen != want:
+                raise SystemExit(
+                    f"test-outcomes: {path}: {target} ran {want} tests but {seen} outcomes were found")
     if not outcomes:
         raise SystemExit(f"test-outcomes: {path}: no test outcomes found")
     return outcomes
