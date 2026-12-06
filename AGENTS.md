@@ -424,11 +424,18 @@ Pull requests, including every layer of a native `gh stack`, run the quick
 jobs: `unit` (unit tier and shell guards), `lint` and `semver`. A pull request
 that changes the fixture key runs the full pipeline too, as below. The merge
 queue runs the full pipeline (`fixtures`, `oracle`, `test-arm64`,
-`suite-in-vm`, `cli`, `coverage`) on its exact merge tree, and
+`guest-smoke`, `cli`, `coverage`) on its exact merge tree, and
 so do tags, `workflow_dispatch` and a release calling `ci.yml`. A push to
 `main` runs the quick jobs without repeating the queue's oracle work. `ci-ok`
 fails any failed, cancelled or skipped job, except a full job skipped on a
 quick run; `tests/scripts/ci-depth.sh` holds that truth table.
+
+CI does not run `chore test:vm` in any job. Every test it runs already runs
+in the jobs above, so a whole suite compiled and run inside the guest repeated
+them; a developer on a Mac runs it themselves. The `guest-smoke` job boots
+the guest and checks that its reference tools, its share, a loop device and a
+command's exit status answer, so the in-guest path is still noticed when it
+rots.
 
 For an oracle-only regression, record the red full run on the same branch
 before pushing its fix, then cite that run's URL and SHA:

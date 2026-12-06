@@ -10,7 +10,7 @@ FULL = {
     "fixtures",
     "oracle",
     "test-arm64",
-    "suite-in-vm",
+    "guest-smoke",
     "cli",
     "coverage",
 }

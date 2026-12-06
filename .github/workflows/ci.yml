@@ -627,8 +627,9 @@ jobs:
             tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
-  suite-in-vm-gate:
-    needs: fixtures
+  guest-smoke-gate:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -637,25 +638,24 @@ jobs:
       - id: pick
         run: runner-gate pick linux-x64-kvm
 
-  # The whole suite compiled and run INSIDE the harness guest: the path a
-  # Mac takes for the Linux tests. No Rust on the runner; the guest installs
-  # the toolchain rust-toolchain.toml pins.
-  suite-in-vm:
-    name: suite in the guest (the macOS path)
-    needs: [fixtures, suite-in-vm-gate]
-    runs-on: ${{ needs.suite-in-vm-gate.outputs.runner }}
-    timeout-minutes: 240
+  # THE GUEST BOOTS, AND ITS GUEST TOOLING ANSWERS: this repository's
+  # reference tools are installed, the share is writable, a loop device can
+  # be allocated, and a command's exit status comes back. THE WHOLE SUITE IS
+  # NOT COMPILED AND RUN IN THE GUEST HERE (`chore test:vm`): every test it
+  # runs already runs in the jobs above, so a second in-guest run repeated
+  # them. A developer on a Mac runs it themselves, and this one job is what
+  # notices the in-guest path itself rotting.
+  guest-smoke:
+    name: guest smoke (the guest boots and its guest tooling answers)
+    needs: [changes, guest-smoke-gate]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ${{ needs.guest-smoke-gate.outputs.runner }}
+    timeout-minutes: 30
     env:
       # Leave RAM for QEMU and the runner inside the 4 GiB job allocation.
       FLTH_SHARED_MEMORY: 2G
     steps:
       - uses: actions/checkout@v4
-      - name: C toolchain for the gated runner
-        # Only a self-hosted Linux runner lacks it; the hosted image has it.
-        run: |
-          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            sudo apt-get update && sudo apt-get install -y build-essential
-          fi
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -673,31 +673,16 @@ jobs:
         with:
           path: ~/.vagrant.d/boxes
           key: ${{ steps.vm-host.outputs.box-cache-key }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: fixtures
-          path: ${{ runner.temp }}
-      - name: Unpack the fixtures
-        run: |
-          set -euo pipefail
-          mkdir -p .vm-share
-          tar -xzf "$RUNNER_TEMP/fixtures.tar.gz" -C .vm-share
-          ls -1 .vm-share/fixtures | wc -l | xargs echo "fixture files:"
-      - name: chore test:vm
-        run: chore test:vm
-      - name: List every guest test's outcome
-        if: ${{ !cancelled() }}
-        run: python3 scripts/test-outcomes.py list "tmp/logs/vm.log" "tmp/logs/vm-outcomes.tsv"
+      - name: The guest boots, and its tooling answers
+        run: scripts/guest-smoke.sh
       - name: Keep the tier logs
-        # A tier keeps its whole run in tmp/logs/<tier>.log and prints a
-        # verdict naming it; the runner is thrown away minutes later.
+        # The smoke keeps its whole run in tmp/logs/guest-smoke.log and
+        # prints a verdict naming it; the runner is thrown away minutes later.
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: tier-logs-suite-in-vm
-          path: |
-            tmp/logs/*.log
-            tmp/logs/*-outcomes.tsv
+          name: tier-logs-guest-smoke
+          path: tmp/logs/*.log
           if-no-files-found: error
 
   cli-gate:
@@ -924,7 +909,7 @@ jobs:
 
   ci-ok-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
-    needs: [changes-gate, changes, unit-gate, unit, lint-gate, lint, fixtures-gate, fixtures, oracle-gate, oracle, test-arm64-gate, test-arm64, suite-in-vm-gate, suite-in-vm, cli-gate, cli, semver-gate, semver, coverage-gate, coverage, guest-write-study-gate, guest-write-study, crc128-native]
+    needs: [changes-gate, changes, unit-gate, unit, lint-gate, lint, fixtures-gate, fixtures, oracle-gate, oracle, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, coverage-gate, coverage, guest-write-study-gate, guest-write-study, crc128-native]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -936,7 +921,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
-    needs: [changes-gate, changes, unit-gate, unit, lint-gate, lint, fixtures-gate, fixtures, oracle-gate, oracle, test-arm64-gate, test-arm64, suite-in-vm-gate, suite-in-vm, cli-gate, cli, semver-gate, semver, coverage-gate, coverage, guest-write-study-gate, guest-write-study, crc128-native, ci-ok-gate]
+    needs: [changes-gate, changes, unit-gate, unit, lint-gate, lint, fixtures-gate, fixtures, oracle-gate, oracle, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, coverage-gate, coverage, guest-write-study-gate, guest-write-study, crc128-native, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -951,5 +936,5 @@ jobs:
           EVENT: ${{ github.event_name }}
           REPRODUCER: ${{ inputs.reproducer }}
           # Retained as an independently checked declaration for ci-depth.
-          FULL_JOBS: '["fixtures", "fixtures-gate", "oracle", "oracle-gate", "test-arm64", "test-arm64-gate", "suite-in-vm", "suite-in-vm-gate", "cli", "cli-gate", "coverage", "coverage-gate"]'
+          FULL_JOBS: '["fixtures", "fixtures-gate", "oracle", "oracle-gate", "test-arm64", "test-arm64-gate", "guest-smoke", "guest-smoke-gate", "cli", "cli-gate", "coverage", "coverage-gate"]'
         run: python3 scripts/ci-verdict.py

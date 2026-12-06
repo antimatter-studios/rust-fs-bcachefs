@@ -48,7 +48,11 @@ what could not be learned that way is listed there as an open question.
   A missing fixture fails the test; nothing skips.
 - **vm** (`chore test:vm`): the same, compiled and run inside the guest, plus
   the tests that need the reference tools there: the write path and the
-  checker against the reference checker.
+  checker against the reference checker. CI does not run it: every test it runs
+  already runs in the jobs above, so a developer on a Mac runs the whole suite
+  in the guest themselves. CI's `guest smoke` job instead boots the guest and
+  checks that its reference tools, its share, a loop device and a command's
+  exit status answer, so the in-guest path is still noticed when it rots.
 - **cli** (`chore test:cli`): the installed tools, found on PATH.
 - **scripts** (`chore test:scripts`): the shell guards in `tests/scripts`, on
   Linux and macOS. They need `python3` with PyYAML, and no VM, fixture or
