@@ -6,7 +6,7 @@
 //! the others fit once the message's final partial word is taken as the
 //! reference takes it (`xattr::name_slot`).
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

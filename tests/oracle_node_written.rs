@@ -4,7 +4,7 @@
 //! found 37. Rebuilt fixtures have different layouts, so locate the same
 //! boundary between bsets rather than hard-coding the old byte offset.
 
-mod common;
+use crate::common;
 
 use fs_bcachefs::bkey::{self, BkeyFormat};
 use fs_bcachefs::btree::{btree_id, read_node, NodePtr};

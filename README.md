@@ -71,6 +71,11 @@ have died. Fixtures remain inputs, outside those roots. Set `CARGO_TARGET_DIR`
 to a fast build disk to choose the scratch location too. Use the same wrapper
 for a direct `cargo test` invocation so aborted tests also get run cleanup.
 
+Most integration cases share the `main` test target. Pass a module-name
+filter to libtest to run a group, for example
+`scripts/test-scratch-run.sh cargo test --locked --test main -- scratch_dir::`.
+The fixture and C ABI cases use the `fixture_oracles::` prefix.
+
 ## Building
 
 ```sh

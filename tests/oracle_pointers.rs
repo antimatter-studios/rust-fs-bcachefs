@@ -5,7 +5,7 @@
 //! the reference kernel module (`kernel-reuse`), and the generation
 //! comparison is exercised at both values on every run.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeMap;
 

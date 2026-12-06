@@ -37,7 +37,10 @@ vars:
   # grep check under pipefail no longer fails on its own match.
   # Follow the harness's moving tag, including the runner-pod KVM setup.
   # Keep the install-virtiofsd action refs in .github/workflows in sync.
-  LINUX_HARNESS_REF: latest
+  # The harness main's QEMU engine, after v0.13.0's fixtures hung the
+  # reference kernel module for its 300 s boot limit with journal_full on vdb.
+  # GitHub serves a bare commit id only in full, so this is never abbreviated.
+  LINUX_HARNESS_REF: 90e657ffe82f821db244a7745eca903fa36f1a40
 
 includes:
   vm:
@@ -229,7 +232,11 @@ tasks:
       # passed but printed 183 lines against 150, 72 of them one line per
       # test case. --quiet keeps the `test result:` lines the floor counts
       # and the --nocapture output, and prints dots in place of case names.
-      - 'EXPECT_OVERFLOW_CHECKS=1 bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:unit unit 150 12000 -- scripts/test-scratch-run.sh cargo test --locked --lib --test fuzz_decoders --test scratch_dir -- --nocapture --quiet'
+      - |
+        EXPECT_OVERFLOW_CHECKS=1 bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:unit unit 150 12000 -- scripts/test-scratch-run.sh bash -c '
+          cargo test --locked --lib --test fuzz_decoders -- --nocapture --quiet &&
+          cargo test --locked --test main -- scratch_dir:: --nocapture --quiet
+        '
       # Runs 38997027177 and 39037096192 each executed 52 unit cases.
       # #253/#254 add two, and #218's recorded-verdict regressions add two.
       # #262 adds one journal-length unit case.
@@ -261,7 +268,7 @@ tasks:
       # fixture, so they run here and fail in minutes rather than after the
       # fixture build. The filter keeps the fixture-reading matrix test in
       # test:oracle. Budget copied from the unit row until a run measures it.
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:unit unit-key-type-parser 150 12000 -- cargo test --locked --features write --test check_oracle_key_types -- a_key_'
+      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:unit unit-key-type-parser 150 12000 -- cargo test --locked --features write --test main -- check_oracle_key_types::a_key_'
       # Local guest run 2026-10-26 executed 16 a_key_ cases after #305's
       # resident-position, group-position and control-value regressions.
       - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored unit-key-type-parser 16'
@@ -269,7 +276,7 @@ tasks:
       # builds `cli`; it still reads no fixture and runs no tool or VM, so it
       # runs here and fails in minutes. Budget copied from the unit row until
       # a run measures it.
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:unit unit-cli-export 150 12000 -- scripts/test-scratch-run.sh cargo test --locked --features cli --test cli_export_tree_args --test cli_never_started -- --quiet'
+      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:unit unit-cli-export 150 12000 -- scripts/test-scratch-run.sh cargo test --locked --features cli --test main -- cli_export_tree_args:: cli_never_started:: --quiet'
       # #442 adds the --preserve=xattrs parse test: three tests, measured.
       # #534 adds tests/cli_never_started.rs, seven tests: ten, measured.
       - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored unit-cli-export 10'
@@ -302,7 +309,7 @@ tasks:
       # to Cargo.lock printed 322 lines against the old 300 with every test
       # passing (#131), and a merge queue group that moves the lockfile would
       # be refused the same way.
-      - 'CARGO_BUILD_JOBS=2 cargo test --locked --features write --test "oracle_*" --test capi --no-run --quiet'
+      - 'CARGO_BUILD_JOBS=2 cargo test --locked --features write --test main --test oracle_fuzz_whole_image --no-run --quiet'
       # MEASURED 2026-11-03 (#507): 293 passing cases, 721 lines / 38,410
       # bytes, including the new four-case binary. Keep room for another binary.
       # MEASURED 2026-11-20 (#690): 320 passing cases, 767 lines / 36,330 bytes
@@ -312,7 +319,12 @@ tasks:
       # ran (#606).
       - |
         status=0
-        CARGO_BUILD_JOBS=2 bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:oracle oracle 840 45000 -- scripts/test-scratch-run.sh cargo test --no-fail-fast --locked --features write --test "oracle_*" --test capi || status=$?
+        CARGO_BUILD_JOBS=2 bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:oracle oracle 840 45000 -- scripts/test-scratch-run.sh bash -c '
+          status=0
+          cargo test --no-fail-fast --locked --features write --test main -- fixture_oracles:: || status=$?
+          cargo test --no-fail-fast --locked --features write --test oracle_fuzz_whole_image || status=$?
+          exit "$status"
+        ' || status=$?
         bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored oracle 319 || { [ "$status" -ne 0 ] || status=1; }
         exit "$status"
       # Run 38997027177 executed 215 oracle cases; #253/#254 add two,
@@ -697,12 +709,13 @@ tasks:
       # above that run, to 980 lines and 52,000 bytes.
       # COVERAGE MEASURED 2026-11-30 (run 46193145625, attempt 4): 52,882
       # bytes and 89.81% line coverage. Allow about 14% more log bytes.
-      # The toolchain's own sources are not this crate's (run 47396717991):
-      # a runner whose Rust lives under /opt/tool-layers, outside the paths
-      # llvm-cov leaves out by default, listed std's thread_local/native/mod.rs,
-      # so the table lost its common src/ prefix and every row widened to 305
-      # characters, 57,381 bytes against the 52,000 then in force.
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored coverage coverage 980 60300 -- scripts/test-scratch-run.sh cargo llvm-cov --locked --summary-only --fail-under-lines 85 --ignore-filename-regex "/rustlib/src/rust/library/" --lib --test fuzz_decoders --test "oracle_*" --test capi'
+      - |
+        bash ../rust-fs-core/scripts/tier.sh --refuse-ignored coverage coverage 980 60300 -- scripts/test-scratch-run.sh bash -ec '
+          cargo llvm-cov clean --workspace
+          cargo llvm-cov --locked --no-report --lib --test fuzz_decoders --test oracle_fuzz_whole_image
+          cargo llvm-cov --locked --no-report --test main -- fixture_oracles::
+          cargo llvm-cov report --summary-only --fail-under-lines 85 --ignore-filename-regex "/rustlib/src/rust/library/"
+        '
       # Runs 38997027177 and 39037096192 each executed 138 coverage cases.
       # #253/#254 add two unit cases, and #218 adds two more; the new
       # write-feature oracle and parser cases are outside this command.

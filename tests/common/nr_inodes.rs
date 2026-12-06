@@ -1,7 +1,7 @@
 //! The `nr_inodes` accounting key of a reference-made fixture changed on a
 //! private copy, for the reference checker and this crate's to judge (#564).
 
-use super::common::{copy_sparse, fixture, ScratchDir, ScratchImage};
+use super::{copy_sparse, fixture, ScratchDir, ScratchImage};
 use fs_bcachefs::bkey::{key_type, Bkey, Bpos};
 use fs_bcachefs::btree;
 use fs_bcachefs::superblock::Superblock;

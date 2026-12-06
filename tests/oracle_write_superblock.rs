@@ -3,9 +3,8 @@
 //! write_oracle.rs inside the harness guest.
 #![cfg(feature = "write")]
 
-mod common;
-#[path = "common/writer_superblock.rs"]
-mod writer_superblock;
+use crate::common;
+use crate::common::writer_superblock;
 
 fn exercise(erase_primary: bool) {
     // Cover both backup locations, independently of equal-sequence ties.

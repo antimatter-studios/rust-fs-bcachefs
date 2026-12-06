@@ -7,7 +7,7 @@
 //! child process. The writer makes the keys on fixture copies.
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use common::fixture;
 use fs_bcachefs::bkey::{key_type, Bkey, Bpos};
@@ -37,7 +37,11 @@ const CHILD: &str = "RUST_FS_BCACHEFS_CRAFTED_EXTENT_CHILD";
 /// it printed; the child does the read, so an abort ends only the child.
 fn in_child(name: &str) -> (std::process::ExitStatus, String) {
     let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([name, "--exact", "--nocapture", "--test-threads=1"])
+        .arg(format!(
+            "{}::{name}",
+            module_path!().split_once("::").unwrap().1
+        ))
+        .args(["--exact", "--nocapture", "--test-threads=1"])
         .env(CHILD, name)
         .output()
         .unwrap();

@@ -3,7 +3,7 @@
 //! are the measurements recorded in docs/clean-room.md, "Snapshot pad,
 //! subvolume state and dirent type bytes".
 
-use super::common::{copy_sparse, fixture, plant::restamp_superblock, ScratchDir, ScratchImage};
+use super::{copy_sparse, fixture, plant::restamp_superblock, ScratchDir, ScratchImage};
 use fs_bcachefs::bkey::{key_type, Bkey, Bpos};
 use fs_bcachefs::btree::{self, btree_id};
 use fs_bcachefs::superblock::{Superblock, SB_HEADER_BYTES};

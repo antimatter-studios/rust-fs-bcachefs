@@ -7,7 +7,7 @@
 //! and the size set; the rest reads as zeros because nothing is there.
 #![cfg(feature = "write")]
 
-mod common;
+use crate::common;
 
 use common::fixture;
 use fs_bcachefs::bkey::key_type;

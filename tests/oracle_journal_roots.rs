@@ -12,7 +12,7 @@
 //! the subvolumes btree opens, reads every file the fixture's record holds,
 //! and checks clean, through the journal's roots.
 
-mod common;
+use crate::common;
 
 use common::{fixture, manifest, SETS};
 use fs_bcachefs::bkey::{self, BkeyFormat};
