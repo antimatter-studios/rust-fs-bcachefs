@@ -37,7 +37,9 @@ vars:
   # grep check under pipefail no longer fails on its own match.
   # Follow the harness's moving tag, including the runner-pod KVM setup.
   # Keep the install-virtiofsd action refs in .github/workflows in sync.
-  LINUX_HARNESS_REF: latest
+  # The harness main's QEMU engine, after v0.13.0's fixtures hung the
+  # reference kernel module for its 300 s boot limit with journal_full on vdb.
+  LINUX_HARNESS_REF: 90e657f
 
 includes:
   vm:
