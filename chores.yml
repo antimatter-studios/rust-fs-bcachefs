@@ -68,7 +68,7 @@ tasks:
         --not-covered "ci-ok: GitHub job aggregation"
         --not-covered "crc128-native: a dispatched reproducer in its own reusable workflow"
         --not-covered "test-arm64: native arm64 coverage requires an arm64 Linux runner"
-        check:test-images test:unit test:scripts lint fixtures test:oracle staticlib test:vm
+        check:test-images test:unit test:scripts lint lint:external-consumer fixtures test:oracle staticlib test:vm
         test:guest-smoke test:staged-cli check:cli-package check:semver coverage test:guest-write-study
 
   check:test-images:
@@ -664,6 +664,10 @@ tasks:
       # this crate by path, so a dependency added here changes it, and only the
       # nightly fuzz run read it: two nights failed before anyone saw.
       - 'cargo metadata --locked --format-version 1 --manifest-path fuzz/Cargo.toml >/dev/null'
+
+  lint:external-consumer:
+    desc: An outside project depends on this crate by git alone, as CI's lint job checks
+    cmds: ['bash scripts/check-external-consumer.sh']
 
   staticlib:
     desc: Build the static library and its headers into this crate's dist/
