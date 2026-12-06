@@ -367,6 +367,8 @@ esac
           f"a failed promotion did not name its command: {r.stderr!r}")
 
 # --- The workflows ask for what the key cannot see. --------------------------
+# A change to the key is a code change, so the changes job's path answer
+# already runs everything, and the fixtures job still asks select by key.
 
 
 def workflow(name):
@@ -402,10 +404,10 @@ for name, consumer in ci["jobs"].items():
         check("kept-fixtures" not in text and "chore fixtures" not in text, f"{name} gets fixtures its own way")
 
 changes = ci["jobs"]["changes"]
-check("steps.k.outputs.changed == 'true'" in changes["outputs"]["code"], "a key change does not run the full pipeline")
-k = [s for s in changes["steps"] if s.get("id") == "k"]
-check(len(k) == 1 and k[0].get("if") == "github.event_name == 'pull_request'" and "--changed-from HEAD^1" in k[0]["run"],
-      "the pull request step does not compare with its base")
+check(changes["outputs"]["code"] == "${{ steps.c.outputs.code }}",
+      "the heavy jobs do not hang on the path answer alone")
+check(not any(s.get("id") == "k" for s in changes["steps"]),
+      "the changes job asks the fixture key again: a key change is a code change, so the path answer already runs everything")
 check(changes["steps"][0].get("with", {}).get("fetch-depth") == 0, "the changes job lacks the base commit")
 
 gate = workflow("release.yml")["jobs"]["gate"]
