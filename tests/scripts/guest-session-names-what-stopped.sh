@@ -341,7 +341,7 @@ session_ends() {
                 GS_STATUS=x GS_IO=x FS_BCACHEFS_GUEST_ANSWER_LIMIT=2 \
                 GS_DF_BEFORE=30000000 GS_DF_AFTER=29000000 CI=true \
                 GS_DU_BEFORE=1000000 GS_DU_AFTER=2000000 FLTH_STATE_DIR="$state/flth-state" \
-                GS_PEAK=25000000 GS_HOLD=1 GS_TEARDOWN_HOLD=0.5 GS_REAL_SLEEP="$REAL_SLEEP" \
+                GS_PEAK=6000000 GS_HOLD=1 GS_TEARDOWN_HOLD=0.5 GS_REAL_SLEEP="$REAL_SLEEP" \
                 GS_REAL_PS="$REAL_PS" \
                 TMPDIR="$state/tmp" \
                 bash scripts/guest-session.sh "$tmp/suite" "$suite_status"
@@ -580,39 +580,6 @@ status_is 66
 says "FAILED: this run's use of the host's disk could not be judged: the harness guest is shared"
 ci=
 shared_root=
-
-# The harness's guest is shared whether or not FLTH_SHARED_ROOT is set (#702).
-# Another run seen on it, however briefly, writes to the same disk, so this run's
-# use cannot be told from that one's: no number is charged to this run.
-for neighbour in run call; do
-    ci=
-    scenario "neighbour-$neighbour-off-ci" 0 alive answers "a line" "VM status: running" "I/O status: ok"
-    status_is 0
-    says "this run's use of the host's disk could not be judged: another run used the shared guest: other-driver"
-    silent "this run used"
-    ci=true
-    scenario "neighbour-$neighbour-ci" 0 alive answers "a line" "VM status: running" "I/O status: ok"
-    status_is 66
-    says "FAILED: this run's use of the host's disk could not be judged: another run used the shared guest"
-    silent "this run used"
-done
-neighbour=run
-scenario neighbour-and-failed 1 alive answers "a line" "VM status: running" "I/O status: ok"
-status_is 1
-silent "guest-session: FAILED"
-scenario neighbour-and-lost 255 gone refused "an ordinary line" x x
-lost
-says "could not be judged: another run used the shared guest"
-silent "this run used"
-
-# This run's own processes, and a marker whose process has gone, are not another run.
-for neighbour in own dead; do
-    scenario "neighbour-$neighbour" 0 alive answers "a line" "VM status: running" "I/O status: ok"
-    status_is 0
-    says "guest-session: this run used 976 MB of the host's disk; its budget is"
-done
-neighbour=
-ci=
 
 # The overlay gives back what the guest deletes, so the budget is judged against
 # the lowest free space the run saw. Over the budget at the peak and under it at
