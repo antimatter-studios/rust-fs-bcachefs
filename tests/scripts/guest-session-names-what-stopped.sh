@@ -643,7 +643,8 @@ session_ends ends-on-int 0 INT 130
 session_ends ends-on-hup 0 HUP 129
 session_ends ends-killed 0 KILL 137
 
-# The guest suite goes through it, and CI uploads where the console is kept.
+# The guest suite goes through it, and CI no longer runs the guest suite: its
+# one guest job is the smoke, which keeps its own log.
 sed -n '/^  test:vm:$/,/^  [a-z:_-]*:$/p' "$REPO/chores.yml" | grep -F 'scripts/guest-session.sh' >/dev/null ||
     fail "chores.yml: test:vm does not run through scripts/guest-session.sh"
 python3 - "$REPO/.github/workflows/ci.yml" <<'PY' ||
@@ -652,14 +653,12 @@ import yaml
 
 with open(sys.argv[1], encoding="utf-8") as source:
     workflow = yaml.safe_load(source)
-steps = workflow["jobs"]["suite-in-vm"]["steps"]
-assert any(
-    step.get("uses", "").startswith("actions/upload-artifact@")
-    and "tmp/logs/*.log" in step.get("with", {}).get("path", "").splitlines()
-    for step in steps
+assert "suite-in-vm" not in workflow["jobs"], (
+    "ci.yml runs the guest suite again: every test it runs already runs in ci.yml's "
+    "own jobs, so it is a developer's own `chore test:vm`, not a CI job"
 )
 PY
-    fail "ci.yml: suite-in-vm does not upload tmp/logs/*.log, where the console is kept"
+    fail "ci.yml: the guest suite is a CI job again"
 
 [ "$fails" -eq 0 ] || exit 1
 echo "guest-session-names-what-stopped: all checks passed"

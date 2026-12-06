@@ -61,7 +61,7 @@ tasks:
         --not-covered "crc128-native: a dispatched reproducer in its own reusable workflow"
         --not-covered "test-arm64: native arm64 coverage requires an arm64 Linux runner"
         check:test-images test:unit test:scripts lint fixtures test:oracle staticlib test:vm
-        test:staged-cli check:cli-package check:semver coverage test:guest-write-study
+        test:guest-smoke test:staged-cli check:cli-package check:semver coverage test:guest-write-study
 
   check:test-images:
     desc: Check the committed test images, as the CI unit job does first
@@ -70,6 +70,14 @@ tasks:
   test:guest-write-study:
     desc: The guest write-study lifecycle regression, as the dispatched CI job runs it
     cmds: ['bash tests/scripts/guest-write-study-cleans-up.sh']
+
+  test:guest-smoke:
+    desc: The harness guest boots, and this repository's guest tooling answers in it
+    # scripts/guest-smoke.sh: the guest boots, and its reference tools, the
+    # share, a loop device and a command's exit status answer. NOT the suite:
+    # every test `chore test:vm` runs already runs in CI's own jobs, so this
+    # is the thin check that the in-guest path itself still works.
+    cmds: ['bash scripts/guest-smoke.sh']
 
   test:staged-cli:
     desc: Build and test the command-line tools from this checkout
@@ -390,6 +398,11 @@ tasks:
   test:vm:
     desc: 'The unit and oracle tiers compiled and run INSIDE the harness VM (how a Mac runs the Linux tests)'
     # scripts/guest-suite.sh, through the harness's [test] guest_command.
+    # LOCAL, AND NOT A CI JOB. CI used to run this in its every full run, and
+    # every test it runs already runs in CI's own jobs, so it repeated them.
+    # A developer on a Mac runs it themselves; CI's `guest smoke` job
+    # (scripts/guest-smoke.sh) is the thin check that the guest boots and this
+    # path's tooling answers, and it is not this task.
     # The siblings are staged on the share from their pinned HEAD first
     # (rust-fs-core's stage-siblings, run in place); the toolchain and the
     # build live on the VM's own disk, so later runs are incremental.

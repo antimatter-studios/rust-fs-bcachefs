@@ -20,7 +20,7 @@ chore = re.compile(r'(?<![\w/.-])(?:chore|"\{\{\.CHORE_EXE\}\}")\s+([\w:-]+)')
 raw = re.compile(
     r'(?:^|[;&|]\s*)(?:bash\s+)?('
     r'cargo\s+(?:\+\S+\s+)?(?:bench|build|check|clippy|doc|fmt|nextest|package|run|test)\b[^;&|<>]*?(?=\s+\d*[<>]|[;&|<>]|$)'
-    r'|(?:[.\w/-]+/)?(?:tests/scripts/[^\s]+|scripts/(?:check[\w-]*|test[\w-]*|tier|package-cli)\.sh))'
+    r'|(?:[.\w/-]+/)?(?:tests/scripts/[^\s]+|scripts/(?:check[\w-]*|test[\w-]*|tier|package-cli|guest-smoke)\.sh))'
 )
 
 
