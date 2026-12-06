@@ -39,7 +39,8 @@ vars:
   # Keep the install-virtiofsd action refs in .github/workflows in sync.
   # The harness main's QEMU engine, after v0.13.0's fixtures hung the
   # reference kernel module for its 300 s boot limit with journal_full on vdb.
-  LINUX_HARNESS_REF: 90e657f
+  # GitHub serves a bare commit id only in full, so this is never abbreviated.
+  LINUX_HARNESS_REF: 90e657ffe82f821db244a7745eca903fa36f1a40
 
 includes:
   vm:

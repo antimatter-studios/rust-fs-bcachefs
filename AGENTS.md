@@ -321,7 +321,7 @@ layout before running `chore siblings` or the relevant tier:
 
 ```sh
 harness_ref="$(awk '$1 == "LINUX_HARNESS_REF:" { print $2 }' "$layout/rust-fs-bcachefs/chores.yml")"
-git -C "$HOME/projects/fs-linux-test-harness" fetch origin tag "$harness_ref"
+git -C "$HOME/projects/fs-linux-test-harness" fetch origin "$harness_ref"
 git -C "$HOME/projects/fs-linux-test-harness" worktree add --detach "$layout/fs-linux-test-harness" "$harness_ref"
 ```
 
