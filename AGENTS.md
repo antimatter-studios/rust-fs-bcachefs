@@ -418,17 +418,24 @@ A tier prints a verdict and writes everything it saw to `tmp/logs/<tier>.log`.
 A fixture test with no fixture **fails**, naming `chore fixtures`; nothing skips.
 When you are done, `chore vm:down`: it stops the shared guest when nobody is using it.
 
-## Quick pull request checks, full merge-queue validation
+## Pull request checks from the diff, full merge-queue validation
 
-Pull requests, including every layer of a native `gh stack`, run the quick
-jobs: `unit` (unit tier and shell guards), `lint` and `semver`. A pull request
-that changes the fixture key runs the full pipeline too, as below. The merge
+Pull requests, including every layer of a native `gh stack`, are planned from
+their own diff: one that changes code runs the full pipeline, and only one that
+changes documentation alone (`*.md`, the licence, agent settings) runs the quick
+jobs — `unit` (unit tier and shell guards), `lint` and `semver`. The merge
 queue runs the full pipeline (`fixtures`, `oracle`, `test-arm64`,
 `guest-smoke`, `cli`, `coverage`) on its exact merge tree, and
 so do tags, `workflow_dispatch` and a release calling `ci.yml`. A push to
 `main` runs the quick jobs without repeating the queue's oracle work. `ci-ok`
 fails any failed, cancelled or skipped job, except a full job skipped on a
 quick run; `tests/scripts/ci-depth.sh` holds that truth table.
+
+A pull request whose ends cannot be diffed runs the full pipeline, so a range
+git cannot read costs a run and never a test that should have run. The
+fixtures' key is asked by the `fixtures` job (`scripts/kept-fixtures.sh`), not
+by the change: a change to what the fixtures are made from is a code change,
+so the path answer above already runs everything it needs.
 
 CI does not run `chore test:vm` in any job. Every test it runs already runs
 in the jobs above, so a whole suite compiled and run inside the guest repeated
@@ -444,8 +451,8 @@ before pushing its fix, then cite that run's URL and SHA:
 gh workflow run ci.yml -R antimatter-studios/rust-fs-bcachefs --ref <branch>
 ```
 
-A quick pull request pass is not oracle evidence. Neither is a focused
-reproducer, which runs one job and no oracle, and only when its input is
+A quick pass on a documentation-only pull request is not oracle evidence.
+Neither is a focused reproducer, which runs one job and no oracle, and only when its input is
 given: `-f reproducer=write-study-lifecycle` or `-f reproducer=crc128-native`.
 
 ## Kept fixtures

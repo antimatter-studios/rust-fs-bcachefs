@@ -112,25 +112,31 @@ jobs:
       - id: pick
         run: runner-gate pick linux-x64
 
-  # Does this run need the full pipeline? Pull requests, every layer of a
-  # stack included, run the quick checks (unit, scripts, lint, semver). The
-  # merge queue runs everything on the exact tree it is about to land, and
-  # so do tags, manual dispatches, and a release calling this workflow (its
-  # event is the caller's: a tag push or a dispatch). A push to main does not
-  # repeat the queue's oracle work. Anything unexpected runs everything. The
-  # jobs that boot the VM or read its fixtures run only when the answer is
-  # true, and ci-ok accepts their skip when, and only when, it is false.
-  # A pull request that changes what the fixtures are made from
-  # (scripts/fixture-key.sh) runs everything too, in its own run: no kept build
-  # answers it, so nothing else would build and test its fixtures before the
-  # queue. A layer of a stack answers for its own change, not the layers below.
+  # Does this run need the full pipeline? rust-fs-core's
+  # scripts/code-changed.sh reads the change's paths and says false only when
+  # every one is documentation (`*.md`, `LICENSE*`, `.claude/**`). The change
+  # is a pull request's own diff (its base branch's tip to its head, so every
+  # layer of a stack answers for its own change and not the layers below), or
+  # a push to main, which the queue already tested. The merge queue runs
+  # everything on the exact tree it is about to land, and so do tags, manual
+  # dispatches, and a release calling this workflow (its event is the caller's:
+  # a tag push or a dispatch). Anything else, including a pull request whose
+  # ends cannot be diffed, runs everything. So a pull request that touches
+  # code runs the full pipeline, and only one that changes documentation
+  # alone runs the quick checks (unit, scripts, lint, semver). The jobs that
+  # boot the VM or read its fixtures run only when the answer is true, and
+  # ci-ok accepts their skip when, and only when, it is false.
+  # The fixtures' key is not asked here: a change to what the fixtures are
+  # made from (scripts/fixture-key.sh) is a code change, so the path answer
+  # above already runs everything, and the fixtures job asks
+  # kept-fixtures.sh whether a kept build answers the tree.
   changes:
     name: changes (does this need the full pipeline?)
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     needs: changes-gate
     runs-on: ${{ needs.changes-gate.outputs.runner }}
     outputs:
-      code: ${{ steps.c.outputs.code == 'true' || steps.k.outputs.changed == 'true' }}
+      code: ${{ steps.c.outputs.code }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -147,19 +153,24 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           code=true
-          case "$EVENT" in
-            pull_request) code=false ;;
-            push) [ "$REF" != refs/heads/main ] || code=false ;;
-          esac
+          if [ "$EVENT" = pull_request ]; then
+            # The layer's own change. A range git cannot read keeps the
+            # answer above, so a diff that cannot be taken runs everything.
+            if [ -n "${PR_BASE:-}" ] && [ -n "${PR_HEAD:-}" ] &&
+              git diff --name-only "$PR_BASE...$PR_HEAD" > changed.txt; then
+              code="$(bash ../rust-fs-core/scripts/code-changed.sh < changed.txt)"
+            fi
+          elif [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then
+            # The queue tested this tree already: no need to repeat its work.
+            code=false
+          fi
           echo "full pipeline: $code ($EVENT $REF)"
           echo "code=$code" >> "$GITHUB_OUTPUT"
-      - name: Does this pull request change what the fixtures are made from?
-        id: k
-        if: github.event_name == 'pull_request'
-        run: bash scripts/fixture-key.sh --changed-from HEAD^1 >> "$GITHUB_OUTPUT"
 
   unit-gate:
     if: github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full'
