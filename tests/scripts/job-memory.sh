@@ -93,6 +93,23 @@ if command -v setsid >/dev/null 2>&1; then
         fail "status $status over the limit: $out"
     fi
 
+    # With no LIMIT_MIB, the cgroup's own cap is the limit: a job over it
+    # fails naming that cap, and no budget is invented for a runner that
+    # sets none.
+    echo $((1000 * mib)) >"$cg/memory.max"
+    stat 100 0 10 0
+    jm start >/dev/null
+    stat 2500 200 100 0
+    sleep 0.5
+    out="$(jm report 2>&1)"
+    status=$?
+    if [ "$status" -ne 0 ] && [[ "$out" == *"over its 1000 MiB"* ]]; then
+        ok "with no argument the job's own cgroup cap is the limit"
+    else
+        fail "status $status against the cgroup cap: $out"
+    fi
+    echo $((4096 * mib)) >"$cg/memory.max"
+
     # An OOM kill fails, whatever the sample.
     stat 100 0 10 0
     printf 'max 9\noom 1\noom_kill 1\n' >"$cg/memory.events"
