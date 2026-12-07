@@ -21,14 +21,15 @@ env:
   CI_APT_WRAPPER: sudo
   CHORE_VERSION: "0.11.0"
   CARGO_BUILD_JOBS: "2"
-  # The focused tier's own measured peak is 1190-1311 MiB (flth-memory in
-  # runs 47722390918, 47723081809 and 47738758559, under a 2467 MiB guest),
-  # so 1536 MiB is the smallest round allocation above it: the guest's own
-  # overhead takes about 93 MiB, leaving 1443 MiB of MemTotal, about 10% over
-  # the highest peak. The harness POD is 4096 MiB: 1536 + 384 of QEMU
-  # overhead + the 1024 MiB cgroup reserve is 2944, which leaves the pod room
-  # the 2560 MiB request did not (3968 against 3910 available).
-  FLTH_SHARED_MEMORY: "${{ inputs.memory || '1536M' }}"
+  # MEASURED SWEEP 2026-12-07 (this workflow's `memory` input): 1536, 1408
+  # and 1280 pass; 1152, 1088 and 1024 OOM-kill rustc/cc1 in the build, and
+  # 768 loses the guest. The guest's peak is 1143-1201 MiB, of which Cached
+  # is 650-728 MiB and AnonPages about 23 MiB: most of the peak is
+  # reclaimable page cache, and the build's compilers (rustc + cc1, ~500 MiB
+  # anonymous) are the real need. 1408 leaves 10% over the highest peak, so
+  # the pod needs 1408 + 384 of QEMU overhead + the 1024 MiB cgroup reserve
+  # = 2816, where 2560 needed 3968 against the pod's own 3910.
+  FLTH_SHARED_MEMORY: "${{ inputs.memory || '1408M' }}"
   FLTH_SHARED_CPUS: "4"
   KEPT_TAG: differential-fixtures-1
   KEPT_TARBALL: 6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7
