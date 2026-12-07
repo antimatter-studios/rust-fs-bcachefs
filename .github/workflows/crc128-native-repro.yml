@@ -10,6 +10,7 @@ permissions:
   contents: read
 
 env:
+  CI_APT_WRAPPER: sudo
   CHORE_VERSION: "0.11.0"
   CARGO_BUILD_JOBS: "2"
   # Retain serial test execution while sizing the guest to fit the 3072 MiB
@@ -38,7 +39,7 @@ jobs:
         # Only a self-hosted Linux runner lacks it; the hosted image has it.
         run: |
           if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            sudo apt-get update && sudo apt-get install -y build-essential
+            bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
           fi
       - name: Owned FUSE lifecycle and refusal controls
         run: bash tests/scripts/guest-build-fixtures-cleans-up.sh

@@ -14,6 +14,7 @@ permissions:
   contents: read
 
 env:
+  CI_APT_WRAPPER: sudo
   CHORE_VERSION: "0.11.0"
   CARGO_BUILD_JOBS: "2"
   # Retain serial test execution while sizing the guest to fit the 3072 MiB
@@ -44,13 +45,13 @@ jobs:
         # A gated self-hosted runner has no GitHub CLI, and this job calls gh
         # (directly, or through scripts/kept-fixtures.sh).
         if: runner.environment == 'self-hosted'
-        run: command -v gh >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq gh; }
+        run: command -v gh >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" gh
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
         # Only a self-hosted Linux runner lacks it; the hosted image has it.
         run: |
           if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            sudo apt-get update && sudo apt-get install -y build-essential
+            bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
           fi
       - name: Install chore
         run: scripts/ci-install-chore.sh
