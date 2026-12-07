@@ -55,6 +55,7 @@ permissions:
   contents: read
 
 env:
+  CI_APT_WRAPPER: sudo
   CARGO_TERM_COLOR: always
   CHORE_VERSION: "0.11.0"
   # Retain serial test execution while sizing the guest to fit the 3072 MiB
@@ -87,7 +88,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
         if: runner.environment == 'self-hosted'
-        run: sudo apt-get update && sudo apt-get install -y build-essential
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Run only the write-study lifecycle regression
         run: bash tests/scripts/guest-write-study-cleans-up.sh
       - name: Keep the guard's diagnostic log
@@ -143,7 +144,7 @@ jobs:
           fetch-depth: 0
       - name: C toolchain for the gated runner
         if: runner.environment == 'self-hosted'
-        run: sudo apt-get update && sudo apt-get install -y build-essential
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -192,9 +193,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build tools for the self-hosted runner
         run: |
-          command -v cc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y build-essential; }
-          python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y python3-yaml; }
-          command -v cpio >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y cpio; }
+          command -v cc >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
+          python3 -c 'import yaml' 2>/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" python3-yaml
+          command -v cpio >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" cpio
       - name: Test images have scoped owners
         run: python3 scripts/check-test-images.py
       - name: Install chore
@@ -279,9 +280,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build tools for the self-hosted runner
         run: |
-          command -v cc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y build-essential; }
-          python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y python3-yaml; }
-          command -v cpio >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y cpio; }
+          command -v cc >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
+          python3 -c 'import yaml' 2>/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" python3-yaml
+          command -v cpio >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" cpio
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -346,13 +347,13 @@ jobs:
         # A gated self-hosted runner has no GitHub CLI, and this job calls gh
         # (directly, or through scripts/kept-fixtures.sh).
         if: runner.environment == 'self-hosted'
-        run: command -v gh >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq gh; }
+        run: command -v gh >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" gh
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
         # Only a self-hosted Linux runner lacks it; the hosted image has it.
         run: |
           if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            sudo apt-get update && sudo apt-get install -y build-essential
+            bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
           fi
       - name: Resolve the harness commit for the fixture key and build
         run: |
@@ -466,9 +467,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build tools for the self-hosted runner
         run: |
-          command -v cc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y build-essential; }
-          python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y python3-yaml; }
-          command -v cpio >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y cpio; }
+          command -v cc >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
+          python3 -c 'import yaml' 2>/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" python3-yaml
+          command -v cpio >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" cpio
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -554,7 +555,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
         if: runner.environment == 'self-hosted'
-        run: sudo apt-get update && sudo apt-get install -y build-essential
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -715,9 +716,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build tools for the self-hosted runner
         run: |
-          command -v cc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y build-essential; }
-          python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y python3-yaml; }
-          command -v cpio >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y cpio; }
+          command -v cc >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
+          python3 -c 'import yaml' 2>/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" python3-yaml
+          command -v cpio >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" cpio
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -812,9 +813,9 @@ jobs:
           fetch-depth: 0
       - name: Build tools for the self-hosted runner
         run: |
-          command -v cc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y build-essential; }
-          python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y python3-yaml; }
-          command -v cpio >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y cpio; }
+          command -v cc >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
+          python3 -c 'import yaml' 2>/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" python3-yaml
+          command -v cpio >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" cpio
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -851,9 +852,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build tools for the self-hosted runner
         run: |
-          command -v cc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y build-essential; }
-          python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y python3-yaml; }
-          command -v cpio >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y cpio; }
+          command -v cc >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
+          python3 -c 'import yaml' 2>/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" python3-yaml
+          command -v cpio >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" cpio
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings

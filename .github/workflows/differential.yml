@@ -96,6 +96,7 @@ permissions:
   contents: read
 
 env:
+  CI_APT_WRAPPER: sudo
   # The kept build every pinned expectation here is recorded over. A number in
   # a test or a script below is bound to these bytes and to no other build.
   KEPT_TAG: differential-fixtures-1
@@ -128,7 +129,7 @@ jobs:
         # A gated self-hosted runner has no GitHub CLI, and this job calls gh
         # (directly, or through scripts/kept-fixtures.sh).
         if: runner.environment == 'self-hosted'
-        run: command -v gh >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq gh; }
+        run: command -v gh >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" gh
       - uses: actions/checkout@v4
       - name: Fetch the digest-pinned independent read observations
         env:
@@ -177,11 +178,11 @@ jobs:
         # A gated self-hosted runner has no GitHub CLI, and this job calls gh
         # (directly, or through scripts/kept-fixtures.sh).
         if: runner.environment == 'self-hosted'
-        run: command -v gh >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq gh; }
+        run: command -v gh >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" gh
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
         if: runner.environment == 'self-hosted'
-        run: sudo apt-get update && sudo apt-get install -y build-essential
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
         run: scripts/ci-install-chore.sh
       - name: chore siblings
@@ -302,11 +303,11 @@ jobs:
         # A gated self-hosted runner has no GitHub CLI, and this job calls gh
         # (directly, or through scripts/kept-fixtures.sh).
         if: runner.environment == 'self-hosted'
-        run: command -v gh >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq gh; }
+        run: command -v gh >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" gh
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
         if: runner.environment == 'self-hosted'
-        run: sudo apt-get update && sudo apt-get install -y build-essential
+        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       # #226's retained proof: the reference's read of case default-74 and its
       # binding to the bytes of artifact 11977252185. Those bytes no longer exist,
       # so no run can judge it, and only a dispatch naming their run reaches it,
