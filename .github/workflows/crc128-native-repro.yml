@@ -51,7 +51,8 @@ jobs:
           path: tmp/logs/*.log
           if-no-files-found: error
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
       - name: Upstream virtiofsd 1.14.0

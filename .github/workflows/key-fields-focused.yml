@@ -54,7 +54,8 @@ jobs:
             bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
           fi
       - name: Install chore
-        run: scripts/ci-install-chore.sh
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        if: runner.os != 'Windows'
       - name: Pinned siblings
         run: chore siblings
       - name: Fetch durable fixture and physical image read evidence
