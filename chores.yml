@@ -14,7 +14,9 @@ vars:
   TRIPLE: aarch64-apple-darwin
   LIBNAME: fs_bcachefs
   FS_CORE_URL: https://github.com/antimatter-studios/rust-fs-core.git
-  FS_CORE_REF: v0.5.0
+  # v0.5.2 carries the agent-core v11 block AGENTS.md embeds, and the
+  # release CLI's own pin.
+  FS_CORE_REF: v0.5.2
   LINUX_HARNESS_URL: https://github.com/antimatter-studios/fs-linux-test-harness.git
   # v0.5.5 lets a host admit more than one VM. v0.5.6 gives
   # back what a guest deletes and says what stopped a lost guest.
