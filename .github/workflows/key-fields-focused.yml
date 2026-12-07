@@ -17,9 +17,14 @@ env:
   CI_APT_WRAPPER: sudo
   CHORE_VERSION: "0.11.0"
   CARGO_BUILD_JOBS: "2"
-  # Retain serial test execution while sizing the guest to fit the 3072 MiB
-  # harness CI budget, including the 384 MiB QEMU overhead.
-  FLTH_SHARED_MEMORY: 2560M
+  # The focused tier's own measured peak is 1190-1311 MiB (flth-memory in
+  # runs 47722390918, 47723081809 and 47738758559, under a 2467 MiB guest),
+  # so 1536 MiB is the smallest round allocation above it: the guest's own
+  # overhead takes about 93 MiB, leaving 1443 MiB of MemTotal, about 10% over
+  # the highest peak. The harness POD is 4096 MiB: 1536 + 384 of QEMU
+  # overhead + the 1024 MiB cgroup reserve is 2944, which leaves the pod room
+  # the 2560 MiB request did not (3968 against 3910 available).
+  FLTH_SHARED_MEMORY: 1536M
   FLTH_SHARED_CPUS: "4"
   KEPT_TAG: differential-fixtures-1
   KEPT_TARBALL: 6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7
