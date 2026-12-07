@@ -59,3 +59,99 @@ fn the_reference_reads_the_source_tree_with_the_recorded_passphrase() {
         );
     }
 }
+
+#[test]
+fn the_passphrase_opens_every_file_with_the_reference_bytes() {
+    use fs_bcachefs::Filesystem;
+    use sha2::{Digest, Sha256};
+
+    let open_device = || FileDevice::open(fixture("encrypted-passphrase.img")).unwrap();
+    let passphrase = read_text("encrypted-passphrase.passphrase");
+    let fs = Filesystem::open_with_passphrase(open_device(), passphrase.as_bytes())
+        .unwrap_or_else(|e| panic!("recorded passphrase: {e}"));
+    let mut files = 0;
+    for e in manifest("encrypted")
+        .into_iter()
+        .filter(|e| e.kind == "file")
+    {
+        let inode = fs.lookup(&e.path).unwrap();
+        let data = fs.read(inode).unwrap();
+        assert_eq!(Some(data.len() as u64), e.size, "{}: size", e.path);
+        assert_eq!(
+            Some(format!("{:x}", Sha256::digest(&data))),
+            e.sha256,
+            "{}: contents",
+            e.path
+        );
+        files += 1;
+    }
+    assert!(files > 0);
+    for (result, message) in [
+        (Filesystem::open(open_device()), "passphrase is required"),
+        (
+            Filesystem::open_with_passphrase(open_device(), b"wrong"),
+            "incorrect passphrase",
+        ),
+    ] {
+        assert!(
+            result
+                .err()
+                .is_some_and(|e| e.to_string().contains(message)),
+            "expected {message}"
+        );
+    }
+}
+
+#[test]
+fn the_c_abi_mounts_and_reads_the_sealed_image() {
+    use fs_bcachefs::capi::*;
+    use sha2::{Digest, Sha256};
+    use std::ffi::{CStr, CString};
+    use std::os::unix::ffi::OsStrExt;
+
+    let image = fixture("encrypted-passphrase.img");
+    let path = CString::new(image.as_os_str().as_bytes()).unwrap();
+    let passphrase = CString::new(read_text("encrypted-passphrase.passphrase")).unwrap();
+    unsafe {
+        for (key, message) in [
+            (std::ptr::null(), "passphrase is required"),
+            (c"wrong".as_ptr(), "incorrect passphrase"),
+        ] {
+            assert!(fs_bcachefs_mount_with_passphrase(path.as_ptr(), key).is_null());
+            let err = CStr::from_ptr(fs_bcachefs_last_error()).to_str().unwrap();
+            assert!(err.contains(message), "{err}");
+        }
+        let fs = fs_bcachefs_mount_with_passphrase(path.as_ptr(), passphrase.as_ptr());
+        assert!(
+            !fs.is_null(),
+            "{:?}",
+            CStr::from_ptr(fs_bcachefs_last_error())
+        );
+        let mut files = 0;
+        for e in manifest("encrypted")
+            .into_iter()
+            .filter(|e| e.kind == "file")
+        {
+            let name = CString::new(e.path.as_str()).unwrap();
+            let size = usize::try_from(e.size.unwrap()).unwrap();
+            let mut data = vec![0u8; size + 1];
+            let got = fs_bcachefs_read_file(
+                fs,
+                name.as_ptr(),
+                data.as_mut_ptr().cast(),
+                0,
+                data.len() as u64,
+            );
+            assert_eq!(got, size as i64, "{}: size", e.path);
+            assert_eq!(
+                Some(format!("{:x}", Sha256::digest(&data[..size]))),
+                e.sha256,
+                "{}: contents",
+                e.path
+            );
+            files += 1;
+        }
+        fs_bcachefs_umount(fs);
+        assert!(files > 0);
+    }
+}

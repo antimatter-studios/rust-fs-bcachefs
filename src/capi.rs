@@ -129,6 +129,25 @@ unsafe fn cstr<'a>(p: *const c_char, what: &str) -> Option<&'a str> {
 /// `path` must be NULL or a NUL-terminated string.
 #[no_mangle]
 pub unsafe extern "C" fn fs_bcachefs_mount(path: *const c_char) -> *mut fs_bcachefs_fs {
+    unsafe { mount_path(path, None) }
+}
+
+/// Open a read-only image with a NUL-terminated passphrase. NULL on failure.
+///
+/// # Safety
+/// `path` and `passphrase` must each be NULL or a NUL-terminated string.
+/// A NULL passphrase is treated as missing.
+#[no_mangle]
+pub unsafe extern "C" fn fs_bcachefs_mount_with_passphrase(
+    path: *const c_char,
+    passphrase: *const c_char,
+) -> *mut fs_bcachefs_fs {
+    let passphrase =
+        (!passphrase.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(passphrase) }.to_bytes());
+    unsafe { mount_path(path, passphrase) }
+}
+
+unsafe fn mount_path(path: *const c_char, passphrase: Option<&[u8]>) -> *mut fs_bcachefs_fs {
     guard(std::ptr::null_mut(), || {
         let Some(path) = (unsafe { cstr(path, "path") }) else {
             return std::ptr::null_mut();
@@ -140,7 +159,12 @@ pub unsafe extern "C" fn fs_bcachefs_mount(path: *const c_char) -> *mut fs_bcach
                 return std::ptr::null_mut();
             }
         };
-        match Filesystem::open(Arc::new(dev) as Arc<dyn BlockDevice>) {
+        let dev = Arc::new(dev) as Arc<dyn BlockDevice>;
+        let opened = match passphrase {
+            Some(bytes) => Filesystem::open_with_passphrase(dev, bytes),
+            None => Filesystem::open(dev),
+        };
+        match opened {
             Ok(fs) => Box::into_raw(Box::new(fs_bcachefs_fs {
                 fs: std::panic::AssertUnwindSafe(fs),
             })),

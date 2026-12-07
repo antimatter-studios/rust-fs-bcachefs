@@ -126,16 +126,16 @@ def git(cwd, *args):
     return result.stdout.strip()
 
 
-def plan(cwd, event, ref, **declared):
+def plan(cwd, event, ref, title="", **declared):
     output = Path(cwd) / "output"
     output.unlink(missing_ok=True)
     env = {
         key: value
         for key, value in os.environ.items()
-        if key not in {"PR_BASE", "PR_HEAD", "EVENT", "REF", "GITHUB_OUTPUT"}
+        if key not in {"PR_BASE", "PR_HEAD", "EVENT", "REF", "TITLE", "GITHUB_OUTPUT"}
     }
     env.update(
-        EVENT=event, REF=ref, GITHUB_OUTPUT=str(output), **declared
+        EVENT=event, REF=ref, TITLE=title, GITHUB_OUTPUT=str(output), **declared
     )
     result = subprocess.run(
         ["bash", "-c", planner], cwd=cwd, env=env, capture_output=True, text=True
@@ -186,12 +186,30 @@ with tempfile.TemporaryDirectory() as tmp:
             declared,
         )
 
-def verdict(code, results, event=None, reproducer=None):
+    # A red: pull request runs every tier, whatever its paths say; a title
+    # that only starts alike, or names red: later, does not.
+    for title, decision in [
+        ("red: the run-end bound is checked", "true"),
+        ("Red: the run-end bound is checked", "true"),
+        ("reduce: a title that only starts alike", "false"),
+        ("fix: a red: run is never cancelled", "false"),
+        ('red: $(exit 7) `exit 7` "', "true"),
+    ]:
+        assert plan(
+            project,
+            "pull_request",
+            "refs/pull/1/merge",
+            title,
+            PR_BASE=base,
+            PR_HEAD=docs,
+        ) == ["code=" + decision], title
+
+def verdict(code, results, event=None, reproducer=None, title=""):
     event = event or ("workflow_dispatch" if code == "true" else "pull_request")
     if reproducer is None:
         reproducer = "full" if event == "workflow_dispatch" else ""
     env = dict(os.environ, CODE=code, NEEDS=json.dumps(results), FULL_JOBS=json.dumps(sorted(full)),
-               EVENT=event, REPRODUCER=reproducer)
+               EVENT=event, REPRODUCER=reproducer, TITLE=title)
     return subprocess.run(["bash", "-c", aggregate["run"]], env=env,
                           cwd=Path(sys.argv[1]).resolve().parents[2], capture_output=True, text=True)
 
@@ -203,6 +221,10 @@ for code, results in [("true", success), ("false", quick)]:
 
 for code in ["", "invalid"]:
     assert verdict(code, success).returncode != 0, "a missing decision must fail closed"
+assert verdict("false", quick, "pull_request", title="red: the bound is checked").returncode != 0, (
+    "a quick red: run passed"
+)
+assert verdict("true", success, "pull_request", title="red: the bound is checked").returncode == 0
 assert verdict("true", quick).returncode != 0, "a full run with skipped full jobs must fail"
 for name in success.keys() - focused:
     for state in ["failure", "cancelled", "skipped"]:

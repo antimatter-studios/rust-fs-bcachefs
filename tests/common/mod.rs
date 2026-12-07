@@ -12,6 +12,8 @@ pub mod backpointer;
 #[cfg(feature = "write")]
 pub mod bucket_counters;
 #[cfg(feature = "write")]
+pub mod bucket_types;
+#[cfg(feature = "write")]
 pub mod freespace;
 pub mod journal_length;
 #[cfg(feature = "write")]

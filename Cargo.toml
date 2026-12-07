@@ -73,6 +73,7 @@ lz4_flex = { version = "0.11", default-features = false, features = ["std", "saf
 # from RustCrypto. MIT OR Apache-2.0.
 chacha20 = "0.9"
 poly1305 = "0.8"
+scrypt = { version = "0.11", default-features = false }
 # The platform's errno numbers, which the C ABI reports failures with: a C
 # caller compares them with its own constants, and Linux's and macOS's
 # differ (ENOTEMPTY is 39 on one, 66 on the other). MIT OR Apache-2.0.

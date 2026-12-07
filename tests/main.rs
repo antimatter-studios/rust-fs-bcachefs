@@ -15,6 +15,8 @@ mod cli_export_tree_args;
 #[cfg(feature = "cli")]
 mod cli_never_started;
 mod fixture_oracles;
+mod oracle_check_nightly_accounting;
+mod oracle_encrypted_reads;
 #[cfg(feature = "cli")]
 mod read_oracle_never_started;
 mod scratch_dir;

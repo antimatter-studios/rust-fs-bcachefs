@@ -58,7 +58,9 @@ with tempfile.TemporaryDirectory(prefix="siblings-real-git-") as temporary:
         git(remote, "tag", "--no-sign", str(source["vars"][ref_variable]), pinned)
 
     git(remote, "tag", "--no-sign", "fixed-test-pin", pinned)
-    git(remote, "tag", "--no-sign", "latest", pinned)
+    # The moving tag is created above when a pin already names it.
+    if "latest" not in {str(source["vars"][ref]) for _, _, ref in siblings}:
+        git(remote, "tag", "--no-sign", "latest", pinned)
     for kind in ("tag", "branch", "commit", "moving-tag"):
         checkout = sandbox / kind / "rust-fs-bcachefs"
         checkout.mkdir(parents=True)

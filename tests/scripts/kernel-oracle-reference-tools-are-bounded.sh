@@ -91,6 +91,10 @@ if [ -n "$judge" ]; then
         elif [ "$KO_DOCKER" = list-hang ]; then
             echo "ORACLE L $image $tree 137" >>"$log"
             stopped=1
+        elif [ "$KO_DOCKER" = split-listing ]; then
+            printf 'ORACLE L %s %s 0\n' "$image" "$tree" >>"$log"
+            printf 'ORACLE D %s\n' "$(printf 'u64s 6 type stand-in key\nstand-in_pass... done (0 seconds)\n' | base64 -w 0)" >>"$log"
+            echo "ORACLE L end" >>"$log"
         else
             printf 'ORACLE L %s %s 0\nORACLE D bGlzdGluZw==\nORACLE L end\n' "$image" "$tree" >>"$log"
         fi
@@ -110,6 +114,8 @@ EOF
 #   answers      every reference tool returns
 #   fsck-errors  the reference checker reports errors and returns
 #   hang         a reference tool's container never ends until removed by name
+#   split-listing  the lister writes its progress line in two parts on stderr,
+#                and its keys on stdout between them
 #   wedged       nothing answers once the guest has booted, removal included
 # A stand-in that is never stopped gives up after a minute, past the watchdog,
 # so that nothing outlives this test.
@@ -301,6 +307,29 @@ case "$build_limit" in
             fail "the build and its removals can exhaust the fixtures job's 45-minute limit"
         ;;
 esac
+
+# A listing's two streams reach the record apart (#703). The guest keeps the
+# lister's keys (stdout) and its progress (stderr) in separate files, so a key
+# never lands inside a progress line and the nightly comparison does not name a
+# line no other build holds (fresh fixtures runs 45385968765, 45595524229,
+# 45797683159).
+if sed -n '/bcachefs list -b/,/status=\$?/p' "$REPO/scripts/kernel-oracle-init.sh" |
+    grep -q '2>&1'; then
+    fail "split-listing: the guest merges the lister's stdout and stderr"
+fi
+scenario split-listing 0 split-listing none
+exits 0
+for btree in subvolumes snapshots snapshot_trees inodes dirents extents; do
+    listing="$out/kernel.$btree.txt"
+    grep -qx 'u64s 6 type stand-in key' "$listing" ||
+        fail "$name: kernel.$btree.txt has no line holding the key alone"
+    grep -qx 'stand-in_pass... done (0 seconds)' "$listing" ||
+        fail "$name: kernel.$btree.txt has no line holding the progress alone"
+    [ "$(wc -l <"$listing")" -eq 2 ] || fail "$name: kernel.$btree.txt is not those two lines"
+done
+for left in "$out"/*.stdout "$out"/*.stderr; do
+    [ ! -e "$left" ] || fail "$name: a scratch stream was left among the fixtures: ${left##*/}"
+done
 
 # A reference checker that finds errors is a recorded result, for
 # tests/oracle_kernel.rs to fail on, and not a hang.

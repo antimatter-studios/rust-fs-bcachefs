@@ -131,6 +131,8 @@ jobs:
   # made from (scripts/fixture-key.sh) is a code change, so the path answer
   # above already runs everything, and the fixtures job asks
   # kept-fixtures.sh whether a kept build answers the tree.
+  # A red: pull request changes code, so the answer above already runs the
+  # full pipeline; its title is kept only to key its own untouchable run.
   changes:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     name: changes (does this need the full pipeline?)
@@ -157,6 +159,7 @@ jobs:
           REF: ${{ github.ref }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          TITLE: ${{ github.event.pull_request.title }}
         run: |
           set -euo pipefail
           code=true
@@ -167,6 +170,11 @@ jobs:
               git diff --name-only "$PR_BASE...$PR_HEAD" > changed.txt; then
               code="$(bash ../rust-fs-core/scripts/code-changed.sh < changed.txt)"
             fi
+            # A red: pull request runs every tier so its failing regression
+            # really runs, whatever its paths say.
+            case "${TITLE:-}" in
+              [rR][eE][dD]:*) code=true ;;
+            esac
           elif [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then
             # The queue tested this tree already: no need to repeat its work.
             code=false
@@ -314,6 +322,9 @@ jobs:
           tool: cargo-deny
       - name: chore lint
         run: chore lint
+      # An outside project depends on this crate by git alone (#706).
+      - name: An external consumer resolves and builds by git
+        run: bash scripts/check-external-consumer.sh
 
   fixtures-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true')
@@ -964,6 +975,7 @@ jobs:
           CODE: ${{ needs.changes.outputs.code }}
           EVENT: ${{ github.event_name }}
           REPRODUCER: ${{ inputs.reproducer }}
+          TITLE: ${{ github.event.pull_request.title }}
           # Retained as an independently checked declaration for ci-depth.
           FULL_JOBS: '["fixtures", "fixtures-gate", "oracle", "oracle-gate", "test-arm64", "test-arm64-gate", "guest-smoke", "guest-smoke-gate", "cli", "cli-gate", "coverage", "coverage-gate"]'
         run: python3 scripts/ci-verdict.py
