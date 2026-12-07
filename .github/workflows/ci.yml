@@ -85,10 +85,10 @@ jobs:
     runs-on: ${{ needs.guest-write-study-gate.outputs.runner }}
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v4
       # Every job has 4 GiB, guest included (#855): sampled from here on.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
         if: runner.environment == 'self-hosted'
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
@@ -150,12 +150,12 @@ jobs:
     outputs:
       code: ${{ steps.c.outputs.code }}
     steps:
-      # Every job has 4 GiB, guest included (#855): sampled from here on.
-      - name: Sample the memory the job holds
-        run: scripts/job-memory.sh start
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # Every job has 4 GiB, guest included (#855): sampled from here on.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: C toolchain for the gated runner
         if: runner.environment == 'self-hosted'
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
@@ -217,10 +217,10 @@ jobs:
     needs: [changes, unit-gate]
     runs-on: ${{ needs.unit-gate.outputs.runner }}
     steps:
+      - uses: actions/checkout@v4
       # Every job has 4 GiB, guest included (#855): sampled from here on.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
       - name: Build tools for the self-hosted runner
         run: |
           command -v cc >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
@@ -314,10 +314,10 @@ jobs:
     needs: [changes, lint-gate]
     runs-on: ${{ needs.lint-gate.outputs.runner }}
     steps:
+      - uses: actions/checkout@v4
       # Every job has 4 GiB, guest included (#855): sampled from here on.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
       - name: Build tools for the self-hosted runner
         run: |
           command -v cc >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
@@ -393,15 +393,10 @@ jobs:
       FLTH_SHARED_MEMORY: 2G
       BCACHEFS_STOP_FIXTURE_GUEST: "1"
     steps:
+      - uses: actions/checkout@v4
       # Every job has 4 GiB, guest included (#855): sampled from here on.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - name: gh for the gated runner
-        # A gated self-hosted runner has no GitHub CLI, and this job calls gh
-        # (directly, or through scripts/kept-fixtures.sh).
-        if: runner.environment == 'self-hosted'
-        run: command -v gh >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" gh
-      - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
         # Only a self-hosted Linux runner lacks it; the hosted image has it.
         run: |
@@ -525,10 +520,10 @@ jobs:
     runs-on: ${{ needs.oracle-gate.outputs.runner }}
     timeout-minutes: 45
     steps:
+      - uses: actions/checkout@v4
       # Every job has 4 GiB, guest included (#855): sampled from here on.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
       - name: Build tools for the self-hosted runner
         run: |
           command -v cc >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
@@ -625,10 +620,10 @@ jobs:
     runs-on: ${{ needs.test-arm64-gate.outputs.runner }}
     timeout-minutes: 60
     steps:
+      - uses: actions/checkout@v4
       # Every job has 4 GiB, guest included (#855): sampled from here on.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
         if: runner.environment == 'self-hosted'
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
@@ -750,10 +745,10 @@ jobs:
       # Leave RAM for QEMU and the runner inside the 4 GiB job allocation.
       FLTH_SHARED_MEMORY: 2G
     steps:
+      - uses: actions/checkout@v4
       # Every job has 4 GiB, guest included (#855): sampled from here on.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
         if: runner.os != 'Windows'
@@ -808,10 +803,10 @@ jobs:
     runs-on: ${{ needs.cli-gate.outputs.runner }}
     timeout-minutes: 45
     steps:
+      - uses: actions/checkout@v4
       # Every job has 4 GiB, guest included (#855): sampled from here on.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
       - name: Build tools for the self-hosted runner
         run: |
           command -v cc >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
@@ -912,13 +907,13 @@ jobs:
       # Here the tail IS the answer -- which items broke.
       OUTPUT_BUDGET_FAIL_TAIL: "200"
     steps:
-      # Every job has 4 GiB, guest included (#855): sampled from here on.
-      - name: Sample the memory the job holds
-        run: scripts/job-memory.sh start
       - uses: actions/checkout@v4
         with:
           # The baseline before publication is main, so it must be fetched.
           fetch-depth: 0
+      # Every job has 4 GiB, guest included (#855): sampled from here on.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: Build tools for the self-hosted runner
         run: |
           command -v cc >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
@@ -966,10 +961,10 @@ jobs:
     runs-on: ${{ needs.coverage-gate.outputs.runner }}
     timeout-minutes: 45
     steps:
+      - uses: actions/checkout@v4
       # Every job has 4 GiB, guest included (#855): sampled from here on.
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
-      - uses: actions/checkout@v4
       - name: Build tools for the self-hosted runner
         run: |
           command -v cc >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
