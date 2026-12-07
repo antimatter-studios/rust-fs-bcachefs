@@ -166,7 +166,7 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
@@ -240,7 +240,7 @@ jobs:
       - name: Test images have scoped owners
         run: python3 scripts/check-test-images.py
       - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
@@ -340,7 +340,7 @@ jobs:
           python3 -c 'import yaml' 2>/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" python3-yaml
           command -v cpio >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" cpio
       - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
@@ -449,7 +449,7 @@ jobs:
           SHA256: ${{ steps.source.outputs.sha256 }}
         run: bash scripts/kept-fixtures.sh fetch "$TAG" "$SHA256" "$RUNNER_TEMP"
       - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows' && (steps.source.outputs.kept != 'true')
       - name: chore siblings
         if: steps.source.outputs.kept != 'true'
@@ -561,7 +561,7 @@ jobs:
           python3 -c 'import yaml' 2>/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" python3-yaml
           command -v cpio >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" cpio
       - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
@@ -664,7 +664,7 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
@@ -791,7 +791,7 @@ jobs:
       - name: Sample the memory the job holds
         run: scripts/job-memory.sh start
       - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
@@ -859,7 +859,7 @@ jobs:
           python3 -c 'import yaml' 2>/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" python3-yaml
           command -v cpio >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" cpio
       - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
@@ -971,7 +971,7 @@ jobs:
           python3 -c 'import yaml' 2>/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" python3-yaml
           command -v cpio >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" cpio
       - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
@@ -1027,7 +1027,7 @@ jobs:
           python3 -c 'import yaml' 2>/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" python3-yaml
           command -v cpio >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" cpio
       - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings

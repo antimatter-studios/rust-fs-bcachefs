@@ -51,7 +51,7 @@ jobs:
           path: tmp/logs/*.log
           if-no-files-found: error
       - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
