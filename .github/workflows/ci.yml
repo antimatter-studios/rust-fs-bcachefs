@@ -85,6 +85,9 @@ jobs:
     runs-on: ${{ needs.guest-write-study-gate.outputs.runner }}
     timeout-minutes: 10
     steps:
+      # Every job has 4 GiB, guest included (#855): sampled from here on.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
         if: runner.environment == 'self-hosted'
@@ -99,6 +102,12 @@ jobs:
           path: tmp/logs/*.log
           if-no-files-found: error
 
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
   crc128-native:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'workflow_dispatch' && inputs.reproducer == 'crc128-native')
     uses: ./.github/workflows/crc128-native-repro.yml
@@ -141,6 +150,9 @@ jobs:
     outputs:
       code: ${{ steps.c.outputs.code }}
     steps:
+      # Every job has 4 GiB, guest included (#855): sampled from here on.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -182,6 +194,12 @@ jobs:
           echo "full pipeline: $code ($EVENT $REF)"
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
   unit-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     needs: changes
@@ -199,6 +217,9 @@ jobs:
     needs: [changes, unit-gate]
     runs-on: ${{ needs.unit-gate.outputs.runner }}
     steps:
+      # Every job has 4 GiB, guest included (#855): sampled from here on.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: actions/checkout@v4
       - name: Build tools for the self-hosted runner
         run: |
@@ -270,6 +291,12 @@ jobs:
             tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
   lint-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     needs: changes
@@ -287,6 +314,9 @@ jobs:
     needs: [changes, lint-gate]
     runs-on: ${{ needs.lint-gate.outputs.runner }}
     steps:
+      # Every job has 4 GiB, guest included (#855): sampled from here on.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: actions/checkout@v4
       - name: Build tools for the self-hosted runner
         run: |
@@ -326,6 +356,12 @@ jobs:
       - name: An external consumer resolves and builds by git
         run: bash scripts/check-external-consumer.sh
 
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
   fixtures-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true')
     needs: changes
@@ -357,6 +393,9 @@ jobs:
       FLTH_SHARED_MEMORY: 2G
       BCACHEFS_STOP_FIXTURE_GUEST: "1"
     steps:
+      # Every job has 4 GiB, guest included (#855): sampled from here on.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - name: gh for the gated runner
         # A gated self-hosted runner has no GitHub CLI, and this job calls gh
         # (directly, or through scripts/kept-fixtures.sh).
@@ -460,6 +499,12 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
   oracle-gate:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     needs: [changes, fixtures]
@@ -480,6 +525,9 @@ jobs:
     runs-on: ${{ needs.oracle-gate.outputs.runner }}
     timeout-minutes: 45
     steps:
+      # Every job has 4 GiB, guest included (#855): sampled from here on.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: actions/checkout@v4
       - name: Build tools for the self-hosted runner
         run: |
@@ -549,6 +597,12 @@ jobs:
             tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
   test-arm64-gate:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     needs: fixtures
@@ -571,6 +625,9 @@ jobs:
     runs-on: ${{ needs.test-arm64-gate.outputs.runner }}
     timeout-minutes: 60
     steps:
+      # Every job has 4 GiB, guest included (#855): sampled from here on.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: actions/checkout@v4
       - name: C toolchain for the gated runner
         if: runner.environment == 'self-hosted'
@@ -659,6 +716,12 @@ jobs:
             tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
   guest-smoke-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true')
     needs: changes
@@ -687,6 +750,9 @@ jobs:
       # Leave RAM for QEMU and the runner inside the 4 GiB job allocation.
       FLTH_SHARED_MEMORY: 2G
     steps:
+      # Every job has 4 GiB, guest included (#855): sampled from here on.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: actions/checkout@v4
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
@@ -718,6 +784,12 @@ jobs:
           path: tmp/logs/*.log
           if-no-files-found: error
 
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
   cli-gate:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     needs: [changes, fixtures]
@@ -736,6 +808,9 @@ jobs:
     runs-on: ${{ needs.cli-gate.outputs.runner }}
     timeout-minutes: 45
     steps:
+      # Every job has 4 GiB, guest included (#855): sampled from here on.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: actions/checkout@v4
       - name: Build tools for the self-hosted runner
         run: |
@@ -806,6 +881,12 @@ jobs:
           path: tmp/logs/*.log
           if-no-files-found: error
 
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
   semver-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     needs: changes
@@ -831,6 +912,9 @@ jobs:
       # Here the tail IS the answer -- which items broke.
       OUTPUT_BUDGET_FAIL_TAIL: "200"
     steps:
+      # Every job has 4 GiB, guest included (#855): sampled from here on.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: actions/checkout@v4
         with:
           # The baseline before publication is main, so it must be fetched.
@@ -856,6 +940,12 @@ jobs:
         shell: bash
         run: chore check:semver
 
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
   coverage-gate:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     needs: [changes, fixtures]
@@ -876,6 +966,9 @@ jobs:
     runs-on: ${{ needs.coverage-gate.outputs.runner }}
     timeout-minutes: 45
     steps:
+      # Every job has 4 GiB, guest included (#855): sampled from here on.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
       - uses: actions/checkout@v4
       - name: Build tools for the self-hosted runner
         run: |
@@ -947,6 +1040,12 @@ jobs:
             tmp/logs/*-outcomes.tsv
           if-no-files-found: error
 
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/job-memory.sh report 4096 2>&1 | tee tmp/logs/job-memory.txt
   ci-ok-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
     needs: [changes-gate, changes, unit-gate, unit, lint-gate, lint, fixtures-gate, fixtures, oracle-gate, oracle, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, coverage-gate, coverage, guest-write-study-gate, guest-write-study, crc128-native]
