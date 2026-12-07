@@ -7,6 +7,9 @@ set -euo pipefail
     exit 1
 }
 cd /repo
+# The log is kept whatever ends the run, an OOM kill of the build included.
+copy_log() { mkdir -p /share/logs && cp -f tmp/logs/key-fields-focused.log /share/logs/ 2>/dev/null || true; }
+trap copy_log EXIT
 # One rustc and one test at a time. The guest is capped at 2560 MiB,
 # and its disk writes reach the host through QEMU's page cache, inside
 # the job's 4 GiB: with two tests copying fixture images at once, run
