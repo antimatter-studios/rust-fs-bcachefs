@@ -79,8 +79,8 @@ jobs:
         run: runner-gate pick linux-x64
 
   guest-write-study:
-    name: guest write-study lifecycle (isolated, no fixtures or VM)
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'workflow_dispatch' && inputs.reproducer == 'write-study-lifecycle')
+    name: guest write-study lifecycle (isolated, no fixtures or VM)
     needs: guest-write-study-gate
     runs-on: ${{ needs.guest-write-study-gate.outputs.runner }}
     timeout-minutes: 10
@@ -132,8 +132,8 @@ jobs:
   # above already runs everything, and the fixtures job asks
   # kept-fixtures.sh whether a kept build answers the tree.
   changes:
-    name: changes (does this need the full pipeline?)
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
+    name: changes (does this need the full pipeline?)
     needs: changes-gate
     runs-on: ${{ needs.changes-gate.outputs.runner }}
     outputs:
@@ -174,7 +174,7 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
   unit-gate:
-    if: github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     needs: changes
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -185,8 +185,8 @@ jobs:
         run: runner-gate pick linux-x64
 
   unit:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     name: unit (no tools, no fixtures)
-    if: github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full'
     needs: [changes, unit-gate]
     runs-on: ${{ needs.unit-gate.outputs.runner }}
     steps:
@@ -261,7 +261,7 @@ jobs:
           if-no-files-found: error
 
   lint-gate:
-    if: github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     needs: changes
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -272,8 +272,8 @@ jobs:
         run: runner-gate pick linux-x64
 
   lint:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     name: lint (fmt, clippy, family-check, agents-core, ci-gate, licences)
-    if: github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full'
     needs: [changes, lint-gate]
     runs-on: ${{ needs.lint-gate.outputs.runner }}
     steps:
@@ -313,7 +313,7 @@ jobs:
         run: chore lint
 
   fixtures-gate:
-    if: needs.changes.outputs.code == 'true'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true')
     needs: changes
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -333,9 +333,9 @@ jobs:
   # up and 14m13s generating fixtures, then hit 35m while packing. The 45m
   # limit leaves 10m for packing and upload; #94's runs hung until 90m.
   fixtures:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true')
     name: fixtures (kept, or built in the harness VM, x86_64 KVM)
     needs: [changes, fixtures-gate]
-    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ needs.fixtures-gate.outputs.runner }}
     timeout-minutes: 45
     env:
@@ -447,6 +447,7 @@ jobs:
           retention-days: 7
 
   oracle-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     needs: [changes, fixtures]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -459,6 +460,7 @@ jobs:
   # This crate reads every fixture and must agree with what the reference
   # tools recorded about it, field by field and byte by byte.
   oracle:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: oracle (fixtures vs the reference tools' record)
     needs: [changes, fixtures, oracle-gate]
     runs-on: ${{ needs.oracle-gate.outputs.runner }}
@@ -533,6 +535,7 @@ jobs:
           if-no-files-found: error
 
   test-arm64-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     needs: fixtures
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -547,6 +550,7 @@ jobs:
   # tools' recorded view of them, which are the same bytes on every
   # architecture.
   test-arm64:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: test (aarch64, no KVM on this runner)
     needs: [fixtures, test-arm64-gate]
     runs-on: ${{ needs.test-arm64-gate.outputs.runner }}
@@ -640,8 +644,8 @@ jobs:
           if-no-files-found: error
 
   guest-smoke-gate:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true')
     needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -658,9 +662,9 @@ jobs:
   # them. A developer on a Mac runs it themselves, and this one job is what
   # notices the in-guest path itself rotting.
   guest-smoke:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true')
     name: guest smoke (the guest boots and its guest tooling answers)
     needs: [changes, guest-smoke-gate]
-    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ needs.guest-smoke-gate.outputs.runner }}
     timeout-minutes: 30
     env:
@@ -698,6 +702,7 @@ jobs:
           if-no-files-found: error
 
   cli-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     needs: [changes, fixtures]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -708,6 +713,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   cli:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: cli (the installed tools, on PATH)
     needs: [changes, fixtures, cli-gate]
     runs-on: ${{ needs.cli-gate.outputs.runner }}
@@ -783,7 +789,7 @@ jobs:
           if-no-files-found: error
 
   semver-gate:
-    if: github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     needs: changes
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -794,11 +800,11 @@ jobs:
         run: runner-gate pick linux-x64
 
   semver:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     # `chore check:semver`: this tree's public API against its baseline,
     # refusing a break the version in Cargo.toml does not declare. See
     # scripts/check-semver.sh for which baseline, and why.
     name: semver (public API against its baseline)
-    if: github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full'
     needs: [changes, semver-gate]
     runs-on: ${{ needs.semver-gate.outputs.runner }}
     timeout-minutes: 30
@@ -832,6 +838,7 @@ jobs:
         run: chore check:semver
 
   coverage-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     needs: [changes, fixtures]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -844,6 +851,7 @@ jobs:
   # Line coverage of the unit and oracle tiers, failing under a measured
   # floor (chores.yml, task `coverage`).
   coverage:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: coverage (unit and oracle tiers)
     needs: [changes, fixtures, coverage-gate]
     runs-on: ${{ needs.coverage-gate.outputs.runner }}
@@ -931,8 +939,8 @@ jobs:
         run: runner-gate pick linux-x64
 
   ci-ok:
-    name: ci-ok
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
+    name: ci-ok
     needs: [changes-gate, changes, unit-gate, unit, lint-gate, lint, fixtures-gate, fixtures, oracle-gate, oracle, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, coverage-gate, coverage, guest-write-study-gate, guest-write-study, crc128-native, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     steps:
