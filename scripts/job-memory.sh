@@ -3,9 +3,10 @@
 #
 # Every CI job has 4 GiB, guest included: QEMU, its virtiofsd, the build and
 # the tests together. The Ryzen runners are pods whose cgroup is capped at
-# exactly that, so the job's own cgroup is the measurement. `start`, as a
-# job's first step, leaves a sampler behind; `report`, as its last (with
-# `if: always()`), stops it and prints one block:
+# exactly that, so the job's own cgroup is the measurement. `start`, right
+# after the job's `actions/checkout` (the step that provides this script),
+# leaves a sampler behind; `report`, as its last step (with `if: always()`),
+# stops it and prints one block:
 #
 #   memory: limit 4096 MiB; held at most 2104 MiB (anon 1980, shmem 12, kernel 112), sampled every 2 s
 #   memory: cgroup peak 4096 MiB including reclaimable page cache; 0 OOM kills, 3 times at the limit
@@ -109,8 +110,15 @@ report)
     at_max="$(awk '$1 == "max" { print $2 }' "$dir/memory.events" 2>/dev/null)"
     case "$max" in max | '') shown_max="none" ;; *) shown_max="$(($max / 1048576)) MiB" ;; esac
     case "$peak" in '' | *[!0-9]*) shown_peak="unknown" ;; *) shown_peak="$(($peak / 1048576)) MiB" ;; esac
-    echo "memory: cgroup limit $shown_max; held at most $(mib "$total") MiB (anon $(mib "$anon"), shmem $(mib "$shmem"), kernel $(mib "$kernel")), sampled every ${interval} s"
-    echo "memory: cgroup peak $shown_peak including reclaimable page cache; ${oom_kills:-0} OOM kills, ${at_max:-0} times at the limit"
+    held_line="memory: cgroup limit $shown_max; held at most $(mib "$total") MiB (anon $(mib "$anon"), shmem $(mib "$shmem"), kernel $(mib "$kernel")), sampled every ${interval} s"
+    peak_line="memory: cgroup peak $shown_peak including reclaimable page cache; ${oom_kills:-0} OOM kills, ${at_max:-0} times at the limit"
+    echo "$held_line"
+    echo "$peak_line"
+    # The run's summary page carries the same two lines, so the peak is read
+    # there without opening the job.
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+        printf '### Memory the job held\n\n```\n%s\n%s\n```\n' "$held_line" "$peak_line" >>"$GITHUB_STEP_SUMMARY"
+    fi
     status=0
     if [ "${oom_kills:-0}" -gt 0 ]; then
         echo "memory: a process in this job was killed for want of memory" >&2
