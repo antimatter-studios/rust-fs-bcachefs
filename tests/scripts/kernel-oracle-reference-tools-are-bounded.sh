@@ -93,8 +93,7 @@ if [ -n "$judge" ]; then
             stopped=1
         elif [ "$KO_DOCKER" = split-listing ]; then
             printf 'ORACLE L %s %s 0\n' "$image" "$tree" >>"$log"
-            printf 'ORACLE D %s\n' "$(printf 'u64s 6 type stand-in key' | base64 -w 0)" >>"$log"
-            printf 'ORACLE D %s\n' "$(printf 'stand-in_pass... done (0 seconds)' | base64 -w 0)" >>"$log"
+            printf 'ORACLE D %s\n' "$(printf 'u64s 6 type stand-in key\nstand-in_pass... done (0 seconds)\n' | base64 -w 0)" >>"$log"
             echo "ORACLE L end" >>"$log"
         else
             printf 'ORACLE L %s %s 0\nORACLE D bGlzdGluZw==\nORACLE L end\n' "$image" "$tree" >>"$log"

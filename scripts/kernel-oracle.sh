@@ -93,12 +93,7 @@ list_btree() {
             index($0, start) { copying=1; next }
             /ORACLE L end/ { copying=0 }
             copying { sub(/^.*ORACLE D /, ""); sub(/\r$/, ""); print }
-        ' "$work/judge.log" | while IFS= read -r encoded; do
-            # Each stream is its own record: decode it apart, or the keys
-            # (stdout) and the progress (stderr) join into one line.
-            printf '%s' "$encoded" | base64 -d
-            echo
-        done >"$OUT/$image.$tree.txt" ;;
+        ' "$work/judge.log" | base64 -d >"$OUT/$image.$tree.txt" ;;
     esac
 }
 

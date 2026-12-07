@@ -80,8 +80,8 @@ if grep -qw oracle=judge /proc/cmdline; then
         timeout -s KILL "$limit" bcachefs list -b "$tree" "$device" \
             >/tmp/list.out 2>/tmp/list.err || status=$?
         say "L $name $tree $status"
-        base64 /tmp/list.out | sed 's/^/ORACLE D /' >&3
-        base64 /tmp/list.err | sed 's/^/ORACLE D /' >&3
+        cat /tmp/list.out /tmp/list.err >/tmp/list.both
+        base64 /tmp/list.both | sed 's/^/ORACLE D /' >&3
         say "L end"
         case "$status" in 124|137) stopped=1 ;; esac
     done
