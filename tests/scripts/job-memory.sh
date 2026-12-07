@@ -25,7 +25,11 @@ set -uo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 fails=0
-ok()   { echo "ok $*"; }
+checks=0
+# QUIET WHEN GREEN, like the tier it runs in: one line, and the per-check
+# detail under VERBOSE=1 or `chore test:scripts -- --verbose`. A failure
+# always prints, so a red run says which check refused.
+ok()   { checks=$(( checks + 1 )); if [ -n "${VERBOSE:-}" ]; then echo "ok $*"; fi; return 0; }
 fail() { echo "not ok $*" >&2; fails=$(( fails + 1 )); }
 
 mkdir -p "$REPO/tmp"
@@ -128,11 +132,16 @@ if command -v setsid >/dev/null 2>&1; then
     jm start >/dev/null
     pid="$(cat "$sandbox/state.pid")"
     jm report >/dev/null
-    sleep 0.3
+    # A killed process answers kill -0 until its parent reaps it, and under
+    # load that is not instant: give it three seconds before saying it lives.
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.2
+    done
     if kill -0 "$pid" 2>/dev/null; then fail "the sampler $pid outlived the report"; else ok "the report stops the sampler"; fi
     unset JOB_MEMORY_CGROUP
 else
-    echo "ok the sampler half needs setsid, which this host does not ship (macOS); the workflow half runs below"
+    echo "skip the sampler half: this host has no setsid (macOS), so the workflow half runs alone"
 fi
 
 # No cgroup v2 figures: unknown, not over.
@@ -316,4 +325,9 @@ else
     fail "a job that carries the pair is accepted"
 fi
 
-[ "$fails" -eq 0 ] || { echo "$fails failed" >&2; exit 1; }
+if [ "$fails" -eq 0 ]; then
+    echo "ok $checks checks: the sampler's arithmetic and every job's pair"
+    exit 0
+fi
+echo "$fails failed" >&2
+exit 1
