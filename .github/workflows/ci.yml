@@ -7,7 +7,7 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   # The merge queue's run on main plus the queued pull requests: the run
   # that decides whether they land.
   merge_group:

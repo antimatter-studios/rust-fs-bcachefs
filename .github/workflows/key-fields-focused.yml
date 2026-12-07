@@ -3,7 +3,7 @@ name: key fields focused
 # One bounded route for #226; this does not replace any full CI gate.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - .github/workflows/key-fields-focused.yml
       - scripts/guest-key-fields-focused.sh
