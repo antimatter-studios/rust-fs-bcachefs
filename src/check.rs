@@ -1082,10 +1082,22 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
     // (aged.img's bucket 17:41). The need_discard btree then holds its set
     // key, or a whiteout saying the discard is done; any other key there is
     // a problem, and a whiteout never stands for a bucket still waiting. A
-    // set or a whiteout where no bucket waits is what the reference leaves,
-    // so they are not judged there. On one device only, as the lru: where
-    // another device's keys sit is unobserved.
+    // set key whose bucket's alloc key does not name need_discard at all is
+    // a problem too (a stray key one sequence number off is what the
+    // reference calls "incorrectly set" and fixes); one whose bucket still
+    // names it, flag cleared, is left alone. A whiteout where no bucket
+    // waits is what the reference leaves, so it is not judged. On one
+    // device only, as the lru: where another device's keys sit is
+    // unobserved.
     if judge_alloc && trees.contains_key(&btree_id::ALLOC) && sb.nr_devices == 1 {
+        let named: BTreeSet<(u64, u64)> = trees
+            .get(&btree_id::ALLOC)
+            .into_iter()
+            .flatten()
+            .filter(|k| k.key_type == key_type::ALLOC_V4 && k.pos.inode == u64::from(sb.dev_idx))
+            .filter(|k| k.value.get(ALLOC_DATA_TYPE) == Some(&DATA_NEED_DISCARD))
+            .filter_map(|k| Some((le64(k.value.get(48..56)?, 0), k.pos.offset)))
+            .collect();
         let want: BTreeSet<(u64, u64)> = trees
             .get(&btree_id::ALLOC)
             .into_iter()
@@ -1110,6 +1122,14 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
             r.add(
                 "missing_need_discard_entry",
                 format!("bucket {bucket}: waiting for discard and no need_discard key at {seq}:{bucket}"),
+            );
+        }
+        for &(seq, bucket) in have.difference(&named) {
+            r.add(
+                "incorrect_need_discard_entry",
+                format!(
+                    "need_discard key {seq}:{bucket}: bucket {bucket}'s alloc key gives it no key there"
+                ),
             );
         }
         for k in trees.get(&NEED_DISCARD).into_iter().flatten() {

@@ -122,9 +122,3 @@ ours-only	key-inode	check:backpointer_to_missing_ptr	#604: The reference checker
 ours-only	key-value	check:accounting_underflow	#701: this crate reports an accounting underflow after a changed accounting value the reference accepts
 ref-only	key-snapshot	check_allocations...accounting mismatch for snapshot id=# btree=dirents:	#701: the checker misses a per-snapshot dirents count after a dirent moves between snapshots
 ours-only	node	check:inode_i_sectors_wrong	#701: this crate reports a wrong inode sector total on a re-stamped node the reference accepts
-# #811: the reference reports a need_discard freespace key at a position no
-# bucket's need_discard state gives, which this crate judges clean. Found on
-# release differential-fixtures-1 (run of #795) by seeds 1659459 and 1659464.
-ref-only	key-offset	check_alloc_info...u#s # type alloc_v# pos_min len # ver # :	#811: the checker misses a need_discard freespace key at a position no bucket waits at
-ref-only	key-offset	check_alloc_info...u#s # type alloc_v# # len # ver # :	#811: the checker misses a need_discard freespace key at a position no bucket waits at
-ref-only	key-inode	check_alloc_info...u#s # type alloc_v# # len # ver # :	#811: the checker misses a need_discard freespace key at a position no bucket waits at
