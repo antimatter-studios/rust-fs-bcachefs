@@ -379,6 +379,16 @@ def triggers(doc):
     return doc.get("on", doc.get(True)) or {}
 
 
+# The install step leads with its Windows guard: chore publishes no Windows
+# build, and the action fails there rather than silently doing nothing. That
+# guard does not change when this job's step runs on Linux, which is the
+# condition this test is about.
+def without_windows_guard(condition):
+    rest = condition.removeprefix("runner.os != 'Windows' && ").strip()
+    if rest.startswith("(") and rest.endswith(")"):
+        rest = rest[1:-1]
+    return rest
+
 ci = workflow("ci.yml")
 job = ci["jobs"]["fixtures"]
 steps = job["steps"]
@@ -390,7 +400,7 @@ names = [s.get("name", s.get("uses", "")) for s in steps]
 for wanted in ["chore fixtures", "Pack the fixtures, keeping their holes",
                "KVM, QEMU and Vagrant", "Install chore", "chore siblings", "Install Rust", "Cache the Vagrant box"]:
     match = [s for s in steps if s.get("name") == wanted]
-    check(len(match) == 1 and match[0].get("if") == "steps.source.outputs.kept != 'true'",
+    check(len(match) == 1 and without_windows_guard(match[0].get("if", "")) == "steps.source.outputs.kept != 'true'",
           f"{wanted} does not run exactly when no build is kept")
 fetch = [s for s in steps if "kept-fixtures.sh fetch" in s.get("run", "")]
 check(len(fetch) == 1 and fetch[0].get("if") == "steps.source.outputs.kept == 'true'", "the kept build is not fetched when kept")
