@@ -98,7 +98,7 @@ jobs:
           vm=../fs-linux-test-harness/scripts/vm.sh
           share="$("$vm" share)"
           bash ../rust-fs-core/scripts/stage-siblings.sh "$share" rust-fs-core -- \
-            "$vm" run 'cd /repo && bash scripts/guest-key-fields-focused.sh'
+            "$vm" guest-test key-fields-focused
       - name: Keep the focused log
         if: always()
         uses: actions/upload-artifact@v4

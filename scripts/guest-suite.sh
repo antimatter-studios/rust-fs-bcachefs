@@ -18,6 +18,13 @@ set -euo pipefail
 [ "${FLTH_GUEST:-}" = 1 ] ||
     { echo "guest-suite.sh runs INSIDE the harness VM ('chore test:vm')." >&2; exit 1; }
 export FLTH_GUEST=1
+# ONE FOCUSED TIER, as a shared guest-test run: the workflow runs it with
+# `vm.sh guest-test key-fields-focused`, so the harness owns the tree copy
+# and rust-fs-core's guest-rust-run accepts the caller.
+if [ "${1:-}" = key-fields-focused ]; then
+    shift
+    exec bash "$(dirname "$0")/guest-key-fields-focused.sh" "$@"
+fi
 export CARGO_PROFILE_TEST_DEBUG=0
 export CARGO_BUILD_JOBS=2
 
