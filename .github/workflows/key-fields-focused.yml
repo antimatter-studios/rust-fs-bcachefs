@@ -9,6 +9,10 @@ on:
       - scripts/guest-key-fields-focused.sh
       - tests/scripts/key-fields-focused-uses-kept-assets.sh
   workflow_dispatch:
+    inputs:
+      memory:
+        description: Guest memory for this run (the sweep names 768M, 1024M, 1536M)
+        default: 1536M
 
 permissions:
   contents: read
@@ -17,9 +21,15 @@ env:
   CI_APT_WRAPPER: sudo
   CHORE_VERSION: "0.11.0"
   CARGO_BUILD_JOBS: "2"
-  # Retain serial test execution while sizing the guest to fit the 3072 MiB
-  # harness CI budget, including the 384 MiB QEMU overhead.
-  FLTH_SHARED_MEMORY: 2560M
+  # MEASURED SWEEP 2026-12-07 (this workflow's `memory` input): 1536, 1408
+  # and 1280 pass; 1152, 1088 and 1024 OOM-kill rustc/cc1 in the build, and
+  # 768 loses the guest. The guest's peak is 1143-1201 MiB, of which Cached
+  # is 650-728 MiB and AnonPages about 23 MiB: most of the peak is
+  # reclaimable page cache, and the build's compilers (rustc + cc1, ~500 MiB
+  # anonymous) are the real need. 1408 leaves 10% over the highest peak, so
+  # the pod needs 1408 + 384 of QEMU overhead + the 1024 MiB cgroup reserve
+  # = 2816, where 2560 needed 3968 against the pod's own 3910.
+  FLTH_SHARED_MEMORY: "${{ inputs.memory || '1408M' }}"
   FLTH_SHARED_CPUS: "4"
   KEPT_TAG: differential-fixtures-1
   KEPT_TARBALL: 6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7
@@ -93,11 +103,11 @@ jobs:
           vm=../fs-linux-test-harness/scripts/vm.sh
           share="$("$vm" share)"
           bash ../rust-fs-core/scripts/stage-siblings.sh "$share" rust-fs-core -- \
-            "$vm" run 'cd /repo && bash scripts/guest-key-fields-focused.sh'
+            "$vm" guest-test key-fields-focused
       - name: Keep the focused log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: key-fields-focused
-          path: tmp/logs/key-fields-focused.log
+          path: .vm-share/logs/key-fields-focused.log
           if-no-files-found: error

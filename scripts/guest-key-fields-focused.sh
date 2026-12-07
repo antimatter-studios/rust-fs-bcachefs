@@ -7,16 +7,32 @@ set -euo pipefail
     exit 1
 }
 cd /repo
+# The log is kept whatever ends the run, an OOM kill of the build included.
+copy_log() { mkdir -p /share/logs && cp -f tmp/logs/key-fields-focused.log /share/logs/ 2>/dev/null || true; }
+trap copy_log EXIT
 # One rustc and one test at a time. The guest is capped at 2560 MiB,
 # and its disk writes reach the host through QEMU's page cache, inside
 # the job's 4 GiB: with two tests copying fixture images at once, run
 # 46535475136 lost its runner 13 minutes in, with no log.
 export CARGO_BUILD_JOBS=1
-FS_CORE_CALLER=/repo exec bash /share/siblings/rust-fs-core/scripts/guest-rust-run.sh \
+# WHERE THE GUEST'S MEMORY GOES: memory.peak per phase, plus the anonymous,
+# file-cache and shmem parts at each phase's end. A peak made of Cached is
+# reclaimable; one made of AnonPages is not.
+mem() { grep -E "^(AnonPages|Cached|Shmem):" /proc/meminfo; }
+peak() { cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo unknown; }
+reset_peak() { echo 0 > /sys/fs/cgroup/memory.peak 2>/dev/null || true; }
+echo "kf-memory: base peak=$(peak)" >&2
+mem >&2
+reset_peak
+FS_CORE_CALLER=/repo bash /share/siblings/rust-fs-core/scripts/guest-rust-run.sh \
     fs-bcachefs /share rust-fs-core -- bash -c '
         set -euo pipefail
         nice -n 10 cargo test --locked --features write \
             --test main --test write_oracle --no-run --quiet
+        echo "kf-memory: compile peak:" >&2
+        cat /sys/fs/cgroup/memory.peak 2>/dev/null >&2 || true
+        grep -E "^(AnonPages|Cached|Shmem):" /proc/meminfo >&2
+        echo 0 > /sys/fs/cgroup/memory.peak 2>/dev/null || true
         bash /share/siblings/rust-fs-core/scripts/tier.sh --refuse-ignored \
             test:key-fields-focused key-fields-focused 160 16000 -- bash -c '\''
                 set -euo pipefail
@@ -37,4 +53,9 @@ counts = re.findall(r"test result: ok\. (\d+) passed; 0 failed; 0 ignored;", tex
 assert counts == ["31", "1", "1", "1"], counts
 print("key-fields-focused: 34 passed, 0 failed, 0 ignored")
 '\''
+        mkdir -p /share/logs && cp -f tmp/logs/key-fields-focused.log /share/logs/ || true
     '
+status=$?
+echo "kf-memory: end peak=$(peak)" >&2
+mem >&2
+exit "$status"
