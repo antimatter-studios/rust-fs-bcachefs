@@ -50,6 +50,7 @@ counts = re.findall(r"test result: ok\. (\d+) passed; 0 failed; 0 ignored;", tex
 assert counts == ["31", "1", "1", "1"], counts
 print("key-fields-focused: 34 passed, 0 failed, 0 ignored")
 '\''
+        mkdir -p /share/logs && cp -f tmp/logs/key-fields-focused.log /share/logs/ || true
     '
 status=$?
 echo "kf-memory: end peak=$(peak)" >&2

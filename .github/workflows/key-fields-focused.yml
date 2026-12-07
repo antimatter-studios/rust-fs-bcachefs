@@ -9,6 +9,10 @@ on:
       - scripts/guest-key-fields-focused.sh
       - tests/scripts/key-fields-focused-uses-kept-assets.sh
   workflow_dispatch:
+    inputs:
+      memory:
+        description: Guest memory for this run (the sweep names 768M, 1024M, 1536M)
+        default: 1536M
 
 permissions:
   contents: read
@@ -24,7 +28,7 @@ env:
   # the highest peak. The harness POD is 4096 MiB: 1536 + 384 of QEMU
   # overhead + the 1024 MiB cgroup reserve is 2944, which leaves the pod room
   # the 2560 MiB request did not (3968 against 3910 available).
-  FLTH_SHARED_MEMORY: 1536M
+  FLTH_SHARED_MEMORY: "${{ inputs.memory || '1536M' }}"
   FLTH_SHARED_CPUS: "4"
   KEPT_TAG: differential-fixtures-1
   KEPT_TARBALL: 6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7
@@ -104,5 +108,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: key-fields-focused
-          path: tmp/logs/key-fields-focused.log
+          path: .vm-share/logs/key-fields-focused.log
           if-no-files-found: error
