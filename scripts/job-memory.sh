@@ -94,7 +94,16 @@ report)
     limit_mib="${2:-}"
     dir="$(cgroup_dir)"
     if [ -s "$state.pid" ]; then
-        kill "$(cat "$state.pid")" 2>/dev/null || true
+        sampler="$(cat "$state.pid")"
+        kill "$sampler" 2>/dev/null || true
+        # bash acts on a signal only between commands, so a sampler inside its
+        # `sleep` answers kill -0 for the rest of the interval. Wait for it
+        # here, so `report` returns with nothing of the job's still running.
+        for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
+            kill -0 "$sampler" 2>/dev/null || break
+            sleep 0.2
+        done
+        rm -f "$state.pid"
     fi
     if [ ! -r "$dir/memory.stat" ]; then
         echo "memory: no cgroup v2 memory figures at $dir; the job's memory is unknown"
