@@ -425,7 +425,7 @@ check(gate.get("with", {}).get("fresh_fixtures") is True, "a release does not bu
 
 nightly = workflow("fixtures-fresh.yml")
 check("schedule" in triggers(nightly), "the fresh build has no schedule")
-check(nightly["jobs"]["ci"]["with"]["fresh_fixtures"] is True, "the nightly does not build fresh")
+check(nightly["jobs"]["gate"]["with"]["fresh_fixtures"] is True, "the nightly does not build fresh")
 compare_steps = nightly["jobs"]["compare"]["steps"]
 check(any("fixtures-compare.py" in s.get("run", "") and s.get("if") == "steps.source.outputs.kept == 'true'" for s in compare_steps),
       "the nightly does not compare with the kept build")
