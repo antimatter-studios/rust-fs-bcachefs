@@ -60,8 +60,8 @@ jobs:
   # the fixtures built by the reference tools inside the
   # fs-linux-test-harness VM, so the release gate and the branch gate are
   # graded by the same oracle.
-  gate:
-    name: branch gate
+  ci:
+    name: branch CI
     uses: ./.github/workflows/ci.yml
     # A release is judged over fixtures built now, not over a kept build.
     with:
@@ -90,7 +90,7 @@ jobs:
   #       --signer-workflow antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml
   cli:
     name: the tools
-    needs: [verify-tag, gate, publish]
+    needs: [verify-tag, ci, publish]
     permissions:
       contents: write
       id-token: write
@@ -101,7 +101,7 @@ jobs:
       toolchain: 1.95.0
 
   publish-gate:
-    needs: [verify-tag, gate]
+    needs: [verify-tag, ci]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -112,7 +112,7 @@ jobs:
 
   publish:
     name: publish to crates.io
-    needs: [verify-tag, gate, publish-gate]
+    needs: [verify-tag, ci, publish-gate]
     runs-on: ${{ needs.publish-gate.outputs.runner }}
     environment: release
     # The only job with any write grant, because it is the only one that
