@@ -431,7 +431,7 @@ check(not any(s.get("id") == "k" for s in changes["steps"]),
       "the changes job asks the fixture key again: a key change is a code change, so the path answer already runs everything")
 check(changes["steps"][0].get("with", {}).get("fetch-depth") == 0, "the changes job lacks the base commit")
 
-gate = workflow("release.yml")["jobs"]["gate"]
+gate = workflow("release.yml")["jobs"]["ci"]
 check(gate.get("with", {}).get("fresh_fixtures") is True, "a release does not build its fixtures fresh")
 
 nightly = workflow("fixtures-fresh.yml")
