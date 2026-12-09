@@ -32,7 +32,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 # The pinned release of the reference tools. Bump deliberately: the
 # fixtures record which version made them.
-REF_VERSION=1.39.7
+REF_VERSION="$(cat /repo/scripts/oracle/bcachefs.pin)"
 # What the build marker records: the version and the build options.
 REF_BUILD="$REF_VERSION fuse"
 ROOT=/srv/ref-trixie
@@ -41,12 +41,24 @@ apt-get update -qq
 # build-essential: the in-guest suite (`chore test:vm`, scripts/guest-suite.sh)
 # compiles this crate in the guest itself, and its build scripts need a C
 # linker; the reference tools are built in the chroot and need none of this.
-apt-get install -y -qq debootstrap jq xxd coreutils fuse3 build-essential >/dev/null
+apt-get update -qq
+# build-essential: the in-guest suite (`chore test:vm`, scripts/guest-suite.sh)
+# compiles this crate in the guest itself, and its build scripts need a C
+# linker. NOTHING HERE BUILDS THE REFERENCE TOOLS: they arrive as the chroot
+# tar below, compiled once in a container (scripts/oracle/Dockerfile.bcachefs).
+apt-get install -y -qq jq xxd coreutils fuse3 build-essential >/dev/null
 
-if [ ! -f "$ROOT/.bootstrapped" ]; then
+if [ "$(cat "$ROOT/.ref-version" 2>/dev/null || true)" != "$REF_BUILD" ]; then
+    oracle_tar="${FLTH_ORACLE_TAR:-/repo/.oracle/bcachefs-$REF_VERSION.tar}"
+    [ -f "$oracle_tar" ] || {
+        echo "vm-setup: $oracle_tar is not there. Build it once with" >&2
+        echo "          scripts/oracle/build.sh, or pass FLTH_ORACLE_TAR." >&2
+        exit 1
+    }
     rm -rf "$ROOT"
-    debootstrap --variant=minbase trixie "$ROOT" http://deb.debian.org/debian >/dev/null
-    touch "$ROOT/.bootstrapped"
+    mkdir -p "$ROOT"
+    tar -xf "$oracle_tar" -C "$ROOT"
+    echo "$REF_BUILD" > "$ROOT/.ref-version"
 fi
 
 mount_into_chroot() {

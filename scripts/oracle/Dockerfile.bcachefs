@@ -1,0 +1,62 @@
+# The bcachefs reference tools, built once in a container instead of in the
+# guest.
+#
+# The guest is Debian 12 and the tool is built against Debian 13, so the tool's
+# own install notes' chroot is still what it runs from: this packages that
+# chroot, without the compiler, the source tree or the build logs.
+#
+#   docker build -f scripts/oracle/Dockerfile.bcachefs -o type=tar -o dest=out.tar .
+#
+# What it removes from the guest, measured: rustc+cargo 1,401 MB,
+# build-essential 460 MB, clang+libclang+bindgen 345 MB, valgrind 187 MB. What
+# the guest still installs is the runtime chroot, and that is what the guest
+# used to debootstrap and then ruin with a compiler.
+
+ARG REF_VERSION=1.39.7
+
+# ---------------------------------------------------------------- build
+FROM debian:trixie AS build
+ENV DEBIAN_FRONTEND=noninteractive
+ARG REF_VERSION
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+        build-essential pkg-config ca-certificates curl git \
+        libaio-dev libblkid-dev libkeyutils-dev liblz4-dev libsodium-dev \
+        libunwind-dev liburcu-dev libzstd-dev uuid-dev zlib1g-dev \
+        libudev-dev udev systemd-dev libclang-dev clang valgrind rustc cargo \
+        bindgen python3 libfuse3-dev fuse3 attr >/dev/null \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /build
+# A failed build reports its status, never its log: a compiler diagnostic quotes
+# the source line it complains about, and the clean-room rule is never to read it
+# (#153, docs/clean-room.md).
+# JOBS IS BOUNDED, not $(nproc). A build container sees every core of the
+# host it runs on, and the tool's build is not made for a hundred jobs at
+# once: the same limit everywhere, so CI and a workstation link the same way.
+ARG JOBS=4
+RUN set -eu; \
+    curl -fsSL -o tools.tar.gz \
+        "https://github.com/koverstreet/bcachefs-tools/archive/refs/tags/v${REF_VERSION}.tar.gz"; \
+    tar -xzf tools.tar.gz; \
+    cd "bcachefs-tools-${REF_VERSION}"; \
+    if ! BCACHEFS_FUSE=1 make -j"$JOBS" bcachefs >/build/make.log 2>&1; then \
+        echo "the reference tools did not build; its log stays in /build/make.log" >&2; \
+        exit 1; \
+    fi; \
+    install -D -m 0755 bcachefs /out/usr/local/sbin/bcachefs
+
+# ---------------------------------------------------------------- runtime
+# The chroot the guest runs the tool from: the same distribution as the build,
+# the runtime libraries only, and the binary. No compiler, no source, no logs.
+FROM debian:trixie-slim
+ENV DEBIAN_FRONTEND=noninteractive
+ARG REF_VERSION
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+        libaio1t64 libblkid1 libkeyutils1 liblz4-1 libsodium23 libudev1 \
+        libunwind8 liburcu8 libzstd1 libfuse3-4 fuse3 uuid-runtime zlib1g attr \
+        >/dev/null \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/usr/local/sbin/bcachefs /usr/local/sbin/bcachefs
+# The image must be able to run what it ships: a wrong library is found here,
+# where it is cheap, and not on the first guest that boots it.
+RUN bcachefs version
+LABEL ref.version="${REF_VERSION}"

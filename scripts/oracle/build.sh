@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# build.sh — compile the reference tool once, in a container, and export the
+# chroot the guest runs it from.
+#
+#   scripts/oracle/build.sh            # build if the tar is not there
+#   scripts/oracle/build.sh --force    # rebuild
+#
+# THE SAME COMMAND IN CI AND ON A WORKSTATION. This is the only place the
+# reference tools are compiled; the guest only unpacks the tar it writes
+# (scripts/vm-setup.sh). `docker` is all it needs, and both have it.
+set -euo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+PIN="$(cat "$REPO/scripts/oracle/bcachefs.pin")"
+OUT="${FLTH_ORACLE_DIR:-$REPO/.oracle}"
+TAR="$OUT/bcachefs-$PIN.tar"
+
+if [ -f "$TAR" ] && [ "${1:-}" != --force ]; then
+    echo "oracle: $TAR is already built (--force rebuilds it)"
+    exit 0
+fi
+
+mkdir -p "$OUT"
+docker build --build-arg "REF_VERSION=$PIN" \
+    -t "bcachefs-oracle:$PIN" \
+    -f "$REPO/scripts/oracle/Dockerfile.bcachefs" "$REPO"
+
+# Exported, not saved: the guest unpacks the rootfs and chroots into it, and a
+# saved image would need a runtime to unpack it again.
+name="bcachefs-oracle-export-$$"
+docker create --name "$name" "bcachefs-oracle:$PIN" >/dev/null
+trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+docker export "$name" > "$TAR.partial"
+mv -f "$TAR.partial" "$TAR"
+docker rm -f "$name" >/dev/null
+trap - EXIT
+echo "oracle: $TAR ($(du -h "$TAR" | cut -f1))"
