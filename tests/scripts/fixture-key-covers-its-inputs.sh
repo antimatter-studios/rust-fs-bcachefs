@@ -56,7 +56,7 @@ def run(*args, cwd=None, env=None):
 
 # The file's own scripts, as its code runs them. Comments are not references,
 # and $harness/scripts/ is the harness, whose ref the key holds.
-SCRIPT = re.compile(r'(?:\$here|\$\{here\}|\$REPO|/repo)/(scripts/[\w.-]+)')
+SCRIPT = re.compile(r'(?:\$here|\$\{here\}|\$REPO|/repo)/(scripts/[\w./-]+)')
 
 
 def script_closure(root, roots):
@@ -101,6 +101,16 @@ def source_closure(root):
     return seen
 
 
+def before_scripts(root, task):
+    """The `before:` commands a task runs first, as script paths."""
+    data = yaml.safe_load((root / "chores.yml").read_text())
+    task = data["tasks"].get(task) or {}
+    found = []
+    for command in task.get("before") or []:
+        found.extend(re.findall(r"(scripts/[\w./-]+)", command))
+    return found
+
+
 def harness_setup(root):
     return re.findall(r'^script = "(scripts/[\w.-]+)"', (root / "fs-linux-test-harness.toml").read_text(), re.M)
 
@@ -108,7 +118,8 @@ def harness_setup(root):
 def required(root):
     """Each input, with the reason it is one."""
     needed = {}
-    for name in sorted(script_closure(root, ["scripts/build-fixtures.sh"])):
+    roots = ["scripts/build-fixtures.sh"] + before_scripts(root, "fixtures")
+    for name in sorted(script_closure(root, roots)):
         needed[name] = "the fixture build runs it"
     for name in harness_setup(root):
         needed[name] = "the harness's [setup] builds the reference tools with it"

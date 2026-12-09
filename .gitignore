@@ -47,3 +47,4 @@ tmp/
 # version (README, "Building"). Never committed: the manifest names a
 # published version only.
 /.cargo/config.toml
+.oracle/

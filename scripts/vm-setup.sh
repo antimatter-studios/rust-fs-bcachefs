@@ -30,9 +30,12 @@
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
+# THE REPOSITORY'S OWN PATH IN THE GUEST, where the harness mounts this
+# checkout. The pin is read from it, so there is one declaration of it.
+REPO=/repo
 # The pinned release of the reference tools. Bump deliberately: the
 # fixtures record which version made them.
-REF_VERSION=1.39.7
+REF_VERSION="$(cat "$REPO/scripts/oracle/bcachefs.pin")"
 # What the build marker records: the version and the build options.
 REF_BUILD="$REF_VERSION fuse"
 ROOT=/srv/ref-trixie
@@ -40,50 +43,20 @@ ROOT=/srv/ref-trixie
 apt-get update -qq
 # build-essential: the in-guest suite (`chore test:vm`, scripts/guest-suite.sh)
 # compiles this crate in the guest itself, and its build scripts need a C
-# linker; the reference tools are built in the chroot and need none of this.
-apt-get install -y -qq debootstrap jq xxd coreutils fuse3 build-essential >/dev/null
-
-if [ ! -f "$ROOT/.bootstrapped" ]; then
-    rm -rf "$ROOT"
-    debootstrap --variant=minbase trixie "$ROOT" http://deb.debian.org/debian >/dev/null
-    touch "$ROOT/.bootstrapped"
-fi
-
-mount_into_chroot() {
-    for d in proc sys dev; do
-        mountpoint -q "$ROOT/$d" || mount --rbind "/$d" "$ROOT/$d"
-    done
-}
-mount_into_chroot
-cp /etc/resolv.conf "$ROOT/etc/resolv.conf"
+# linker. NOTHING HERE BUILDS THE REFERENCE TOOLS: they arrive as the chroot
+# tar below, compiled once in a container (scripts/oracle/Dockerfile.bcachefs).
+apt-get install -y -qq jq xxd coreutils fuse3 build-essential >/dev/null
 
 if [ "$(cat "$ROOT/.ref-version" 2>/dev/null || true)" != "$REF_BUILD" ]; then
-    chroot "$ROOT" apt-get update -qq
-    chroot "$ROOT" apt-get install -y -qq --no-install-recommends \
-        build-essential pkg-config ca-certificates curl git \
-        libaio-dev libblkid-dev libkeyutils-dev liblz4-dev libsodium-dev \
-        libunwind-dev liburcu-dev libzstd-dev uuid-dev zlib1g-dev \
-        libudev-dev udev systemd-dev libclang-dev clang valgrind rustc cargo bindgen \
-        python3 libfuse3-dev fuse3 attr >/dev/null
-    chroot "$ROOT" bash -euc "
-        rm -rf /build && mkdir -p /build && cd /build
-        curl -fsSL -o tools.tar.gz https://github.com/koverstreet/bcachefs-tools/archive/refs/tags/v$REF_VERSION.tar.gz
-        tar -xzf tools.tar.gz
-        cd bcachefs-tools-$REF_VERSION
-        # A failed build reports its status, never its log: a compiler
-        # diagnostic quotes the source line it complains about, and the
-        # clean-room rule is never to read it (#153, docs/clean-room.md).
-        BCACHEFS_FUSE=1 make -j\$(nproc) bcachefs >/build/make.log 2>&1 || {
-            echo \"vm-setup: the reference tools did not build (make exited \$?); the log stays in the guest's chroot, unprinted\" >&2
-            exit 1
-        }
-        install -m 0755 bcachefs /usr/local/sbin/bcachefs
-        # The binary is all the oracle needs. The unpacked source tree goes
-        # at once, so nobody working in this guest (where this crate is also
-        # built and tested, scripts/guest-suite.sh) can open it by accident:
-        # the clean-room rule is never to read it (docs/clean-room.md).
-        cd / && rm -rf /build
-    "
+    oracle_tar="${FLTH_ORACLE_TAR:-/repo/.oracle/bcachefs-$REF_VERSION.tar}"
+    [ -f "$oracle_tar" ] || {
+        echo "vm-setup: $oracle_tar is not there. Build it once with" >&2
+        echo "          scripts/oracle/build.sh, or pass FLTH_ORACLE_TAR." >&2
+        exit 1
+    }
+    rm -rf "$ROOT"
+    mkdir -p "$ROOT"
+    tar -xf "$oracle_tar" -C "$ROOT"
     echo "$REF_BUILD" > "$ROOT/.ref-version"
 fi
 

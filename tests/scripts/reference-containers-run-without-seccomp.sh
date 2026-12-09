@@ -21,9 +21,10 @@ fail() { echo "FAIL  $*" >&2; fails=$((fails + 1)); }
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/reference-seccomp.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/bin" "$tmp/repo/scripts" "$tmp/fixtures"
+mkdir -p "$tmp/bin" "$tmp/repo/scripts/oracle" "$tmp/fixtures"
 # A copy: the script clears tmp/differential under the tree it lives in.
 cp "$REPO/scripts/differential-fuzz.sh" "$REPO/scripts/differential-reference-install.sh" "$tmp/repo/scripts/"
+cp "$REPO/scripts/oracle/bcachefs.pin" "$tmp/repo/scripts/oracle/"
 
 # docker as podman answers it: the reference tool fails inside a container
 # that was started under the default seccomp profile.
