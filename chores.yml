@@ -81,10 +81,16 @@ tasks:
     cmds: ['python3 scripts/check-test-images.py']
 
   test:guest-write-study:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: The guest write-study lifecycle regression, as the dispatched CI job runs it
     cmds: ['bash tests/scripts/guest-write-study-cleans-up.sh']
 
   test:guest-smoke:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: The harness guest boots, and this repository's guest tooling answers in it
     # scripts/guest-smoke.sh: the guest boots, and its reference tools, the
     # share, a loop device and a command's exit status answer. NOT the suite:
@@ -175,6 +181,9 @@ tasks:
           done
 
   fixtures:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'Build the .vm-share fixtures and their oracle JSON with the reference tools, in the harness VM'
     timeout: 90m
     on_timeout:
@@ -302,6 +311,9 @@ tasks:
       - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored unit-cli-bin 8'
 
   test:oracle:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'Every fixture read by this crate and compared with the reference tools'' recorded view (needs chore fixtures)'
     cmds:
       # MEASURED 2026-10-07 at this change: 165 lines / 7135 bytes (the
@@ -421,6 +433,9 @@ tasks:
         '
 
   test:vm:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'The unit and oracle tiers compiled and run INSIDE the harness VM (how a Mac runs the Linux tests)'
     # scripts/guest-suite.sh, through the harness's [test] guest_command.
     # LOCAL, AND NOT A CI JOB. CI used to run this in its every full run, and
@@ -710,6 +725,9 @@ tasks:
   # The floor sits a
   # little under that and moves up with the suite.
   coverage:
+    # The oracle tar is built on the host, by scripts/oracle/build.sh,
+    # before the guest that only installs it is booted.
+    before: ['scripts/oracle/build.sh']
     desc: 'Line coverage of the unit and oracle tiers (needs chore fixtures and cargo-llvm-cov): fails under the floor'
     cmds:
       # Raised with the oracle tier's budget (2026-10-07): the same nine new

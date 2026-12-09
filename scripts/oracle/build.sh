@@ -25,6 +25,15 @@ docker build --build-arg "REF_VERSION=$PIN" \
     -t "bcachefs-oracle:$PIN" \
     -f "$REPO/scripts/oracle/Dockerfile.bcachefs" "$REPO"
 
+# THE IMAGE MUST RUN WHAT IT SHIPS, and a wrong library is found here rather
+# than on the first guest that boots it. A RUN in the Dockerfile cannot do
+# this: the runners' default seccomp profile refuses io_getevents, which
+# bcachefs-tools calls at startup, and `docker build` has no flag to lift it.
+# The differential and kernel runs already start their containers with
+# `--security-opt seccomp=unconfined` for exactly this.
+docker run --rm --security-opt seccomp=unconfined \
+    "bcachefs-oracle:$PIN" bcachefs version
+
 # Exported, not saved: the guest unpacks the rootfs and chroots into it, and a
 # saved image would need a runtime to unpack it again.
 name="bcachefs-oracle-export-$$"

@@ -35,7 +35,8 @@ set -euo pipefail
 
 OUT="${1:?usage: kernel-oracle.sh OUT}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-REF_VERSION=1.39.7
+REPO="$here"
+REF_VERSION="$(cat "$REPO/scripts/oracle/bcachefs.pin")"
 work="$here/tmp/kernel-oracle"
 rm -rf "$work"
 mkdir -p "$work/root" "$OUT"

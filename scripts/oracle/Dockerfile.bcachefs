@@ -56,7 +56,11 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
         >/dev/null \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/usr/local/sbin/bcachefs /usr/local/sbin/bcachefs
-# The image must be able to run what it ships: a wrong library is found here,
-# where it is cheap, and not on the first guest that boots it.
-RUN bcachefs version
+# THE IMAGE IS RUN BY scripts/oracle/build.sh, not here. This is the check
+# that the image can run what it ships -- a wrong library is found there,
+# where it is cheap, and not on the first guest that boots it. It is not a
+# RUN because it cannot be: the runners' default seccomp profile refuses
+# io_getevents, which bcachefs-tools calls at startup, and `docker build`
+# has no flag to lift it (the reference containers in the differential and
+# kernel runs already use `--security-opt seccomp=unconfined` for this).
 LABEL ref.version="${REF_VERSION}"

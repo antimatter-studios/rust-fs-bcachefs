@@ -32,13 +32,14 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO="$here"
 cd "$here"
 CASES="${1:-80}"
 FIRST_SEED="${2:-0}"
 # The reference tools' version: the same as scripts/vm-setup.sh's and
 # scripts/kernel-oracle.sh's (tests/scripts/differential-fuzz-classifies.sh
 # holds the three together).
-REF_VERSION=1.39.7
+REF_VERSION="$(cat "$REPO/scripts/oracle/bcachefs.pin")"
 JOBS="${DIFFERENTIAL_JOBS:-1}"
 fixtures="${BCACHEFS_FIXTURES:-$here/.vm-share/fixtures}"
 out="$here/tmp/differential"
