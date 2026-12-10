@@ -12,13 +12,16 @@ use fs_bcachefs::btree::btree_id;
 use fs_bcachefs::salvage::adapter::BcachefsSalvage;
 use fs_bcachefs::volume::Volume;
 use fs_bcachefs::Filesystem;
-use fs_core::layers::conformance::salvage::{self as deep, Damaged, Driver, Evidence};
+use fs_core::layers::conformance::salvage::{
+    self as deep, DamagedSource, Evidence, Overlay, SourceDriver,
+};
 use fs_core::layers::conformance::{self, Expected, Limits};
 use fs_core::layers::file::FileAPI;
 use fs_core::layers::salvage::{DamageKind, Extent};
 use fs_core::layers::volume::OpenVolume;
 use fs_core::{BlockRead, FileDevice};
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -87,29 +90,6 @@ fn every_clean_set_passes_the_healthy_checks() {
     }
 }
 
-/// An image in memory, read-only.
-struct Mem<'a>(&'a [u8]);
-
-impl BlockRead for Mem<'_> {
-    fn read_at(&self, offset: u64, buf: &mut [u8]) -> fs_core::Result<()> {
-        let start = usize::try_from(offset).unwrap_or(usize::MAX);
-        let bytes = start
-            .checked_add(buf.len())
-            .and_then(|end| self.0.get(start..end))
-            .ok_or(fs_core::Error::OutOfBounds {
-                offset,
-                len: buf.len() as u64,
-                size: self.0.len() as u64,
-            })?;
-        buf.copy_from_slice(bytes);
-        Ok(())
-    }
-
-    fn size_bytes(&self) -> u64 {
-        self.0.len() as u64
-    }
-}
-
 /// The device byte of the stored checksum of a bset in a live inodes leaf
 /// that holds inode keys: flipping it fails that bset's checksum and leaves
 /// every key as it was.
@@ -134,9 +114,7 @@ fn inode_bset_checksum(dev: &dyn BlockRead) -> u64 {
 }
 
 /// The live leaf node of btree `id` at the lowest offset, and the node size.
-fn live_leaf(img: &[u8], id: u8) -> (u64, u64) {
-    let mem = Mem(img);
-    let dev: &dyn BlockRead = &mem;
+fn live_leaf(dev: &dyn BlockRead, id: u8) -> (u64, u64) {
     let s = fs_bcachefs::salvage::Salvage::open(dev).unwrap();
     let offset = s
         .live_nodes()
@@ -148,20 +126,13 @@ fn live_leaf(img: &[u8], id: u8) -> (u64, u64) {
     (offset, s.node_context().node_bytes as u64)
 }
 
-struct Bcachefs {
-    healthy: Vec<u8>,
-}
+/// The driver as the conformance set sees it: the healthy image is the
+/// fixture file, and each damaged case an overlay of its damage on it.
+struct Bcachefs;
 
-impl Driver for Bcachefs {
-    type Adapter = BcachefsSalvage;
-    type StrictError = fs_bcachefs::Error;
-
-    fn salvage(&self, source: &dyn BlockRead) -> BcachefsSalvage {
-        BcachefsSalvage::new(source)
-    }
-
+impl Bcachefs {
     /// Open, then list every directory and read every file from the root.
-    fn strict(&self, source: &dyn BlockRead) -> Result<(), fs_bcachefs::Error> {
+    fn read_everything(source: &dyn BlockRead) -> Result<(), fs_bcachefs::Error> {
         let fs = Filesystem::open(source)?;
         let mut stack = vec![fs.root()];
         let mut seen = std::collections::BTreeSet::new();
@@ -180,40 +151,54 @@ impl Driver for Bcachefs {
         }
         Ok(())
     }
+}
 
-    fn healthy(&self) -> Vec<u8> {
-        self.healthy.clone()
+impl SourceDriver for Bcachefs {
+    type Adapter = BcachefsSalvage;
+    type StrictError = fs_bcachefs::Error;
+
+    fn salvage(&self, source: &dyn BlockRead) -> BcachefsSalvage {
+        BcachefsSalvage::new(source)
     }
 
-    fn damaged(&self) -> Vec<Damaged> {
-        let flip = |at: u64| {
-            let mut img = self.healthy.clone();
-            img[at as usize] ^= 0x01;
-            img
+    fn strict(&self, source: Arc<dyn BlockRead>) -> Result<(), fs_bcachefs::Error> {
+        Self::read_everything(source.as_ref())
+    }
+
+    fn healthy(&self) -> Arc<dyn BlockRead> {
+        Arc::new(FileDevice::open(fixture("kernel-reuse.img")).unwrap())
+    }
+
+    fn damaged(&self, healthy: &Arc<dyn BlockRead>) -> Vec<DamagedSource> {
+        let byte = |at: u64| {
+            let mut b = [0u8];
+            healthy.read_at(at, &mut b).unwrap();
+            b[0]
         };
-        let checksum = inode_bset_checksum(&Mem(&self.healthy));
-        let (dirents, node_bytes) = live_leaf(&self.healthy, btree_id::DIRENTS);
-        let mut zeroed = self.healthy.clone();
-        zeroed[dirents as usize..(dirents + node_bytes) as usize].fill(0);
+        let over = || Overlay::new(Arc::clone(healthy));
+        let checksum = inode_bset_checksum(healthy.as_ref());
+        let flipped = byte(checksum) ^ 0x01;
+        let (dirents, node_bytes) = live_leaf(healthy.as_ref(), btree_id::DIRENTS);
+        let flip = || -> Arc<dyn BlockRead> { Arc::new(over().patch(checksum, vec![flipped])) };
         vec![
-            Damaged::new(
+            DamagedSource::new(
                 "inodes leaf checksum",
-                flip(checksum),
+                flip(),
                 Evidence::Damage(DamageKind::Checksum),
             ),
-            Damaged::new(
+            DamagedSource::new(
                 "inodes leaf keys under a bad checksum",
-                flip(checksum),
+                flip(),
                 Evidence::FailedCandidate,
             ),
-            Damaged::new(
+            DamagedSource::new(
                 "dirents leaf zeroed",
-                zeroed,
+                Arc::new(over().patch(dirents, vec![0u8; node_bytes as usize])),
                 Evidence::Damage(DamageKind::Broken),
             ),
-            Damaged::new(
+            DamagedSource::new(
                 "dirents leaf unreadable",
-                self.healthy.clone(),
+                Arc::clone(healthy),
                 Evidence::Damage(DamageKind::Unreadable),
             )
             .unreadable(Extent::new(dirents, 512)),
@@ -226,15 +211,7 @@ impl Driver for Bcachefs {
 /// deleted-extent capabilities are exercised, as the set requires.
 #[test]
 fn the_salvage_adapter_passes_the_deep_salvage_set() {
-    // The shared conformance Driver requires owned buffers for its damaged
-    // inputs. Bound this one intentional read to the measured 64 MiB fixture.
-    let path = fixture("kernel-reuse.img");
-    assert!(
-        std::fs::metadata(&path).unwrap().len() <= 64 * 1024 * 1024,
-        "the deep conformance fixture exceeds its 64 MiB input budget"
-    );
-    let healthy = std::fs::read(fixture("kernel-reuse.img")).unwrap();
-    deep::run(&Bcachefs { healthy }).assert_conforms();
+    deep::run_sources(&Bcachefs).assert_conforms();
 }
 
 #[test]
