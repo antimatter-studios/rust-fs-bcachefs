@@ -18,6 +18,8 @@ pub mod freespace;
 pub mod journal_length;
 #[cfg(feature = "write")]
 pub mod key_field_bytes;
+#[cfg(feature = "write")]
+pub mod measured_keys;
 pub mod never_started;
 #[cfg(feature = "write")]
 pub mod nr_inodes;
