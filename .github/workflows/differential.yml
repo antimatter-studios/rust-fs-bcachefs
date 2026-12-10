@@ -184,7 +184,7 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
@@ -338,7 +338,7 @@ jobs:
       - name: Classification controls retain the existing classes
         run: bash tests/scripts/differential-fuzz-classifies.sh
       - name: Install chore
-        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@main
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
