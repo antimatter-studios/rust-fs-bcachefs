@@ -97,6 +97,13 @@ jobs:
         with:
           path: ~/.vagrant.d/boxes
           key: ${{ steps.vm-host.outputs.box-cache-key }}
+      # THE REFERENCE TOOLS ARE BUILT HERE, ON THE HOST, before the guest that
+      # only installs them boots: scripts/vm-setup.sh needs
+      # .oracle/bcachefs-<pin>.tar and never compiles it. Run 48440661776
+      # stopped at "vm-setup: /repo/.oracle/bcachefs-1.39.7.tar is not there",
+      # and this is the same command guest-smoke.sh and a workstation run.
+      - name: Build the reference tools
+        run: scripts/oracle/build.sh
       - name: Unchanged size/snapshot cases and native key refusals
         run: |
           set -euo pipefail
