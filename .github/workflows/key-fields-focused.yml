@@ -51,23 +51,23 @@ jobs:
     runs-on: ${{ needs.key-fields-focused-gate.outputs.runner }}
     timeout-minutes: 150
     steps:
-      - name: gh for the gated runner
-        # A gated self-hosted runner has no GitHub CLI, and this job calls gh
-        # (directly, or through scripts/kept-fixtures.sh).
-        if: runner.environment == 'self-hosted'
-        run: command -v gh >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" gh
       - uses: actions/checkout@v4
-      - name: C toolchain for the gated runner
-        # Only a self-hosted Linux runner lacks it; the hosted image has it.
-        run: |
-          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
-          fi
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
       - name: Pinned siblings
         run: chore siblings
+      - name: gh for the gated runner
+        # A gated self-hosted runner has no GitHub CLI, and this job calls gh
+        # (directly, or through scripts/kept-fixtures.sh).
+        if: runner.environment == 'self-hosted'
+        run: command -v gh >/dev/null || bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" gh
+      - name: C toolchain for the gated runner
+        # Only a self-hosted Linux runner lacks it; the hosted image has it.
+        run: |
+          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
+            bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
+          fi
       - name: Fetch durable fixture and physical image read evidence
         env:
           GH_TOKEN: ${{ github.token }}

@@ -63,7 +63,7 @@ environment = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"]
                    SIBLINGS_CHECKOUT=str(checkout),
                    SIBLINGS_GIT_TRACE=str(sandbox / "git.trace"))
 problems = []
-for name, variable in (("rust-fs-core", "FS_CORE_REF"),
+for name, variable in (("rust-fs-core", "FS_CORE_SCRIPTS_REF"),
                        ("fs-linux-test-harness", "LINUX_HARNESS_REF")):
     reference = source["vars"][variable]
     for state in ("pinned", "ahead", "below"):

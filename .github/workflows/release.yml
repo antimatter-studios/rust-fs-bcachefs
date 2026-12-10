@@ -20,13 +20,13 @@ on:
 permissions:
   contents: read
 
-# THE ONE PLACE THIS VERSION IS WRITTEN IN THIS FILE. `ci.yml` has its
-# own copy for the branch gate; they must be raised together, and the
-# `rust-deps-pinned` pre-commit hook refuses a lock that names a version
-# no workflow pins, which is what catches them being raised apart.
+# THE CORE THIS FILE'S TOOLS ARE BUILT WITH is the `cli` job's `core-ref`
+# below, beside the commit SHA its `uses:` names: a `with:` cannot read
+# chores.yml, so the two repeat the release there. They are raised with
+# Cargo.toml's `version` requirement, and the `rust-deps-pinned`
+# pre-commit hook refuses a lock that names a version no workflow pins.
 env:
   CI_APT_WRAPPER: sudo
-  FS_CORE_REF: v0.5.0
 
 jobs:
   verify-tag-gate:
@@ -82,9 +82,8 @@ jobs:
   # (antimatter-studios/rust-fs-core#193).
   #
   # PINNED BY COMMIT SHA, with the tag beside it, at the core release
-  # FS_CORE_REF names; `with:` cannot read `env`, so core-ref repeats it,
-  # and tests/release_attestation.rs holds the three to one value. Anyone
-  # can check a download with
+  # `core-ref` names; `with:` cannot read chores.yml, so these two repeat
+  # the release there. Anyone can check a download with
   #
   #   gh attestation verify <tarball> --repo <owner>/<repo> \
   #       --signer-workflow antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml
@@ -124,17 +123,9 @@ jobs:
       attestations: write
       contents: write
     steps:
-      - name: gh for the gated runner
-        # A gated self-hosted runner has no GitHub CLI, and this job calls gh
-        # (directly, or through scripts/kept-fixtures.sh).
-        if: runner.environment == 'self-hosted'
-        run: command -v gh >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" gh
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      - name: C toolchain for the gated runner
-        if: runner.environment == 'self-hosted'
-        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
 
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable, 2026-09-27
         with:
@@ -143,17 +134,34 @@ jobs:
       # Clone the sibling repo that satisfies the rust-fs-core path
       # dependency. `cargo publish` rewrites the path into its registry
       # equivalent, but the manifest still has to resolve locally first.
-      # PINNED THROUGH THE SHARED VARIABLE, not a literal. This line
-      # said v0.2.7 while the manifest had moved to ^0.2.10, and nothing
-      # noticed: the branch gate reads FS_CORE_REF and was raised with
-      # the manifest, while this one kept a number somebody had typed
-      # once. A drift like that only ever surfaces at the moment of a
-      # release, from a job that has never run against the current
-      # manifest, with a message about a candidate version that did not
-      # match rather than about a stale pin.
+      # READ FROM CHORES.YML, not a literal. This line said v0.2.7 while the
+      # manifest had moved to ^0.2.10, and nothing noticed: the branch gate
+      # read the shared pin and was raised with the manifest, while this one
+      # kept a number somebody had typed once. A drift like that only ever
+      # surfaces at the moment of a release, from a job that has never run
+      # against the current manifest, with a message about a candidate version
+      # that did not match rather than about a stale pin.
+      #
+      # IT IS ALSO THE PACKAGE GUARD'S SIBLING: core's one copy of the
+      # install is run in place from this checkout, so it is core's `main`
+      # branch (FS_CORE_SCRIPTS_REF), where that script is, and not the
+      # release FS_CORE_REF names. The crate on that branch still answers
+      # the `version` constraint the manifest names.
       - name: clone rust-fs-core sibling
         shell: bash
-        run: git clone --depth 1 --branch "$FS_CORE_REF" https://github.com/antimatter-studios/rust-fs-core.git ../rust-fs-core
+        run: |
+          set -euo pipefail
+          pin() { sed -n "s/^  $1: *//p" chores.yml | tr -d '\r'; }
+          git clone --quiet --depth 1 --branch "$(pin FS_CORE_SCRIPTS_REF)" "$(pin FS_CORE_URL)" ../rust-fs-core
+
+      - name: gh for the gated runner
+        # A gated self-hosted runner has no GitHub CLI, and this job calls gh
+        # (directly, or through scripts/kept-fixtures.sh).
+        if: runner.environment == 'self-hosted'
+        run: command -v gh >/dev/null || bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" gh
+      - name: C toolchain for the gated runner
+        if: runner.environment == 'self-hosted'
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
 
       # A version already on crates.io cannot be published again, and a
       # re-tag — or a first release published by hand before trusted

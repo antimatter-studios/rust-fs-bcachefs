@@ -19,7 +19,7 @@ environment = dict(os.environ, GIT_AUTHOR_NAME="Sibling guard",
                    GIT_COMMITTER_NAME="Sibling guard",
                    GIT_COMMITTER_EMAIL="siblings@example.invalid",
                    GIT_TERMINAL_PROMPT="0")
-siblings = (("rust-fs-core", "FS_CORE_URL", "FS_CORE_REF"),
+siblings = (("rust-fs-core", "FS_CORE_URL", "FS_CORE_SCRIPTS_REF"),
             ("fs-linux-test-harness", "LINUX_HARNESS_URL", "LINUX_HARNESS_REF"))
 problems = []
 
