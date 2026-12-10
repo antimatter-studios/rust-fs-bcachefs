@@ -51,15 +51,25 @@ jobs:
       contents: write
       actions: read
     steps:
+      - uses: actions/checkout@v4
+      # CORE'S SCRIPTS, AT THE REF CHORES.YML PINS (read from there rather
+      # than restated). A sibling is a branch, never a tag and never a
+      # commit. The package guard below is core's one copy, run in place, so
+      # it needs this checkout on disk first.
+      - name: clone rust-fs-core sibling
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin() { sed -n "s/^  $1: *//p" chores.yml | tr -d '\r'; }
+          git clone --quiet --depth 1 --branch "$(pin FS_CORE_SCRIPTS_REF)" "$(pin FS_CORE_URL)" ../rust-fs-core
       - name: gh for the gated runner
         # A gated self-hosted runner has no GitHub CLI, and this job calls gh
         # (directly, or through scripts/kept-fixtures.sh).
         if: runner.environment == 'self-hosted'
-        run: command -v gh >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" gh
-      - uses: actions/checkout@v4
+        run: command -v gh >/dev/null || bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" gh
       - name: C toolchain for the gated runner
         if: runner.environment == 'self-hosted'
-        run: bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
+        run: bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
       - uses: actions/download-artifact@v4
         with:
           name: fixtures
@@ -114,11 +124,22 @@ jobs:
       contents: read
       issues: write
     steps:
+      - uses: actions/checkout@v4
+      # CORE'S SCRIPTS, AT THE REF CHORES.YML PINS (read from there rather
+      # than restated). A sibling is a branch, never a tag and never a
+      # commit. The package guard below is core's one copy, run in place, so
+      # it needs this checkout on disk first.
+      - name: clone rust-fs-core sibling
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin() { sed -n "s/^  $1: *//p" chores.yml | tr -d '\r'; }
+          git clone --quiet --depth 1 --branch "$(pin FS_CORE_SCRIPTS_REF)" "$(pin FS_CORE_URL)" ../rust-fs-core
       - name: gh for the gated runner
         # A gated self-hosted runner has no GitHub CLI, and this job calls gh
         # (directly, or through scripts/kept-fixtures.sh).
         if: runner.environment == 'self-hosted'
-        run: command -v gh >/dev/null || bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" gh
+        run: command -v gh >/dev/null || bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" gh
       - name: File a failed scheduled run
         env:
           GH_TOKEN: ${{ github.token }}

@@ -17,6 +17,12 @@ vars:
   # v0.5.2 carries the agent-core v11 block AGENTS.md embeds, and the
   # release CLI's own pin.
   FS_CORE_REF: v0.5.2
+  # CORE'S `main` BRANCH names the sibling the scripts come from: its
+  # scripts/ci-ensure-packages.sh is the one copy of the runner's package
+  # install, and every workflow runs it in place from this checkout. A
+  # sibling is a branch, never a tag and never a commit, so this names
+  # `main` rather than the commit it pointed at on the day.
+  FS_CORE_SCRIPTS_REF: main
   LINUX_HARNESS_URL: https://github.com/antimatter-studios/fs-linux-test-harness.git
   # v0.5.5 lets a host admit more than one VM. v0.5.6 gives
   # back what a guest deletes and says what stopped a lost guest.
@@ -124,7 +130,7 @@ tasks:
         common="$(git rev-parse --path-format=absolute --git-common-dir)"
         siblings_root="$(cd "$(git rev-parse --show-toplevel)/.." && pwd)"
         printf '%s\t%s\t%s\n' \
-          rust-fs-core          '{{.FS_CORE_URL}}'       '{{.FS_CORE_REF}}' \
+          rust-fs-core          '{{.FS_CORE_URL}}'       '{{.FS_CORE_SCRIPTS_REF}}' \
           fs-linux-test-harness '{{.LINUX_HARNESS_URL}}' '{{.LINUX_HARNESS_REF}}' \
         | while IFS="$(printf '\t')" read -r name url ref; do
             dir="$siblings_root/$name"

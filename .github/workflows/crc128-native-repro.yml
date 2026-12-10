@@ -35,12 +35,6 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
-      - name: C toolchain for the gated runner
-        # Only a self-hosted Linux runner lacks it; the hosted image has it.
-        run: |
-          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            bash scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
-          fi
       - name: Owned FUSE lifecycle and refusal controls
         run: bash tests/scripts/guest-build-fixtures-cleans-up.sh
       - name: Keep the guard's diagnostic log
@@ -55,6 +49,12 @@ jobs:
         if: runner.os != 'Windows'
       - name: chore siblings
         run: chore siblings
+      - name: C toolchain for the gated runner
+        # Only a self-hosted Linux runner lacks it; the hosted image has it.
+        run: |
+          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
+            bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
+          fi
       - name: Upstream virtiofsd 1.14.0
         # Ubuntu 24.04 packages virtiofsd 1.10.0, which never answers a
         # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
