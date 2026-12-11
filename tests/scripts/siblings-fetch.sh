@@ -54,8 +54,10 @@ with tempfile.TemporaryDirectory(prefix="siblings-real-git-") as temporary:
     pinned = git(remote, "commit-tree", tree, "-p", older, input="the pin\n")
     newer = git(remote, "commit-tree", tree, "-p", pinned, input="after the pin\n")
     git(remote, "update-ref", "refs/heads/pinned", pinned)
-    for name, url_variable, ref_variable in siblings:
-        git(remote, "tag", "--no-sign", str(source["vars"][ref_variable]), pinned)
+    # One tag per distinct ref: every sibling is on `latest` now, so both
+    # variables name the same tag and a second `git tag` would fail on it.
+    for ref in sorted({str(source["vars"][v]) for _, _, v in siblings}):
+        git(remote, "tag", "--no-sign", ref, pinned)
 
     git(remote, "tag", "--no-sign", "fixed-test-pin", pinned)
     # The moving tag is created above when a pin already names it.
