@@ -2692,6 +2692,23 @@ fn check_key_fields(id: u8, k: &Bkey, r: &mut Report) {
             ),
         );
     }
+    // An inline_data value is the file's bytes, zero-padded to a u64; the
+    // key covers `size` sectors, so a value past them disagrees with its
+    // size (#835). A size of 0 is a different rule, left to its own check.
+    if (id, k.key_type) == (btree_id::EXTENTS, key_type::INLINE_DATA)
+        && k.size != 0
+        && k.value.len() as u64 > u64::from(k.size) * 512
+    {
+        r.add(
+            "bkey_inline_data_size",
+            format!(
+                "btree {name}: inline_data {} has {} bytes in {} sectors",
+                k.pos,
+                k.value.len(),
+                k.size
+            ),
+        );
+    }
     if (id, k.key_type) == (ACCOUNTING, KEY_ACCOUNTING) {
         check_accounting_key(&name, k, r);
     }
@@ -4378,6 +4395,28 @@ mod tests {
         let mut report = Report::default();
         check_key_fields(id, k, &mut report);
         report.problems.iter().map(|p| p.kind).collect()
+    }
+
+    #[test]
+    fn an_inline_data_key_larger_than_its_size_is_named() {
+        // Differential runs 47861176217 and 48635154765 (#835): the
+        // reference refuses an inline_data key whose size is changed so
+        // that its value no longer fits in the sectors it covers.
+        let mut k = key(key_type::INLINE_DATA, 8, vec![1; 104]);
+        k.size = 1;
+        // 104 bytes fit in 1 sector; 4096 bytes need 8.
+        assert_eq!(
+            field_kinds(btree_id::EXTENTS, &k),
+            Vec::<&str>::new(),
+            "a small file's value fits in its one sector"
+        );
+        k.value = vec![1; 4096];
+        assert_eq!(
+            field_kinds(btree_id::EXTENTS, &k),
+            ["bkey_inline_data_size"]
+        );
+        k.size = 8;
+        assert_eq!(field_kinds(btree_id::EXTENTS, &k), Vec::<&str>::new());
     }
 
     #[test]
