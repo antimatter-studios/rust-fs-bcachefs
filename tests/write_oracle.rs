@@ -27,10 +27,10 @@ use fs_bcachefs::write::Writer;
 use fs_bcachefs::Filesystem;
 use fs_core::FileDevice;
 
-/// The chroot the reference tools live in (scripts/vm-setup.sh), and the
-/// mount point the read-back uses inside it.
+/// The chroot the reference tools live in (scripts/vm-setup.sh). Every
+/// reference mount point inside it belongs to one invocation
+/// (`with_reference_mount_using`), never a fixed path two runs could share.
 const REF_ROOT: &str = "/srv/ref-trixie";
-const MNT: &str = "/mnt/write-oracle";
 const REFERENCE_PROCESS_LIMIT: &str = "120";
 const REFERENCE_MOUNT_LIMIT: &str = "600";
 const MOUNT_COMMAND_LIMIT: &str = "5";
@@ -48,10 +48,6 @@ fn deadline_command(program: &str, seconds: &str) -> Command {
 /// Keep a long-lived FUSE daemon in the wrapper's process group so cleanup can
 /// stop the whole group after unmounting. The daemon itself still has a hard
 /// deadline if a test or guest operation gets stuck.
-fn mount_deadline_command() -> Command {
-    mount_deadline_command_for("bcachefs-ref")
-}
-
 fn mount_deadline_command_for(program: &str) -> Command {
     let mut command = Command::new("timeout");
     command
@@ -79,10 +75,6 @@ fn wait_for_process(child: &mut Child, grace: Duration) -> bool {
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-}
-
-fn wait_for_mount(host_mnt: &Path) -> bool {
-    wait_for_mount_using(host_mnt, "mountpoint", Duration::from_secs(30))
 }
 
 fn wait_for_mount_using(host_mnt: &Path, probe: &str, limit: Duration) -> bool {
@@ -200,6 +192,7 @@ fn assert_fsck_clean(img: &Path) {
 fn with_reference_mount<T>(img: &Path, f: impl FnOnce(&Path) -> T) -> T {
     with_reference_mount_using(
         img,
+        "ro,noatime",
         f,
         Path::new(REF_ROOT),
         "bcachefs-ref",
@@ -209,8 +202,11 @@ fn with_reference_mount<T>(img: &Path, f: impl FnOnce(&Path) -> T) -> T {
     )
 }
 
+// The tools are parameters so the lifecycle tests can stand in for them.
+#[allow(clippy::too_many_arguments)]
 fn with_reference_mount_using<T>(
     img: &Path,
+    options: &str,
     f: impl FnOnce(&Path) -> T,
     root: &Path,
     mount: &str,
@@ -251,7 +247,7 @@ fn with_reference_mount_using<T>(
             "fusemount",
             "-f",
             "-o",
-            "ro,noatime",
+            options,
             img.to_str().unwrap(),
             &reference_mnt,
         ])
@@ -407,6 +403,7 @@ impl MountTestTools {
     fn run<T>(&self, name: &str, body: impl FnOnce(&Path) -> T) -> T {
         with_reference_mount_using(
             &self.root.join(name),
+            "ro,noatime",
             body,
             self.root.path(),
             &self.mount,
@@ -512,50 +509,39 @@ fn both_checkers_judge_a_bucket_holding_pieces_of_compressed_extents() {
     ]);
     assert!(ok, "the reference formatter refused:\n{text}");
 
-    let host_mnt = PathBuf::from(format!("{REF_ROOT}{MNT}"));
-    std::fs::create_dir_all(&host_mnt).unwrap();
-    let mut daemon = mount_deadline_command()
-        .args(["fusemount", "-f", "-o", "rw,noatime", path, MNT])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::fs::File::create(img.with_extension("fuse.log")).unwrap())
-        .process_group(0)
-        .spawn()
-        .unwrap();
-    let mounted = wait_for_mount(&host_mnt);
-    assert!(mounted, "the reference implementation did not mount {path}");
-    let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        use std::os::unix::fs::FileExt;
-        let mut seed = 380;
-        for (name, random) in [("a", 1500), ("b", 700), ("c", 2800), ("d", 2200)] {
-            let path = host_mnt.join(name);
-            std::fs::write(&path, partly_compressible(&mut seed, 2 << 20, random)).unwrap();
-            let file = std::fs::File::open(&path).unwrap().sync_all();
-            file.unwrap();
-        }
-        for name in ["a", "b", "c", "d"] {
-            let file = std::fs::OpenOptions::new()
-                .write(true)
-                .open(host_mnt.join(name))
-                .unwrap();
-            for (n, at) in (30_000..2 << 20).step_by(173_000).enumerate() {
-                let size = [512, 1024, 4096, 9000][n % 4];
-                let noise = partly_compressible(&mut seed, size, size);
-                file.write_all_at(&noise, at as u64).unwrap();
+    // The mount is this invocation's own, and comes down (unmounted, daemon
+    // stopped, directory removed) whether the writes pass or panic (#702 RUN-02).
+    with_reference_mount_using(
+        &img,
+        "rw,noatime",
+        |host_mnt| {
+            use std::os::unix::fs::FileExt;
+            let mut seed = 380;
+            for (name, random) in [("a", 1500), ("b", 700), ("c", 2800), ("d", 2200)] {
+                let path = host_mnt.join(name);
+                std::fs::write(&path, partly_compressible(&mut seed, 2 << 20, random)).unwrap();
+                let file = std::fs::File::open(&path).unwrap().sync_all();
+                file.unwrap();
             }
-            file.sync_all().unwrap();
-        }
-    }));
-    let _ = deadline_command("fusermount3", MOUNT_COMMAND_LIMIT)
-        .args(["-uz", host_mnt.to_str().unwrap()])
-        .status();
-    let stopped = wait_for_process(&mut daemon, Duration::from_secs(30));
-    if !stopped {
-        stop_process_group(&mut daemon);
-    }
-    if let Err(panic) = written {
-        std::panic::resume_unwind(panic);
-    }
-    assert!(stopped, "the reference mount did not stop");
+            for name in ["a", "b", "c", "d"] {
+                let file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(host_mnt.join(name))
+                    .unwrap();
+                for (n, at) in (30_000..2 << 20).step_by(173_000).enumerate() {
+                    let size = [512, 1024, 4096, 9000][n % 4];
+                    let noise = partly_compressible(&mut seed, size, size);
+                    file.write_all_at(&noise, at as u64).unwrap();
+                }
+                file.sync_all().unwrap();
+            }
+        },
+        Path::new(REF_ROOT),
+        "bcachefs-ref",
+        "mountpoint",
+        "fusermount3",
+        Duration::from_secs(30),
+    );
     // The mount leaves a journal to replay: settled by the reference checker,
     // with nothing to fix, as the write study settles its images.
     let (ok, text) = reference(&["fsck", "-y", path]);
