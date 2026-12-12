@@ -29,6 +29,7 @@ EXPECTED = {
     "fixtures-keep.yml": {"keep": X64},
     "fuzz.yml": {"fuzz": X64},
     "key-fields-focused.yml": {"key-fields-focused": KVM},
+    "write-oracle-focused.yml": {"write-oracle-focused": KVM},
     "release.yml": {"verify-tag": X64, "publish": X64},
     "s1-watch.yml": {"watch": X64},
     "branch-reap.yml": {},
