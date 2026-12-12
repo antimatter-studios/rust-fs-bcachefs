@@ -16,13 +16,13 @@ vars:
   FS_CORE_URL: https://github.com/antimatter-studios/rust-fs-core.git
   # v0.5.2 carries the agent-core v11 block AGENTS.md embeds, and the
   # release CLI's own pin.
-  FS_CORE_REF: v0.5.2
+  FS_CORE_REF: latest
   # CORE'S `main` BRANCH names the sibling the scripts come from: its
   # scripts/ci-ensure-packages.sh is the one copy of the runner's package
   # install, and every workflow runs it in place from this checkout. A
   # sibling is a branch, never a tag and never a commit, so this names
   # `main` rather than the commit it pointed at on the day.
-  FS_CORE_SCRIPTS_REF: main
+  FS_CORE_SCRIPTS_REF: latest
   LINUX_HARNESS_URL: https://github.com/antimatter-studios/fs-linux-test-harness.git
   # v0.5.5 lets a host admit more than one VM. v0.5.6 gives
   # back what a guest deletes and says what stopped a lost guest.
@@ -134,12 +134,32 @@ tasks:
           fs-linux-test-harness '{{.LINUX_HARNESS_URL}}' '{{.LINUX_HARNESS_REF}}' \
         | while IFS="$(printf '\t')" read -r name url ref; do
             dir="$siblings_root/$name"
+            # What to check out once the fetch lands: FETCH_HEAD, unless a
+            # named commit had to be found through the tag that advertises it.
+            checkout_target=FETCH_HEAD
             fetch_ref() {
               if [ "$ref" = latest ]; then
-                if [ -n "${LINUX_HARNESS_SHA:-}" ]; then
-                  git -C "$dir" fetch --quiet origin "$LINUX_HARNESS_SHA"
-                else
-                  git -C "$dir" fetch --quiet origin '+refs/tags/latest:refs/tags/latest'
+                # `LINUX_HARNESS_SHA` is a harness commit, so it decides
+                # the harness sibling and not the core one beside it.
+                if [ "$name" = fs-linux-test-harness ] &&
+                   [ -n "${LINUX_HARNESS_SHA:-}" ] &&
+                   git -C "$dir" fetch --quiet origin "$LINUX_HARNESS_SHA" 2>/dev/null; then
+                  checkout_target="$LINUX_HARNESS_SHA"
+                  return
+                fi
+                # GitHub serves a bare commit only while an advertised ref
+                # makes it that ref's tip, and `LINUX_HARNESS_SHA` is the
+                # peel of an older `latest` ("upload-pack: not our ref").
+                # The tag is advertised, and fetching it brings the commit
+                # with it, so the commit the caller named is checked out and
+                # the harness is the one the fixture key was made for.
+                git -C "$dir" fetch --quiet origin '+refs/tags/latest:refs/tags/latest' || return
+                if [ "$name" = fs-linux-test-harness ] && [ -n "${LINUX_HARNESS_SHA:-}" ]; then
+                  git -C "$dir" rev-parse --verify --quiet "$LINUX_HARNESS_SHA^{commit}" >/dev/null || {
+                    echo "siblings: $name at latest does not carry $LINUX_HARNESS_SHA" >&2
+                    return 1
+                  }
+                  checkout_target="$LINUX_HARNESS_SHA"
                 fi
                 return
               fi
@@ -151,7 +171,7 @@ tasks:
               git init --quiet "$dir"
               git -C "$dir" remote add origin "$url"
               fetch_ref
-              git -C "$dir" checkout --quiet FETCH_HEAD
+              git -C "$dir" checkout --quiet "$checkout_target"
               if [ "$ref" = latest ]; then
                 git -C "$dir" config local-harness.managed-head "$(git -C "$dir" rev-parse HEAD)"
               fi
@@ -161,18 +181,18 @@ tasks:
             if [ "$ref" = latest ]; then
               previous="$(git -C "$dir" config --local --get local-harness.managed-head || true)"
               fetch_ref
-              resolved_ref=FETCH_HEAD
+              resolved_ref="$checkout_target"
               # Only update a clean detached sibling created by this task.
               # Leave branches and linked worktrees under the caller's control.
               if [ -d "$dir/.git" ] && [ -n "$previous" ] &&
                  [ "$previous" = "$(git -C "$dir" rev-parse HEAD)" ] &&
                  ! git -C "$dir" symbolic-ref -q HEAD >/dev/null &&
                  [ -z "$(git -C "$dir" status --porcelain)" ]; then
-                git -C "$dir" checkout --quiet --detach FETCH_HEAD
+                git -C "$dir" checkout --quiet --detach "$checkout_target"
                 git -C "$dir" config local-harness.managed-head "$(git -C "$dir" rev-parse HEAD)"
               fi
             elif fetch_ref; then
-              resolved_ref=FETCH_HEAD
+              resolved_ref="$checkout_target"
             fi
             if git -C "$dir" merge-base --is-ancestor "$resolved_ref" HEAD 2>/dev/null; then
               echo "siblings: $name at or ahead of $ref"
