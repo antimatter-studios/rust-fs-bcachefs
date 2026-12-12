@@ -39,7 +39,7 @@ DEALINGS IN THE SOFTWARE.
 
 ## anstyle
 
-anstyle 1.0.14, licensed MIT OR Apache-2.0 (https://github.com/rust-cli/anstyle.git).
+anstyle 1.0.15, licensed MIT OR Apache-2.0 (https://github.com/rust-cli/anstyle.git).
 This notice is its `LICENSE-MIT`.
 
 ```text
@@ -261,7 +261,7 @@ DEALINGS IN THE SOFTWARE.
 
 ## clap
 
-clap 4.6.7, licensed MIT OR Apache-2.0 (https://github.com/clap-rs/clap).
+clap 4.6.10, licensed MIT OR Apache-2.0 (https://github.com/clap-rs/clap).
 This notice is its `LICENSE-MIT`.
 
 ```text
@@ -288,7 +288,7 @@ SOFTWARE.
 
 ## clap_builder
 
-clap_builder 4.6.7, licensed MIT OR Apache-2.0 (https://github.com/clap-rs/clap).
+clap_builder 4.6.10, licensed MIT OR Apache-2.0 (https://github.com/clap-rs/clap).
 This notice is its `LICENSE-MIT`.
 
 ```text
@@ -315,7 +315,7 @@ SOFTWARE.
 
 ## clap_complete
 
-clap_complete 4.6.11, licensed MIT OR Apache-2.0 (https://github.com/clap-rs/clap).
+clap_complete 4.6.12, licensed MIT OR Apache-2.0 (https://github.com/clap-rs/clap).
 This notice is its `LICENSE-MIT`.
 
 ```text
@@ -342,7 +342,7 @@ SOFTWARE.
 
 ## clap_lex
 
-clap_lex 1.1.1, licensed MIT OR Apache-2.0 (https://github.com/clap-rs/clap).
+clap_lex 1.1.2, licensed MIT OR Apache-2.0 (https://github.com/clap-rs/clap).
 This notice is its `LICENSE-MIT`.
 
 ```text
@@ -429,11 +429,13 @@ DEALINGS IN THE SOFTWARE.
 
 ## crc32c
 
-crc32c 0.6.8, licensed Apache-2.0/MIT (https://github.com/zowens/crc32c).
-This notice is its licence's standard text over the authors its manifest names, since the crate ships no licence file.
+crc32c 0.6.9, licensed MIT OR Apache-2.0 (https://github.com/zowens/crc32c).
+This notice is its `LICENSE-MIT`.
 
 ```text
-Copyright (c) Zack Owens
+The MIT License (MIT)
+
+Copyright (c) 2017-2025 Zack Owens
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -442,16 +444,16 @@ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 copies of the Software, and to permit persons to whom the Software is
 furnished to do so, subject to the following conditions:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 ```
 
 ## crypto-common
@@ -522,7 +524,7 @@ DEALINGS IN THE SOFTWARE.
 
 ## errno
 
-errno 0.3.14, licensed MIT OR Apache-2.0 (https://github.com/lambda-fairy/rust-errno).
+errno 0.3.15, licensed MIT OR Apache-2.0 (https://github.com/lambda-fairy/rust-errno).
 This notice is its `LICENSE-MIT`.
 
 ```text
@@ -651,7 +653,7 @@ DEALINGS IN THE SOFTWARE.
 
 ## itoa
 
-itoa 1.0.18, licensed MIT OR Apache-2.0 (https://github.com/dtolnay/itoa).
+itoa 1.0.19, licensed MIT OR Apache-2.0 (https://github.com/dtolnay/itoa).
 This notice is its `LICENSE-MIT`.
 
 ```text
@@ -682,7 +684,7 @@ DEALINGS IN THE SOFTWARE.
 
 ## libc
 
-libc 0.2.190, licensed MIT OR Apache-2.0 (https://github.com/rust-lang/libc).
+libc 0.2.191, licensed MIT OR Apache-2.0 (https://github.com/rust-lang/libc).
 This notice is its `LICENSE-MIT`.
 
 ```text
@@ -746,7 +748,7 @@ DEALINGS IN THE SOFTWARE.
 
 ## lz4_flex
 
-lz4_flex 0.11.6, licensed MIT (https://github.com/pseitz/lz4_flex).
+lz4_flex 0.11.7, licensed MIT (https://github.com/pseitz/lz4_flex).
 This notice is its `LICENSE`.
 
 ```text
@@ -1024,7 +1026,7 @@ SOFTWARE.
 
 ## rust-fs-core
 
-rust-fs-core 0.5.0, licensed MIT (https://github.com/antimatter-studios/rust-fs-core).
+rust-fs-core 0.5.2, licensed MIT (https://github.com/antimatter-studios/rust-fs-core).
 This notice is its `LICENSE`.
 
 ```text
@@ -1053,7 +1055,7 @@ SOFTWARE.
 
 ## rustix
 
-rustix 1.1.5, licensed Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (https://github.com/bytecodealliance/rustix).
+rustix 1.1.6, licensed Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (https://github.com/bytecodealliance/rustix).
 This notice is its `LICENSE-MIT`.
 
 ```text
@@ -1084,7 +1086,7 @@ DEALINGS IN THE SOFTWARE.
 
 ## ruzstd
 
-ruzstd 0.9.0, licensed MIT (https://github.com/KillingSpark/zstd-rs).
+ruzstd 0.9.1, licensed MIT (https://github.com/KillingSpark/zstd-rs).
 This notice is its `LICENSE`.
 
 ```text
@@ -1501,7 +1503,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## syn
 
-syn 3.0.9, licensed MIT OR Apache-2.0 (https://github.com/dtolnay/syn).
+syn 3.0.10, licensed MIT OR Apache-2.0 (https://github.com/dtolnay/syn).
 This notice is its `LICENSE-MIT`.
 
 ```text
@@ -1634,7 +1636,7 @@ DEALINGS IN THE SOFTWARE.
 
 ## unicode-normalization
 
-unicode-normalization 0.1.25, licensed MIT OR Apache-2.0 (https://github.com/unicode-rs/unicode-normalization).
+unicode-normalization 0.1.26, licensed (MIT OR Apache-2.0) AND Unicode-3.0 (https://github.com/unicode-rs/unicode-normalization).
 This notice is its `LICENSE-MIT`.
 
 ```text
@@ -1787,7 +1789,7 @@ MIT License
 
 ## xattr
 
-xattr 1.6.1, licensed MIT OR Apache-2.0 (https://github.com/Stebalien/xattr).
+xattr 1.7.0, licensed MIT OR Apache-2.0 (https://github.com/Stebalien/xattr).
 This notice is its `LICENSE-MIT`.
 
 ```text
