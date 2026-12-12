@@ -166,6 +166,31 @@ fn an_inode_naming_no_entry_points_to_a_missing_dirent() {
 }
 
 #[test]
+fn an_inode_naming_an_entry_of_directory_zero_points_to_a_missing_dirent() {
+    // #833: the nightly differential run's kernel-1663790 left an inode with
+    // bi_dir 0 and bi_dir_offset set. The reference checker 1.39.7 judges a
+    // back-reference when either field is set, and prints
+    // `check_inodes...inode points to missing dirent` for it.
+    let img = scratch("backref-dir-zero");
+    let k = inode_key(&img, "/dir/notes.md");
+    let raw = InodeV3Raw::parse(&k.value).unwrap();
+    assert_ne!(
+        raw.field("dir_offset").unwrap(),
+        0,
+        "the fixture's file has a back-reference"
+    );
+    let bad = rekeyed(&k, &with_field(raw, "dir", 0));
+    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    w.insert(btree_id::INODES, vec![bad]).unwrap();
+    drop(w);
+    assert_reported(
+        &img,
+        "inode_points_to_missing_dirent",
+        "an inode whose bi_dir is 0 and whose bi_dir_offset is set",
+    );
+}
+
+#[test]
 fn an_inode_naming_another_inodes_entry_points_to_the_wrong_dirent() {
     let img = scratch("backref-wrong");
     let k = inode_key(&img, "/hello.txt");
