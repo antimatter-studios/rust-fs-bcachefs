@@ -638,6 +638,27 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
     if root_snapshot.is_none() {
         r.add("root_inode", "the root directory's inode is missing");
     }
+    // A subvolume's root inode names that subvolume in bi_subvol (#834): the
+    // reference's "subvol root has wrong bi_subvol field: got #, should be #".
+    for (id, (root, snap)) in &subvolumes {
+        let Some(k) = inode_keys
+            .get(root)
+            .and_then(|ks| nearest(&chain(*snap), ks))
+            .filter(|k| k.key_type == key_type::INODE_V3)
+        else {
+            continue;
+        };
+        let Ok(raw) = InodeV3Raw::parse(&k.value) else {
+            continue;
+        };
+        let got = raw.field("subvol").unwrap_or(0);
+        if got != u64::from(*id) {
+            r.add(
+                "subvol_root_wrong_bi_subvol",
+                format!("subvolume {id}: root inode {root} has bi_subvol {got}, should be {id}"),
+            );
+        }
+    }
 
     // Inodes, dirents and link counts, as each subvolume sees them.
     let both = trees.contains_key(&btree_id::INODES) && trees.contains_key(&btree_id::DIRENTS);
