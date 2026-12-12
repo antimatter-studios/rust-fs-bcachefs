@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # NAMED write_oracle TESTS, AGAINST THE REFERENCE MOUNT AND CHECKER, INSIDE
-# THE GUEST (#704, WRITES-IMPORTS-SRC-01 and SRC-04).
+# THE GUEST (#704, WRITES-IMPORTS-SRC-01, SRC-04 and SRC-05).
 #
 # tests/write_oracle.rs needs the reference checker and the reference
 # implementation's mount, which only the harness guest has, and no CI job

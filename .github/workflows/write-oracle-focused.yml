@@ -2,10 +2,10 @@ name: write oracle focused
 
 # Named tests/write_oracle.rs tests against the reference mount and checker,
 # in one harness guest boot (#704: WRITES-IMPORTS-SRC-01's positioned write,
-# and SRC-04's imports: 64 MiB and one byte with --verify, out of space, and
-# killed between persist and publish). No CI job runs the whole guest suite,
-# and the reference tools exist only in there. This does not replace any
-# full gate.
+# SRC-04's imports: 64 MiB and one byte with --verify, out of space, and
+# killed between persist and publish, and SRC-05's --preserve=links,times
+# tree). No CI job runs the whole guest suite, and the reference tools exist
+# only in there. This does not replace any full gate.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
@@ -22,6 +22,7 @@ on:
           cli_imports_are_read_by_the_reference
           cli_import_out_of_space_keeps_the_old_file
           cli_import_killed_before_publish_keeps_the_old_file
+          cli_import_preserves_links_and_times_as_the_reference_does
 
 permissions:
   contents: read
@@ -43,7 +44,8 @@ env:
     ${{ inputs.test || 'positioned_writes_of_a_64_mib_file_match_the_reference
     cli_imports_are_read_by_the_reference
     cli_import_out_of_space_keeps_the_old_file
-    cli_import_killed_before_publish_keeps_the_old_file' }}
+    cli_import_killed_before_publish_keeps_the_old_file
+    cli_import_preserves_links_and_times_as_the_reference_does' }}
 
 jobs:
   write-oracle-focused-gate:
