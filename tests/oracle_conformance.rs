@@ -17,7 +17,8 @@ use fs_core::layers::conformance::salvage::{
 };
 use fs_core::layers::conformance::{self, Expected, Limits};
 use fs_core::layers::file::FileAPI;
-use fs_core::layers::salvage::{DamageKind, Extent};
+use fs_core::layers::primitive::PrimitiveAPI;
+use fs_core::layers::salvage::{CandidateState, DamageKind, Extent, Integrity};
 use fs_core::layers::volume::OpenVolume;
 use fs_core::{BlockRead, FileDevice};
 use sha2::{Digest, Sha256};
@@ -88,6 +89,52 @@ fn every_clean_set_passes_the_healthy_checks() {
         assert!(report.passed(), "{set}:\n{report}");
         eprintln!("{set}: {:?}", t.elapsed());
     }
+}
+
+/// The aged set, which the reference kernel module wrote, brings two of the
+/// cases the helpers must see on a reference-made image: one inode under
+/// three names (scripts/guest-age.py's `links/`), and inode versions that
+/// a later write superseded. Each name passes the file checks with the
+/// bytes the module was fed, and the PrimitiveAPI scan that
+/// `check_files_against_candidates` walks returns verified candidates that
+/// are not live beside the live ones.
+#[test]
+fn the_aged_set_brings_hard_links_and_superseded_candidates_to_the_helpers() {
+    const LINKS: [&str; 3] = [
+        "/links/orig.txt",
+        "/links/second.txt",
+        "/links/sub/third.txt",
+    ];
+    const BYTES: &[u8] = b"one inode, three names\n";
+    let volume = Volume::open(FileDevice::open(fixture("aged.img")).unwrap()).unwrap();
+    let listed: std::collections::BTreeSet<String> =
+        manifest("aged").into_iter().map(|e| e.path).collect();
+    let mut expected = Vec::new();
+    for path in LINKS {
+        assert!(listed.contains(path), "the aged manifest lists {path}");
+        expected.push(Expected::file(path, BYTES));
+    }
+    let report = conformance::check_files(&volume, &expected, &limits());
+    assert!(report.passed(), "hard links:\n{report}");
+
+    let candidates = volume.salvage().unwrap().all_candidates().unwrap();
+    let live = candidates
+        .iter()
+        .filter(|c| c.state == CandidateState::Live)
+        .count();
+    let superseded = candidates
+        .iter()
+        .filter(|c| c.state != CandidateState::Live && c.integrity == Integrity::Verified)
+        .count();
+    assert!(live > 0, "no live candidates");
+    assert!(
+        superseded > 0,
+        "no superseded candidates among {}",
+        candidates.len()
+    );
+    let mut report = conformance::check_files_against_candidates(&volume, &limits());
+    report.merge(conformance::check_primitive(&volume, &limits()));
+    assert!(report.passed(), "aged candidates:\n{report}");
 }
 
 /// The device byte of the stored checksum of a bset in a live inodes leaf
