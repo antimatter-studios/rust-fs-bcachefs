@@ -25,7 +25,7 @@ if [ "${1:-}" = key-fields-focused ]; then
     shift
     exec bash "$(dirname "$0")/guest-key-fields-focused.sh" "$@"
 fi
-# One named write_oracle test (#704), from write-oracle-focused.yml.
+# Named write_oracle tests (#704), from write-oracle-focused.yml.
 if [ "${1:-}" = write-oracle-focused ]; then
     shift
     exec bash "$(dirname "$0")/guest-write-oracle-focused.sh" "$@"
