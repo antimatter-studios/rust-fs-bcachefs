@@ -75,7 +75,7 @@ FS_CORE_CALLER=/repo exec bash /share/siblings/rust-fs-core/scripts/guest-rust-r
         bash "$run" cargo test --no-fail-fast --locked --features write --test oracle_fuzz_whole_image "${cargo_args[@]}" -- "${test_args[@]}" || failed=1
         # The checker against the reference checker, which only exists in
         # here; the writer makes some of its damaged images.
-        for module in check_oracle check_oracle_snapshot_claims check_oracle_extent_checksum \
+        for module in check_oracle check_oracle_snapshot_claims check_oracle_subvol_root check_oracle_extent_checksum \
             check_oracle_key_types check_oracle_never_started check_oracle_started_superblock
         do
             run_main "$module::" --features write || failed=1

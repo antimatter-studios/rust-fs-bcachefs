@@ -246,3 +246,27 @@ fn an_inode_flagged_with_an_access_acl_it_has_not_got_is_reported() {
         "an inode flagged as having an access ACL, with no xattr",
     );
 }
+
+#[test]
+fn a_subvolume_root_naming_another_subvolume_is_reported() {
+    // #834: the reference prints `subvol root # has wrong bi_subvol field:
+    // got #, should be #` (its judgement is held in the guest by
+    // tests/check_oracle_subvol_root.rs).
+    let img = scratch("subvol-root");
+    let k = inode_key(&img, "/");
+    let raw = InodeV3Raw::parse(&k.value).unwrap();
+    assert_eq!(
+        raw.field("subvol").unwrap(),
+        1,
+        "the root names subvolume 1"
+    );
+    let bad = rekeyed(&k, &with_field(raw, "subvol", 2));
+    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    w.insert(btree_id::INODES, vec![bad]).unwrap();
+    drop(w);
+    assert_reported(
+        &img,
+        "subvol_root_wrong_bi_subvol",
+        "a subvolume root whose bi_subvol is another subvolume",
+    );
+}
