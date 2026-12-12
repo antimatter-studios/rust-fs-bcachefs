@@ -1122,7 +1122,22 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
             .filter(|k| k.key_type == KEY_SET)
             .map(|k| (k.pos.inode, k.pos.offset))
             .collect();
+        // A key at the bucket's position whose type the reference accepts
+        // there (a whiteout, or the unnamed type 40; #743, CI run
+        // 49006837061: `default` whiteout and type 40 both exit 0, the
+        // deleted key exits 9) is not a missing key. A deleted key is gone
+        // from the tree, so it is still reported.
+        let placed: BTreeSet<(u64, u64)> = trees
+            .get(&NEED_DISCARD)
+            .into_iter()
+            .flatten()
+            .filter(|k| k.key_type == key_type::WHITEOUT || k.key_type == 40)
+            .map(|k| (k.pos.inode, k.pos.offset))
+            .collect();
         for &(seq, bucket) in want.difference(&have) {
+            if placed.contains(&(seq, bucket)) {
+                continue;
+            }
             r.add(
                 "missing_need_discard_entry",
                 format!("bucket {bucket}: waiting for discard and no need_discard key at {seq}:{bucket}"),
@@ -1137,7 +1152,7 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
             );
         }
         for k in trees.get(&NEED_DISCARD).into_iter().flatten() {
-            if k.key_type != KEY_SET && k.key_type != key_type::WHITEOUT {
+            if k.key_type != KEY_SET && k.key_type != key_type::WHITEOUT && k.key_type != 40 {
                 r.add(
                     "incorrect_need_discard_entry",
                     format!(
