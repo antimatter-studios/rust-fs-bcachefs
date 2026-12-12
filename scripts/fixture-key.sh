@@ -50,10 +50,12 @@ FILES=(
     scripts/vm-setup.sh
     fs-linux-test-harness.toml
     # The oracle tar the fixtures build installs: the container, its pin, and
-    # the command that builds it on the host before the guest boots.
+    # the command that builds it on the host before the guest boots; and how
+    # the reference module's container installs the pinned packages.
     scripts/oracle/build.sh
     scripts/oracle/Dockerfile.bcachefs
     scripts/oracle/bcachefs.pin
+    scripts/oracle/install-reference-debs.sh
     # This crate's writer, and what it is compiled with.
     Cargo.toml
     Cargo.lock
