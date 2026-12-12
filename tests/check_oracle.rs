@@ -3475,6 +3475,8 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
             if ours.clean() != (status == Some(0)) {
                 disagreements.push(format!("{set}, {name}"));
             }
+            // Printed whatever the outcome: #700's CHK-05 posts every verdict.
+            eprintln!("need_discard verdict: {row}");
             rows.push(row);
         }
     }
