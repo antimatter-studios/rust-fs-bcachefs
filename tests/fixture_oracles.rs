@@ -68,6 +68,8 @@ mod oracle_encrypted_compressed;
 mod oracle_encrypted_journal;
 #[path = "oracle_encrypted_passphrase.rs"]
 mod oracle_encrypted_passphrase;
+#[path = "oracle_encrypted_reads.rs"]
+mod oracle_encrypted_reads;
 #[path = "oracle_encrypted_unclean.rs"]
 mod oracle_encrypted_unclean;
 #[path = "oracle_encrypted_wide_macs.rs"]
