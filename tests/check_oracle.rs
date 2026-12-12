@@ -29,6 +29,7 @@ use crate::common::superblock_copy;
 use crate::common::superblock_field;
 
 use std::path::{Path, PathBuf};
+#[cfg(feature = "write")]
 use std::process::Command;
 
 use common::{ScratchDir, ScratchImage};
@@ -581,10 +582,17 @@ fn an_image_the_reference_started_at_an_older_version_holds_its_state_words() {
             .unwrap();
         let version = format!("--version=1.{minor}");
         let reference = |args: &[&str]| {
-            let out = common::reference_runs::bounded_output(
-                Command::new("bcachefs-ref").args(args).arg(image.as_path()),
-            )
-            .expect("chore test:vm provides the reference tools");
+            let out = common::reference_runs::finished(|| {
+                common::reference_runs::bounded_output(
+                    common::reference_runs::deadline(
+                        "bcachefs-ref",
+                        common::reference_runs::TOOL_LIMIT,
+                    )
+                    .args(args)
+                    .arg(image.as_path()),
+                )
+                .expect("chore test:vm provides the reference tools")
+            });
             assert!(
                 out.status.success(),
                 "{args:?} failed; no case details retained"
@@ -834,12 +842,13 @@ fn damaged(name: &str, damage: impl FnOnce(&common::ImageFile, u64)) -> ScratchI
 /// Whether the reference checker found anything: a failing status, or an
 /// error it reported and fixed nothing about (`-n`).
 fn reference_finds_a_problem(img: &Path) -> (bool, String) {
-    let out = common::reference_runs::bounded_output(Command::new("bcachefs-ref").args([
-        "fsck",
-        "-n",
-        img.to_str().unwrap(),
-    ]))
-    .unwrap();
+    let out = common::reference_runs::finished(|| {
+        common::reference_runs::bounded_output(
+            common::reference_runs::deadline("bcachefs-ref", common::reference_runs::TOOL_LIMIT)
+                .args(["fsck", "-n", img.to_str().unwrap()]),
+        )
+        .unwrap()
+    });
     let text =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     // Any line naming an error, but not the options line, whose
@@ -1387,7 +1396,7 @@ fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
         .spawn()
         .expect("chore test:vm provides the reference mount");
     let is_mounted = || {
-        Command::new("mountpoint")
+        common::reference_runs::deadline("mountpoint", common::reference_runs::MOUNT_HELPER_LIMIT)
             .args(["-q", mount.to_str().unwrap()])
             .status()
             .is_ok_and(|s| s.success())
@@ -1400,9 +1409,12 @@ fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
     impl Drop for Cleanup<'_> {
         fn drop(&mut self) {
             if let Some(mut daemon) = self.daemon.take() {
-                let _ = Command::new("fusermount3")
-                    .args(["-uz", self.mount.to_str().unwrap()])
-                    .status();
+                let _ = common::reference_runs::deadline(
+                    "fusermount3",
+                    common::reference_runs::MOUNT_HELPER_LIMIT,
+                )
+                .args(["-uz", self.mount.to_str().unwrap()])
+                .status();
                 let _ = daemon.kill();
                 let _ = daemon.wait();
             }
@@ -1430,7 +1442,7 @@ fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
-        Command::new("fusermount3")
+        common::reference_runs::deadline("fusermount3", common::reference_runs::MOUNT_HELPER_LIMIT)
             .args(["-u", mount.to_str().unwrap()])
             .status()
             .unwrap()

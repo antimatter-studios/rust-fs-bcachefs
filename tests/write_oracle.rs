@@ -648,7 +648,7 @@ fn reference_mount_busy_unmount_is_reproduced_and_cleaned_up() {
             .current_dir(host_mnt)
             .spawn()
             .unwrap();
-        let refused = Command::new("fusermount3")
+        let refused = deadline_command("fusermount3", MOUNT_COMMAND_LIMIT)
             .args(["-u", host_mnt.to_str().unwrap()])
             .output()
             .unwrap();
