@@ -68,6 +68,7 @@ on:
       - scripts/differential-fuzz.sh
       - scripts/differential-fuzz.py
       - scripts/differential-reference-install.sh
+      - scripts/oracle/bcachefs-tools-debs.sha256
       - scripts/default74_native_proof.py
       - tests/default74_native_proof.py
       - tests/data/default-74-38840695392.patch

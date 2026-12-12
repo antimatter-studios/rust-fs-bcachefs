@@ -21,17 +21,7 @@ ctr="rust-fs-bcachefs-snapshot-tree-subvolume-$$"
 cleanup() { docker rm -f "$ctr" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 docker run -d --security-opt seccomp=unconfined --name "$ctr" --memory 2g -v "$out:/work" debian:trixie sleep infinity >/dev/null
-docker exec "$ctr" bash -euc '
-    export DEBIAN_FRONTEND=noninteractive
-    apt-get update -qq
-    apt-get install -y -qq --no-install-recommends ca-certificates curl >/dev/null
-    install -d -m 0755 /etc/apt/keyrings
-    curl -fsSL -o /etc/apt/keyrings/apt.bcachefs.org.asc https://apt.bcachefs.org/apt.bcachefs.org.asc
-    echo "deb [signed-by=/etc/apt/keyrings/apt.bcachefs.org.asc] https://apt.bcachefs.org/trixie bcachefs-tools-release main" >/etc/apt/sources.list.d/apt.bcachefs.org.list
-    apt-get update -qq
-    apt-get install -y -qq --no-install-recommends bcachefs-tools=1:1.39.7 >/dev/null
-    bcachefs version
-' >"$out/reference-install.log" 2>&1
+bash scripts/differential-reference-install.sh "$ctr" 1.39.7 "$out/reference-install.log"
 python3 scripts/differential-fuzz.py judge "$out" "$fixtures" --container "$ctr" \
     --jobs 1 --timeout 60 --version 1.39.7 --keep kernel-control --keep kernel-1659511
 

@@ -8,6 +8,12 @@
 # DIFFERENTIAL_INSTALL_ATTEMPTS times (3), DIFFERENTIAL_INSTALL_PAUSE seconds
 # apart (30). Every attempt's output goes to LOG; when the last one fails, the
 # end of LOG is printed, because the log stays on the runner.
+#
+# The package comes from the reference repository's pool by its file name, not
+# through its index: the index lists only the newest release, and dropped the
+# pinned one the day a newer one came out (#741). The download is installed
+# only when its SHA-256 matches scripts/oracle/bcachefs-tools-debs.sha256; a
+# version with no recorded digest is refused before anything is tried.
 set -uo pipefail
 
 if [ "$#" -ne 3 ]; then
@@ -19,21 +25,25 @@ version="$2"
 log="$3"
 attempts="${DIFFERENTIAL_INSTALL_ATTEMPTS:-3}"
 pause="${DIFFERENTIAL_INSTALL_PAUSE:-30}"
+deb="bcachefs-tools_${version}_amd64.deb"
+digests="$(dirname "$0")/oracle/bcachefs-tools-debs.sha256"
+sha="$(awk -v f="$deb" '$2 == f { print $1 }' "$digests" 2>/dev/null)"
+if [ -z "$sha" ]; then
+    echo "differential: no recorded digest for $deb in $digests; record it before installing $version" >&2
+    exit 2
+fi
 
 : >"$log"
 attempt=1
 while :; do
     echo "== attempt $attempt of $attempts" >>"$log"
-    docker exec -e REF_VERSION="$version" "$ctr" bash -euc '
+    docker exec -e REF_DEB="$deb" -e REF_SHA256="$sha" "$ctr" bash -euc '
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -qq
         apt-get install -y -qq --no-install-recommends ca-certificates curl >/dev/null
-        install -d -m 0755 /etc/apt/keyrings
-        curl -fsSL -o /etc/apt/keyrings/apt.bcachefs.org.asc https://apt.bcachefs.org/apt.bcachefs.org.asc
-        echo "deb [signed-by=/etc/apt/keyrings/apt.bcachefs.org.asc] https://apt.bcachefs.org/trixie bcachefs-tools-release main" \
-            >/etc/apt/sources.list.d/apt.bcachefs.org.list
-        apt-get update -qq
-        apt-get install -y -qq --no-install-recommends "bcachefs-tools=1:$REF_VERSION" >/dev/null
+        curl -fsSL -o "/tmp/$REF_DEB" "https://apt.bcachefs.org/trixie/pool/main/b/bcachefs-tools/$REF_DEB"
+        echo "$REF_SHA256  /tmp/$REF_DEB" | sha256sum -c -
+        apt-get install -y -qq --no-install-recommends "/tmp/$REF_DEB" >/dev/null
         bcachefs version
     ' >>"$log" 2>&1
     status=$?

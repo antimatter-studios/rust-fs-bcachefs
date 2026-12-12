@@ -1,0 +1,11 @@
+# The reference tools' Debian packages this repository installs, by version.
+#
+# The upstream index (apt.bcachefs.org, trixie, bcachefs-tools-release) lists
+# only its newest release: when 1.40.0 was published on 2026-12-12 the index
+# stopped offering 1.39.7, and every reference install pinned to it failed
+# (#741, runs 49001337112 and 49011857267). The release packages stay in the
+# pool, so scripts/differential-reference-install.sh fetches the one it is
+# asked for from there and refuses it unless its digest is recorded here.
+#
+# Format: SHA-256, two spaces, the package file name in the pool.
+0672c888755d1ee1a6665fc6d2874516db3cb94375faf75cc2cf086732d01894  bcachefs-tools_1.39.7_amd64.deb
