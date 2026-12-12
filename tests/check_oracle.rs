@@ -1363,13 +1363,17 @@ fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
         })
     }
 
+    // The mount path belongs to this invocation: the image's own scratch
+    // directory is named with the process id and a counter, so two runs, or two
+    // cases of one run, never share a mount point (#702 RUN-02).
+    let owner = img.parent().unwrap().file_name().unwrap().to_str().unwrap();
     let name = img.file_stem().unwrap().to_str().unwrap();
-    let guest_mount = format!("/mnt/check-oracle-{name}");
+    let guest_mount = format!("/mnt/check-oracle-{owner}-{name}");
     let mount = PathBuf::from(format!("{REF_ROOT}{guest_mount}"));
-    std::fs::create_dir_all(&mount).unwrap();
+    std::fs::create_dir(&mount).expect("the invocation's mount path is unused");
     // The mount runs in the foreground under the shared deadline wrapper, so a
     // mount that never returns ends at the same two minutes as every other run.
-    let mut daemon = Command::new("sh")
+    let daemon = Command::new("sh")
         .args([
             "-c",
             common::reference_runs::WRAPPER,
@@ -1387,6 +1391,27 @@ fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
             .args(["-q", mount.to_str().unwrap()])
             .status()
             .is_ok_and(|s| s.success())
+    };
+    // Whatever happens below, no mount and no daemon outlive this call.
+    struct Cleanup<'a> {
+        mount: &'a Path,
+        daemon: Option<std::process::Child>,
+    }
+    impl Drop for Cleanup<'_> {
+        fn drop(&mut self) {
+            if let Some(mut daemon) = self.daemon.take() {
+                let _ = Command::new("fusermount3")
+                    .args(["-uz", self.mount.to_str().unwrap()])
+                    .status();
+                let _ = daemon.kill();
+                let _ = daemon.wait();
+            }
+            let _ = std::fs::remove_dir(self.mount);
+        }
+    }
+    let mut cleanup = Cleanup {
+        mount: &mount,
+        daemon: Some(daemon),
     };
     let mounted = (0..60).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -1412,7 +1437,11 @@ fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
             .success()
             || !is_mounted()
     });
-    let _ = daemon.wait();
+    if unmounted {
+        // A clean unmount ends the foreground daemon; wait for it, bounded by
+        // the wrapper's deadline, and leave nothing for the guard to kill.
+        let _ = cleanup.daemon.take().unwrap().wait();
+    }
     assert!(unmounted, "{}: not unmounted", img.display());
     wrote.unwrap();
 }
