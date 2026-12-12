@@ -82,6 +82,7 @@ on:
       - tests/oracle_differential_default74.rs
       - tests/oracle_differential_snapshot_tree_subvolume.rs
       - tests/scripts/differential-nightly-has-no-pinned-input.sh
+      - tests/scripts/nightly-fixtures-fallback.sh
       - scripts/pinned-snapshot-tree-subvolume.sh
       - scripts/pinned-default74-reference.sh
       - scripts/pinned-default74-read-controls.py
@@ -340,6 +341,11 @@ jobs:
           path: ${{ runner.temp }}/native-read-proof
       - name: Classification controls retain the existing classes
         run: bash tests/scripts/differential-fuzz-classifies.sh
+      # The Dec 4 night (#741) found no unexpired fixtures artifact. This shows,
+      # in every run's log, that the fetch below then takes this tree's kept
+      # release, digest-checked, and that a pinned run never does.
+      - name: The fixture fetch falls back to the kept release
+        run: bash tests/scripts/nightly-fixtures-fallback.sh
       - name: Install chore
         uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
         if: runner.os != 'Windows'
