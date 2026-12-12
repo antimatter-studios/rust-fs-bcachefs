@@ -80,6 +80,8 @@ mod oracle_failed_write;
 mod oracle_formats;
 #[path = "oracle_fs.rs"]
 mod oracle_fs;
+#[path = "oracle_fs_api.rs"]
+mod oracle_fs_api;
 #[path = "oracle_inline_limit.rs"]
 mod oracle_inline_limit;
 #[path = "oracle_inode_fields.rs"]
@@ -92,6 +94,8 @@ mod oracle_journal_roots;
 mod oracle_journal_window;
 #[path = "oracle_kernel.rs"]
 mod oracle_kernel;
+#[path = "oracle_materialize.rs"]
+mod oracle_materialize;
 #[path = "oracle_node_flags.rs"]
 mod oracle_node_flags;
 #[path = "oracle_node_header.rs"]
