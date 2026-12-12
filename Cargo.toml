@@ -128,7 +128,8 @@ path = "tests/fuzz_decoders.rs"
 name = "oracle_fuzz_whole_image"
 path = "tests/oracle_fuzz_whole_image.rs"
 
-# The guest writer cases run serially because they share a mount point.
+# The guest writer cases run one at a time (scripts/guest-suite.sh). Each case's
+# reference mount point is its own (#702 RUN-02), so none is shared.
 [[test]]
 name = "write_oracle"
 path = "tests/write_oracle.rs"
