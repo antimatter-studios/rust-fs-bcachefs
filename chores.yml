@@ -139,26 +139,26 @@ tasks:
             checkout_target=FETCH_HEAD
             fetch_ref() {
               if [ "$ref" = latest ]; then
-                # `LINUX_HARNESS_SHA` is a harness commit, so it decides
-                # the harness sibling and not the core one beside it.
-                if [ "$name" = fs-linux-test-harness ] &&
-                   [ -n "${LINUX_HARNESS_SHA:-}" ] &&
-                   git -C "$dir" fetch --quiet origin "$LINUX_HARNESS_SHA" 2>/dev/null; then
-                  checkout_target="$LINUX_HARNESS_SHA"
-                  return
+                # The advertised ref is what a remote serves: a bare commit
+                # is refused by a mirror that does not serve reachable ids
+                # ("upload-pack: not our ref", rust-fs-core#628), and
+                # fetching the tag brings its history with it anyway.
+                if ! git -C "$dir" fetch --quiet origin '+refs/tags/latest:refs/tags/latest'; then
+                  echo "siblings: $name has no refs/tags/latest" >&2
+                  return 1
                 fi
-                # GitHub serves a bare commit only while an advertised ref
-                # makes it that ref's tip, and `LINUX_HARNESS_SHA` is the
-                # peel of an older `latest` ("upload-pack: not our ref").
-                # The tag is advertised, and fetching it brings the commit
-                # with it, so the commit the caller named is checked out and
-                # the harness is the one the fixture key was made for.
-                git -C "$dir" fetch --quiet origin '+refs/tags/latest:refs/tags/latest' || return
+                # `LINUX_HARNESS_SHA` is a harness commit, so it decides the
+                # harness sibling and not the core one beside it. A commit
+                # the tag has moved past is one it still carries, which is
+                # what a kept fixture set hands over; one it does not carry
+                # fails here, naming both, instead of booting a guest from
+                # whichever commit the tag holds.
                 if [ "$name" = fs-linux-test-harness ] && [ -n "${LINUX_HARNESS_SHA:-}" ]; then
-                  git -C "$dir" rev-parse --verify --quiet "$LINUX_HARNESS_SHA^{commit}" >/dev/null || {
-                    echo "siblings: $name at latest does not carry $LINUX_HARNESS_SHA" >&2
+                  tagged="$(git -C "$dir" rev-parse --verify 'refs/tags/latest^{commit}')"
+                  if ! git -C "$dir" merge-base --is-ancestor "$LINUX_HARNESS_SHA" "$tagged" 2>/dev/null; then
+                    echo "siblings: $name at latest is $tagged, which does not carry $LINUX_HARNESS_SHA" >&2
                     return 1
-                  }
+                  fi
                   checkout_target="$LINUX_HARNESS_SHA"
                 fi
                 return
