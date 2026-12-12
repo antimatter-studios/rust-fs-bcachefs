@@ -888,6 +888,52 @@ fn a_short_logged_op_truncate_value_is_rejected_by_both_checkers() {
     );
 }
 
+/// The control for the test above (FIX-01): the same key with a value of
+/// exactly 24 bytes, the reference's minimum, is not refused for its value
+/// size by either checker.
+#[test]
+fn an_exact_fit_logged_op_truncate_value_is_not_refused_for_its_size() {
+    assert!(
+        Path::new("/usr/local/bin/bcachefs-ref").exists(),
+        "the reference checker is not here: this runs inside the harness guest (`chore test:vm`)"
+    );
+    let source = fixture("kernel.img");
+    let dev = FileDevice::open(&source).unwrap();
+    let sb = Superblock::read(&dev).unwrap();
+    let mut key = btree::walk(&dev, &sb, LOGGED_OPS)
+        .unwrap()
+        .into_iter()
+        .find(|k| k.pos.inode == 1 && k.pos.offset == 2 && k.pos.snapshot == 0)
+        .expect("kernel.img holds the logged_ops key from differential run 43591206493");
+    key.key_type = KEY_LOGGED_OP_TRUNCATE;
+    key.value.resize(24, 0);
+    let p = key.pos.to_string();
+
+    let dir = common::ScratchDir::new("check-logged-ops-truncate-exact-fit");
+    let img = dir.join("kernel-exact-fit.img");
+    let (text, report) = match judge(&source, &img, true, LOGGED_OPS, &key).unwrap() {
+        Judged::Seen(text, report) => (text, report),
+        Judged::Crashed => panic!("the reference checker crashed on the exact-fit control"),
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let (_, reason) = verdict(&lines, &p, &[]);
+    assert!(
+        !reason
+            .as_deref()
+            .is_some_and(|s| s.contains("bad val size")),
+        "the reference refused the 24-byte value for its size: {reason:?}"
+    );
+    assert!(
+        !report
+            .problems
+            .iter()
+            .any(|problem| problem.kind == "bkey_val_size_too_small"
+                && problem.detail.contains(&p)),
+        "the checker refused the 24-byte value for its size: {:?}",
+        report.problems
+    );
+}
+
 /// What the reference printed for keys planted into reconcile_work_phys in
 /// run 38722144899 (`vm.log` in its tier-logs-suite-in-vm artifact), on an
 /// image it judged without crashing.
