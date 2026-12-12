@@ -273,14 +273,19 @@ tasks:
   test:unit:
     desc: 'No tool, no fixture, no VM: the library and every test that reaches neither (debug, overflow checks on)'
     cmds:
-      # LIBTEST RUNS --quiet (#360): CI run 39192362692 on #303 (5e1fa41)
-      # passed but printed 183 lines against 150, 72 of them one line per
-      # test case. --quiet keeps the `test result:` lines the floor counts
-      # and the --nocapture output, and prints dots in place of case names.
+      # LIBTEST NAMES EVERY CASE (#752, #707 CI-11/CI-13): the unit tiers no
+      # longer run --quiet, so each log carries `test NAME ... ok` and
+      # `scripts/test-outcomes.py list` can name every test that ran. That
+      # raised the unit row, measured 2026-12-13 on main 1af8091 with the
+      # tier's own commands: 249 lines / 17,940 bytes (186 + 10 cases, the
+      # lib, fuzz_decoders and scratch_dir targets), against 150 / 12,000 with
+      # --quiet. Set 14% above: 285 lines / 20,500 bytes. unit-cli-export (18
+      # lines / 1,193 bytes) and unit-cli-bin (19 / 1,211) stay inside their
+      # 150 / 12,000 rows unchanged. No tier is quietened to fit.
       - |
-        EXPECT_OVERFLOW_CHECKS=1 bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:unit unit 150 12000 -- scripts/test-scratch-run.sh bash -c '
-          cargo test --locked --lib --test fuzz_decoders -- --nocapture --quiet &&
-          cargo test --locked --test main -- scratch_dir:: --nocapture --quiet
+        EXPECT_OVERFLOW_CHECKS=1 bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:unit unit 285 20500 -- scripts/test-scratch-run.sh bash -c '
+          cargo test --locked --lib --test fuzz_decoders -- --nocapture &&
+          cargo test --locked --test main -- scratch_dir:: --nocapture
         '
       # Runs 38997027177 and 39037096192 each executed 52 unit cases.
       # #253/#254 add two, and #218's recorded-verdict regressions add two.
@@ -323,7 +328,7 @@ tasks:
       # builds `cli`; it still reads no fixture and runs no tool or VM, so it
       # runs here and fails in minutes. Budget copied from the unit row until
       # a run measures it.
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:unit unit-cli-export 150 12000 -- scripts/test-scratch-run.sh cargo test --locked --features cli --test main -- cli_export_tree_args:: cli_never_started:: --quiet'
+      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:unit unit-cli-export 150 12000 -- scripts/test-scratch-run.sh cargo test --locked --features cli --test main -- cli_export_tree_args:: cli_never_started::'
       # #442 adds the --preserve=xattrs parse test: three tests, measured.
       # #534 adds tests/cli_never_started.rs, seven tests: ten, measured.
       - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored unit-cli-export 10'
@@ -331,7 +336,7 @@ tasks:
       # CLI contract's error, kind included. They build `cli` and read no
       # image, so they run here. Budget copied from the unit row until a run
       # measures it.
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:unit unit-cli-bin 150 12000 -- cargo test --locked --features cli --bin rust-fs-bcachefs -- --quiet'
+      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:unit unit-cli-bin 150 12000 -- cargo test --locked --features cli --bin rust-fs-bcachefs'
       # #488 adds four cases for the names and paths a tree import takes.
       # #590 adds two help cases: 8 executed locally on 2026-11-04.
       - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored unit-cli-bin 8'

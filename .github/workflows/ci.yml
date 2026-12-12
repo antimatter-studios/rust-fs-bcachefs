@@ -300,9 +300,9 @@ jobs:
       # them, so two runs can be compared test by test with
       # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
       # nothing, and it runs after a failing tier too, when the names of what
-      # failed matter most. A missing or incomplete log fails the step. Only
-      # tiers that print one line per test are listed: the --quiet unit tiers
-      # print dots (#752).
+      # failed matter most. A missing or incomplete log fails the step. Every
+      # tier that runs tests is listed since the unit tiers stopped running
+      # --quiet (#752).
       # The sizes it prints last are what the build and the fixtures hold on
       # this runner's disk at the end of the job.
       - name: List every test's outcome
@@ -310,7 +310,7 @@ jobs:
         run: |
           set -u
           status=0
-          for tier in unit-key-type-parser; do
+          for tier in unit unit-cli-export unit-cli-bin unit-key-type-parser; do
             python3 scripts/test-outcomes.py list "tmp/logs/$tier.log" "tmp/logs/$tier-outcomes.tsv" || status=1
           done
           du -sh target target/*/deps target/llvm-cov-target/*/deps .vm-share tmp 2>/dev/null || true
@@ -628,7 +628,7 @@ jobs:
       # them, so two runs can be compared test by test with
       # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
       # nothing, and it runs after a failing tier too, when the names of what
-      # failed matter most. A missing or incomplete log fails the step. Only
+      # failed matter most. A missing or incomplete log fails the step. Every
       # tiers that print one line per test are listed: the --quiet unit tiers
       # print dots, and the guest's log interleaves a test's output with its
       # outcome line (#752).
@@ -750,7 +750,7 @@ jobs:
       # them, so two runs can be compared test by test with
       # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
       # nothing, and it runs after a failing tier too, when the names of what
-      # failed matter most. A missing or incomplete log fails the step. Only
+      # failed matter most. A missing or incomplete log fails the step. Every
       # tiers that print one line per test are listed: the --quiet unit tiers
       # print dots, and the guest's log interleaves a test's output with its
       # outcome line (#752).
@@ -1093,7 +1093,7 @@ jobs:
       # them, so two runs can be compared test by test with
       # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
       # nothing, and it runs after a failing tier too, when the names of what
-      # failed matter most. A missing or incomplete log fails the step. Only
+      # failed matter most. A missing or incomplete log fails the step. Every
       # tiers that print one line per test are listed: the --quiet unit tiers
       # print dots, and the guest's log interleaves a test's output with its
       # outcome line (#752).
