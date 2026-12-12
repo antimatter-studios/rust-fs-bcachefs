@@ -3472,14 +3472,16 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
                 "{set}, {name} at {at}: reference status {status:?}, this checker {:?}\n{text}",
                 ours.problems
             );
-            // aged, error: the reference exits 0 here and 9 on `default`
-            // for the same key type, so its rule is unexplained (#700
-            // CHK-07 evidence); this checker keeps reporting it. aged,
+            // error (type 2): the reference's verdict is not stable for
+            // the same test on the same code. `default`, error exited 9 in
+            // run 49006837061 and 0 in run 49021865772, and `aged`, error
+            // exited 0 in both, so its rule is unexplained (#700 CHK-07
+            // evidence); this checker keeps reporting the key, and neither
+            // set is judged until the reference's rule is known. aged,
             // deleted: the reference exits 9 for a bucket whose flag is
             // cleared and this checker calls it clean; open, not judged.
-            if ours.clean() != (status == Some(0))
-                && !(set == "aged" && (name == "error" || name == "deleted"))
-            {
+            let unjudged = name == "error" || (set == "aged" && name == "deleted");
+            if ours.clean() != (status == Some(0)) && !unjudged {
                 disagreements.push(format!("{set}, {name}"));
             }
             // Printed whatever the outcome: #700's CHK-05 posts every verdict.
