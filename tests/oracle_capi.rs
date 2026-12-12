@@ -418,3 +418,154 @@ fn the_header_compiles_as_c() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// Every entry point given a NULL handle, path or output fails with EINVAL
+/// and a message, and touches nothing; NULL handles to close are no-ops.
+#[test]
+fn every_entry_point_refuses_null_arguments() {
+    use std::ptr::{null, null_mut};
+    let fs = mount("default");
+    let root = c("/");
+    let mut attr = fs_bcachefs_attr_t::default();
+    let mut times = fs_bcachefs_times_t::default();
+    let mut info = fs_bcachefs_volume_info_t::default();
+    let mut buf = [0u8; 64];
+    let b = buf.as_mut_ptr().cast();
+    let einval = |r: i64, what: &str| {
+        assert_eq!(r, -1, "{what} succeeded");
+        assert_eq!(
+            fs_bcachefs_last_errno(),
+            libc::EINVAL,
+            "{what}: {}",
+            last_error()
+        );
+        assert!(!last_error().is_empty(), "{what} left no message");
+    };
+    unsafe {
+        assert!(fs_bcachefs_mount(null()).is_null());
+        einval(-1, "mount(NULL)");
+        assert!(fs_bcachefs_mount_with_passphrase(null(), null()).is_null());
+        einval(-1, "mount_with_passphrase(NULL)");
+        assert!(fs_bcachefs_mount_with_fs_core_device(null()).is_null());
+        einval(-1, "mount_with_fs_core_device(NULL)");
+        let bad = [0xffu8, 0xfe, 0];
+        assert!(fs_bcachefs_mount(bad.as_ptr().cast()).is_null());
+        einval(-1, "mount(non-UTF-8)");
+
+        einval(
+            fs_bcachefs_stat(null_mut(), root.as_ptr(), &mut attr).into(),
+            "stat(NULL fs)",
+        );
+        einval(
+            fs_bcachefs_stat(fs, null(), &mut attr).into(),
+            "stat(NULL path)",
+        );
+        einval(
+            fs_bcachefs_stat(fs, root.as_ptr(), null_mut()).into(),
+            "stat(NULL out)",
+        );
+        einval(
+            fs_bcachefs_readdir(null_mut(), root.as_ptr(), None, null_mut()).into(),
+            "readdir(NULL fs)",
+        );
+        einval(
+            fs_bcachefs_read_file(null_mut(), root.as_ptr(), b, 0, 1),
+            "read_file(NULL fs)",
+        );
+        einval(
+            fs_bcachefs_get_volume_info(null_mut(), &mut info).into(),
+            "get_volume_info(NULL fs)",
+        );
+        einval(
+            fs_bcachefs_get_volume_info(fs, null_mut()).into(),
+            "get_volume_info(NULL out)",
+        );
+        einval(
+            fs_bcachefs_stat_times(null_mut(), root.as_ptr(), &mut times).into(),
+            "stat_times(NULL fs)",
+        );
+        einval(
+            fs_bcachefs_stat_times(fs, root.as_ptr(), null_mut()).into(),
+            "stat_times(NULL out)",
+        );
+        einval(
+            fs_bcachefs_statfs(null_mut(), null_mut()).into(),
+            "statfs(NULL)",
+        );
+        einval(
+            fs_bcachefs_stat_ino(null_mut(), 4096, &mut attr).into(),
+            "stat_ino(NULL fs)",
+        );
+        einval(
+            fs_bcachefs_stat_ino(fs, 4096, null_mut()).into(),
+            "stat_ino(NULL out)",
+        );
+        assert!(fs_bcachefs_dir_open(null_mut(), root.as_ptr()).is_null());
+        einval(-1, "dir_open(NULL fs)");
+        assert!(fs_bcachefs_dir_open(fs, null()).is_null());
+        einval(-1, "dir_open(NULL path)");
+        assert!(fs_bcachefs_dir_next(null_mut()).is_null());
+        einval(
+            fs_bcachefs_readlink(null_mut(), root.as_ptr(), b, 64),
+            "readlink(NULL fs)",
+        );
+        einval(
+            fs_bcachefs_readlink(fs, null(), b, 64),
+            "readlink(NULL path)",
+        );
+        einval(
+            fs_bcachefs_listxattr(null_mut(), root.as_ptr(), b, 64),
+            "listxattr(NULL fs)",
+        );
+        einval(
+            fs_bcachefs_listxattr(fs, null(), b, 64),
+            "listxattr(NULL path)",
+        );
+        einval(
+            fs_bcachefs_getxattr(null_mut(), root.as_ptr(), root.as_ptr(), b, 64),
+            "getxattr(NULL fs)",
+        );
+        einval(
+            fs_bcachefs_getxattr(fs, root.as_ptr(), null(), b, 64),
+            "getxattr(NULL name)",
+        );
+        fs_bcachefs_dir_close(null_mut());
+        fs_bcachefs_umount(null_mut());
+
+        // The handle is still good after every refusal.
+        assert_eq!(
+            fs_bcachefs_stat(fs, root.as_ptr(), &mut attr),
+            0,
+            "{}",
+            last_error()
+        );
+        fs_bcachefs_umount(fs);
+    }
+}
+
+/// The passphrase mount opens the sealed fixture with the recorded
+/// passphrase and refuses a wrong or missing one.
+#[test]
+fn the_passphrase_mount_opens_only_with_the_recorded_passphrase() {
+    let img = c(common::fixture("encrypted-passphrase.img")
+        .to_str()
+        .unwrap());
+    let pass = c(common::read_text("encrypted-passphrase.passphrase").as_str());
+    let wrong = c("wrong");
+    unsafe {
+        let fs = fs_bcachefs_mount_with_passphrase(img.as_ptr(), pass.as_ptr());
+        assert!(!fs.is_null(), "{}", last_error());
+        let mut v = fs_bcachefs_volume_info_t::default();
+        assert_eq!(
+            fs_bcachefs_get_volume_info(fs, &mut v),
+            0,
+            "{}",
+            last_error()
+        );
+        assert_eq!(v.nr_devices, 1);
+        fs_bcachefs_umount(fs);
+        assert!(fs_bcachefs_mount_with_passphrase(img.as_ptr(), wrong.as_ptr()).is_null());
+        assert!(fs_bcachefs_mount_with_passphrase(img.as_ptr(), std::ptr::null()).is_null());
+        assert!(fs_bcachefs_mount(img.as_ptr()).is_null());
+    }
+}

@@ -128,6 +128,8 @@ mod oracle_tree;
 mod oracle_unlink_xattrs;
 #[path = "oracle_unwritten.rs"]
 mod oracle_unwritten;
+#[path = "oracle_volume.rs"]
+mod oracle_volume;
 #[path = "oracle_write_cursor.rs"]
 mod oracle_write_cursor;
 #[path = "oracle_write_large_offset.rs"]
