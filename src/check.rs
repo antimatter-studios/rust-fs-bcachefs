@@ -640,7 +640,17 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
     }
     // A subvolume's root inode names that subvolume in bi_subvol (#834): the
     // reference's "subvol root has wrong bi_subvol field: got #, should be #".
-    for (id, (root, snap)) in &subvolumes {
+    // Only a live subvolume: the reference handles an unlinked or deleted one
+    // before it looks at the root.
+    let live = |id: &u32| {
+        trees.get(&SUBVOLUMES).into_iter().flatten().any(|k| {
+            k.key_type == KEY_SUBVOLUME
+                && k.pos.offset == u64::from(*id)
+                && k.value.len() >= SUBVOL_STATE + 4
+                && le32(&k.value, SUBVOL_STATE) == SUBVOL_LIVE
+        })
+    };
+    for (id, (root, snap)) in subvolumes.iter().filter(|(id, _)| live(id)) {
         let Some(k) = inode_keys
             .get(root)
             .and_then(|ks| nearest(&chain(*snap), ks))
