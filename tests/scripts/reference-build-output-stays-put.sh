@@ -29,11 +29,12 @@ $printed"
 fi
 
 # 2. The DKMS install's stderr goes to a file. The command spans lines, so
-#    continuation lines are joined first.
+#    continuation lines are joined first. The packages are installed by
+#    scripts/oracle/install-reference-debs.sh, from the pool by digest (#825).
 dkms="$(awk '{ if (sub(/\\$/, "")) { buf = buf $0; next } print buf $0; buf = "" }' scripts/kernel-oracle.sh |
-    grep -E 'apt-get install[^#]*bcachefs-kernel-dkms' || true)"
+    grep -E '(apt-get install|install-reference-debs\.sh)[^#]*bcachefs-kernel-dkms' || true)"
 if [ -z "$dkms" ]; then
-    fail "scripts/kernel-oracle.sh has no apt-get install of bcachefs-kernel-dkms to check"
+    fail "scripts/kernel-oracle.sh has no install of bcachefs-kernel-dkms to check"
 elif printf '%s\n' "$dkms" | grep -qE '2>[[:space:]]*[^&[:space:]]|2>&1' &&
     ! printf '%s\n' "$dkms" | grep -qE '2>&2'; then
     ok "the module's DKMS build sends its stderr to a file"

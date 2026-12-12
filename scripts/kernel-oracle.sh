@@ -159,7 +159,7 @@ build_step build-run "$BUILD_LIMIT" - \
     # The module is built from its source by DKMS, whose compiler output
     # can quote it: stderr stays in the container, and a failure reports
     # only its status (#153, docs/clean-room.md). The pinned packages come
-    # from the repository's pool by digest: its index names only the newest
+    # from the pool of the repository by digest: its index names only the newest
     # release (#825).
     bash /work/install-reference-debs.sh "$REF_VERSION" bcachefs-kernel-dkms bcachefs-tools \
         >/dev/null 2>/tmp/dkms-install.err || {
