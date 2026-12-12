@@ -18,7 +18,9 @@ use fs_core::layers::conformance::salvage::{
 use fs_core::layers::conformance::{self, Expected, Limits};
 use fs_core::layers::file::FileAPI;
 use fs_core::layers::primitive::PrimitiveAPI;
-use fs_core::layers::salvage::{CandidateState, DamageKind, Extent, Integrity};
+use fs_core::layers::salvage::{
+    Candidate, CandidateState, Damage, DamageKind, Extent, Integrity, Parent, SalvageAdapter,
+};
 use fs_core::layers::volume::OpenVolume;
 use fs_core::{BlockRead, FileDevice};
 use sha2::{Digest, Sha256};
@@ -282,4 +284,91 @@ fn a_damaged_copy_passes_the_damaged_checks() {
     let volume = Volume::open_for_salvage(FileDevice::open(&img).unwrap()).unwrap();
     let report = conformance::check_damaged(&volume, &limits());
     assert!(report.passed(), "{report}");
+}
+
+/// Tree claims keep their provenance: the aged set's one inode under three
+/// names comes back as one node with a live claim per name, each under the
+/// candidate of the directory that holds it, which is a candidate the scan
+/// returned. A claim does not borrow another name's directory.
+#[test]
+fn tree_claims_name_each_link_and_its_directory_candidate() {
+    let device = FileDevice::open(fixture("aged.img")).unwrap();
+    let adapter = BcachefsSalvage::new(&device);
+    let mut candidates: Vec<Candidate<_>> = Vec::new();
+    adapter
+        .find_candidates(
+            &device,
+            Extent::new(0, device.size_bytes()),
+            &mut candidates,
+        )
+        .unwrap();
+    let tree = adapter.rebuild_tree(&device, &candidates).unwrap();
+    assert_eq!(tree.nodes.len(), candidates.len(), "one node per candidate");
+    let offsets: std::collections::BTreeSet<u64> =
+        candidates.iter().map(|c| c.location.offset).collect();
+    let wanted: [&[u8]; 3] = [b"orig.txt", b"second.txt", b"third.txt"];
+    let linked: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter(|n| {
+            let live: Vec<_> = n
+                .parents
+                .iter()
+                .filter(|p| p.state == CandidateState::Live)
+                .filter_map(|p| p.name.as_deref())
+                .collect();
+            wanted.iter().all(|w| live.contains(w))
+        })
+        .collect();
+    assert!(
+        !linked.is_empty(),
+        "no node holds all three live link names"
+    );
+    for node in linked {
+        for name in wanted {
+            let claim = node
+                .parents
+                .iter()
+                .find(|p| p.state == CandidateState::Live && p.name.as_deref() == Some(name))
+                .unwrap();
+            let Parent::Candidate(dir) = claim.parent else {
+                panic!("{:?} sits under the root", String::from_utf8_lossy(name));
+            };
+            assert!(
+                offsets.contains(&dir),
+                "claim names a candidate nobody scanned"
+            );
+        }
+    }
+}
+
+/// A damage finding says where: the flipped checksum byte lies inside the
+/// finding's location, and the healthy image reports none of that kind.
+#[test]
+fn a_damage_report_locates_the_flipped_checksum() {
+    let healthy: Arc<dyn BlockRead> =
+        Arc::new(FileDevice::open(fixture("kernel-reuse.img")).unwrap());
+    let at = inode_bset_checksum(healthy.as_ref());
+    let mut b = [0u8];
+    healthy.read_at(at, &mut b).unwrap();
+    let damaged = Overlay::new(Arc::clone(&healthy)).patch(at, vec![b[0] ^ 1]);
+    let found = |source: &dyn BlockRead| {
+        let mut sink: Vec<Damage> = Vec::new();
+        let adapter = BcachefsSalvage::new(source);
+        adapter.report_damage(source, &mut sink).unwrap();
+        sink.into_iter()
+            .filter(|d| d.kind == DamageKind::Checksum)
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        found(healthy.as_ref()).is_empty(),
+        "healthy reports a checksum fault"
+    );
+    let findings = found(&damaged);
+    assert!(
+        findings
+            .iter()
+            .any(|d| { d.location.offset <= at && at < d.location.offset + d.location.length }),
+        "no finding covers byte {at}: {findings:?}"
+    );
 }
