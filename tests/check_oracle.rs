@@ -3396,6 +3396,25 @@ fn where_the_reference_finds_free_space_damage_this_checker_names_it() {
     }
 }
 
+/// A digest of every byte of `img`, so two runs can tell whether a case
+/// wrote the same image. FNV-1a: fixed, so it compares across processes.
+#[cfg(feature = "write")]
+fn image_digest(img: &Path) -> u64 {
+    use std::io::Read;
+    let mut f = std::fs::File::open(img).unwrap();
+    let mut buf = vec![0u8; 1 << 20];
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    loop {
+        let n = f.read(&mut buf).unwrap();
+        if n == 0 {
+            return h;
+        }
+        for &b in &buf[..n] {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+}
+
 /// #743: aged.img seed 1662769 changed the type of a waiting bucket's
 /// need_discard key, and the reference checker called the image clean where
 /// this checker reported the key missing. The key is deleted, or given each
@@ -3466,12 +3485,29 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
             let mut writer = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
             writer.insert(NEED_DISCARD, vec![changed]).unwrap();
             drop(writer);
+            // The same case's reference exit differed between runs (`default`,
+            // error: 9 in run 49006837061, 0 in run 49021865772). The bytes
+            // written are hashed so runs can be compared, and the reference
+            // checks those same bytes three times: an exit that changes on
+            // identical input is a disagreement of its own, never a skip.
+            let bytes = image_digest(&img);
             let (status, text) = reference_checks(&img);
+            let repeats: Vec<Option<i32>> = (0..2).map(|_| reference_checks(&img).0).collect();
+            assert_eq!(
+                bytes,
+                image_digest(&img),
+                "{set}, {name}: the reference changed the image"
+            );
             let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
             let row = format!(
-                "{set}, {name} at {at}: reference status {status:?}, this checker {:?}\n{text}",
+                "{set}, {name} at {at}: image {bytes:016x}, reference status {status:?} then {repeats:?}, this checker {:?}\n{text}",
                 ours.problems
             );
+            if repeats.iter().any(|r| *r != status) {
+                disagreements.push(format!(
+                    "{set}, {name}: the reference exits {status:?} then {repeats:?} on the same bytes"
+                ));
+            }
             // aged, error: the reference exits 0 here and 9 on `default`
             // for the same key type, so its rule is unexplained (#700
             // CHK-07 evidence); this checker keeps reporting it. aged,
