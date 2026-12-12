@@ -62,6 +62,16 @@ env:
   # harness CI budget, including the 384 MiB QEMU overhead.
   FLTH_SHARED_MEMORY: 2560M
   FLTH_SHARED_CPUS: "4"
+  # A boot that finds the node's memory in use waits for it to come back. The
+  # jobs run on the shared self-hosted pool, where the runner pods have no
+  # memory limit of their own, and a guest of a few GiB plus a neighbour's can
+  # exhaust the node: `dirty-log research (debian-11)` and `(debian-13)` were
+  # refused on 2026-12-10 on homelab-linux-x64-runner-cmwdg and -trpb2, and
+  # the btrfs, xfs and harness workflows met the same refusal on 2026-12-12.
+  # scripts/vm.sh reads this, waits in 30 s steps and refuses the boot as
+  # before once the window is spent, so a node that is genuinely too small
+  # still fails; it says why after five bounded minutes.
+  FLTH_HOST_MEMORY_WAIT_SECONDS: "300"
   # Static contract declarations for mode-conditional jobs. Runtime ci-ok
   # still requires every applicable job to succeed; these exemptions never
   # authorize a failed, cancelled or unexpectedly skipped dependency.
