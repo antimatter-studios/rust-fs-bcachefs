@@ -31,6 +31,28 @@ pub const WRAPPER: &str =
 pub const SLOW_WRAPPER: &str =
     "ulimit -c 0; export LC_ALL=C; exec timeout --verbose --kill-after=5 600 bcachefs-ref \"$@\"";
 
+/// How long one reference tool run may take when a test starts it itself, as
+/// [`WRAPPER`] gives every other run: the same two minutes (#702 RUN-01).
+pub const TOOL_LIMIT: &str = "120";
+
+/// How long `mountpoint` or `fusermount3` may take: each answers at once, so a
+/// call that does not has hung on the mount, and fails instead of holding the
+/// test binary (#702 RUN-01).
+pub const MOUNT_HELPER_LIMIT: &str = "5";
+
+/// `program` under GNU timeout with `seconds` as its deadline and five seconds'
+/// grace before SIGKILL, its diagnostics in the C locale so that a run that
+/// reached the deadline is recognised by [`finished`]. Every external process a
+/// guest test starts goes through this or [`WRAPPER`];
+/// tests/scripts/reference-processes-have-deadlines.sh refuses one that does not.
+pub fn deadline(program: &str, seconds: &str) -> Command {
+    let mut command = Command::new("timeout");
+    command
+        .args(["--verbose", "--kill-after=5", seconds, program])
+        .env("LC_ALL", "C");
+    command
+}
+
 static RETRIED: AtomicUsize = AtomicUsize::new(0);
 
 fn reached_deadline(run: &Output) -> bool {
