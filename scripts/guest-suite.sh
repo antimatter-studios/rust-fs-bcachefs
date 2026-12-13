@@ -25,6 +25,12 @@ if [ "${1:-}" = key-fields-focused ]; then
     shift
     exec bash "$(dirname "$0")/guest-key-fields-focused.sh" "$@"
 fi
+# One guest test run repeatedly, counts only (#702), from
+# reference-timeout-repeat.yml.
+if [ "${1:-}" = reference-timeout-repeat ]; then
+    shift
+    exec bash "$(dirname "$0")/guest-reference-timeout-repeat.sh" "$@"
+fi
 export CARGO_PROFILE_TEST_DEBUG=0
 export CARGO_BUILD_JOBS=2
 
