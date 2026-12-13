@@ -29,6 +29,7 @@ use crate::common::superblock_copy;
 use crate::common::superblock_field;
 
 use std::path::{Path, PathBuf};
+#[cfg(feature = "write")]
 use std::process::Command;
 
 use common::{ScratchDir, ScratchImage};
@@ -581,10 +582,17 @@ fn an_image_the_reference_started_at_an_older_version_holds_its_state_words() {
             .unwrap();
         let version = format!("--version=1.{minor}");
         let reference = |args: &[&str]| {
-            let out = common::reference_runs::bounded_output(
-                Command::new("bcachefs-ref").args(args).arg(image.as_path()),
-            )
-            .expect("chore test:vm provides the reference tools");
+            let out = common::reference_runs::finished(|| {
+                common::reference_runs::bounded_output(
+                    common::reference_runs::deadline(
+                        "bcachefs-ref",
+                        common::reference_runs::TOOL_LIMIT,
+                    )
+                    .args(args)
+                    .arg(image.as_path()),
+                )
+                .expect("chore test:vm provides the reference tools")
+            });
             assert!(
                 out.status.success(),
                 "{args:?} failed; no case details retained"
@@ -834,12 +842,13 @@ fn damaged(name: &str, damage: impl FnOnce(&common::ImageFile, u64)) -> ScratchI
 /// Whether the reference checker found anything: a failing status, or an
 /// error it reported and fixed nothing about (`-n`).
 fn reference_finds_a_problem(img: &Path) -> (bool, String) {
-    let out = common::reference_runs::bounded_output(Command::new("bcachefs-ref").args([
-        "fsck",
-        "-n",
-        img.to_str().unwrap(),
-    ]))
-    .unwrap();
+    let out = common::reference_runs::finished(|| {
+        common::reference_runs::bounded_output(
+            common::reference_runs::deadline("bcachefs-ref", common::reference_runs::TOOL_LIMIT)
+                .args(["fsck", "-n", img.to_str().unwrap()]),
+        )
+        .unwrap()
+    });
     let text =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     // Any line naming an error, but not the options line, whose
@@ -1363,13 +1372,17 @@ fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
         })
     }
 
+    // The mount path belongs to this invocation: the image's own scratch
+    // directory is named with the process id and a counter, so two runs, or two
+    // cases of one run, never share a mount point (#702 RUN-02).
+    let owner = img.parent().unwrap().file_name().unwrap().to_str().unwrap();
     let name = img.file_stem().unwrap().to_str().unwrap();
-    let guest_mount = format!("/mnt/check-oracle-{name}");
+    let guest_mount = format!("/mnt/check-oracle-{owner}-{name}");
     let mount = PathBuf::from(format!("{REF_ROOT}{guest_mount}"));
-    std::fs::create_dir_all(&mount).unwrap();
+    std::fs::create_dir(&mount).expect("the invocation's mount path is unused");
     // The mount runs in the foreground under the shared deadline wrapper, so a
     // mount that never returns ends at the same two minutes as every other run.
-    let mut daemon = Command::new("sh")
+    let daemon = Command::new("sh")
         .args([
             "-c",
             common::reference_runs::WRAPPER,
@@ -1383,10 +1396,40 @@ fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
         .spawn()
         .expect("chore test:vm provides the reference mount");
     let is_mounted = || {
-        Command::new("mountpoint")
+        common::reference_runs::deadline("mountpoint", common::reference_runs::MOUNT_HELPER_LIMIT)
             .args(["-q", mount.to_str().unwrap()])
             .status()
             .is_ok_and(|s| s.success())
+    };
+    // Whatever happens below, no mount and no daemon outlive this call.
+    struct Cleanup<'a> {
+        mount: &'a Path,
+        daemon: Option<std::process::Child>,
+    }
+    impl Drop for Cleanup<'_> {
+        fn drop(&mut self) {
+            if let Some(mut daemon) = self.daemon.take() {
+                let _ = common::reference_runs::deadline(
+                    "fusermount3",
+                    common::reference_runs::MOUNT_HELPER_LIMIT,
+                )
+                .args(["-uz", self.mount.to_str().unwrap()])
+                .status();
+                let _ = daemon.kill();
+                let _ = daemon.wait();
+            }
+            // A directory that cannot be removed is a failed cleanup, not a pass
+            // (#702 RUN-06); a test already failing keeps its own message.
+            if let Err(e) = std::fs::remove_dir(self.mount) {
+                if !std::thread::panicking() && self.mount.exists() {
+                    panic!("{}: mount directory not removed: {e}", self.mount.display());
+                }
+            }
+        }
+    }
+    let mut cleanup = Cleanup {
+        mount: &mount,
+        daemon: Some(daemon),
     };
     let mounted = (0..60).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -1405,14 +1448,27 @@ fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
-        Command::new("fusermount3")
+        common::reference_runs::deadline("fusermount3", common::reference_runs::MOUNT_HELPER_LIMIT)
             .args(["-u", mount.to_str().unwrap()])
             .status()
             .unwrap()
             .success()
             || !is_mounted()
     });
-    let _ = daemon.wait();
+    if unmounted {
+        // A clean unmount ends the foreground daemon; wait for it, bounded by
+        // the wrapper's deadline, and leave nothing for the guard to kill.
+        // A daemon that reached its deadline or was killed did not shut down
+        // cleanly: that fails the case, it is not a pass (#702 RUN-06).
+        let ended = cleanup.daemon.take().unwrap().wait();
+        assert!(
+            ended
+                .as_ref()
+                .is_ok_and(|s| s.code().is_some_and(|c| c != 124 && c != 137)),
+            "{}: the reference daemon did not shut down cleanly: {ended:?}",
+            img.display()
+        );
+    }
     assert!(unmounted, "{}: not unmounted", img.display());
     wrote.unwrap();
 }

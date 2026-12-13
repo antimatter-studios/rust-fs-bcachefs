@@ -27,13 +27,16 @@ use fs_bcachefs::write::Writer;
 use fs_bcachefs::Filesystem;
 use fs_core::FileDevice;
 
-/// The chroot the reference tools live in (scripts/vm-setup.sh), and the
-/// mount point the read-back uses inside it.
+/// The chroot the reference tools live in (scripts/vm-setup.sh). Every
+/// reference mount point inside it belongs to one invocation
+/// (`with_reference_mount_using`), never a fixed path two runs could share.
 const REF_ROOT: &str = "/srv/ref-trixie";
-const MNT: &str = "/mnt/write-oracle";
 const REFERENCE_PROCESS_LIMIT: &str = "120";
 const REFERENCE_MOUNT_LIMIT: &str = "600";
 const MOUNT_COMMAND_LIMIT: &str = "5";
+/// How long cleanup keeps asking a busy reference mount to unmount before it
+/// detaches it, stops its daemon and fails the case (#702 RUN-02).
+const BUSY_UNMOUNT_LIMIT: Duration = Duration::from_secs(10);
 
 /// Run an external process under GNU timeout, with a short kill grace so a
 /// reference process that ignores TERM cannot outlive its test.
@@ -48,10 +51,6 @@ fn deadline_command(program: &str, seconds: &str) -> Command {
 /// Keep a long-lived FUSE daemon in the wrapper's process group so cleanup can
 /// stop the whole group after unmounting. The daemon itself still has a hard
 /// deadline if a test or guest operation gets stuck.
-fn mount_deadline_command() -> Command {
-    mount_deadline_command_for("bcachefs-ref")
-}
-
 fn mount_deadline_command_for(program: &str) -> Command {
     let mut command = Command::new("timeout");
     command
@@ -79,10 +78,6 @@ fn wait_for_process(child: &mut Child, grace: Duration) -> bool {
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-}
-
-fn wait_for_mount(host_mnt: &Path) -> bool {
-    wait_for_mount_using(host_mnt, "mountpoint", Duration::from_secs(30))
 }
 
 fn wait_for_mount_using(host_mnt: &Path, probe: &str, limit: Duration) -> bool {
@@ -200,6 +195,7 @@ fn assert_fsck_clean(img: &Path) {
 fn with_reference_mount<T>(img: &Path, f: impl FnOnce(&Path) -> T) -> T {
     with_reference_mount_using(
         img,
+        "ro,noatime",
         f,
         Path::new(REF_ROOT),
         "bcachefs-ref",
@@ -209,8 +205,11 @@ fn with_reference_mount<T>(img: &Path, f: impl FnOnce(&Path) -> T) -> T {
     )
 }
 
+// The tools are parameters so the lifecycle tests can stand in for them.
+#[allow(clippy::too_many_arguments)]
 fn with_reference_mount_using<T>(
     img: &Path,
+    options: &str,
     f: impl FnOnce(&Path) -> T,
     root: &Path,
     mount: &str,
@@ -251,7 +250,7 @@ fn with_reference_mount_using<T>(
             "fusemount",
             "-f",
             "-o",
-            "ro,noatime",
+            options,
             img.to_str().unwrap(),
             &reference_mnt,
         ])
@@ -336,13 +335,55 @@ fn cleanup_reference_mount(
     };
     let mut failure = None;
     if is_mounted()? {
-        match deadline_command(unmount, MOUNT_COMMAND_LIMIT)
-            .args(["-u", host_mnt.to_str().unwrap()])
-            .status()
-        {
-            Ok(status) if status.success() => {}
-            Ok(status) => failure = Some(format!("unmount {}: {status}", host_mnt.display())),
-            Err(error) => failure = Some(format!("unmount {}: {error}", host_mnt.display())),
+        // A mount is refused as busy while something still holds it, which on
+        // a loaded guest can outlast the test's last write by a moment (#702
+        // RUN-02). Ask again while it is busy, within BUSY_UNMOUNT_LIMIT.
+        let deadline = Instant::now() + BUSY_UNMOUNT_LIMIT;
+        let mut busy;
+        loop {
+            busy = false;
+            match deadline_command(unmount, MOUNT_COMMAND_LIMIT)
+                .args(["-u", host_mnt.to_str().unwrap()])
+                .output()
+            {
+                Ok(out) if out.status.success() => {
+                    failure = None;
+                    break;
+                }
+                Ok(out) => {
+                    let said = String::from_utf8_lossy(&out.stderr);
+                    busy = said.contains("busy");
+                    failure = Some(format!(
+                        "unmount {}: {}: {}",
+                        host_mnt.display(),
+                        out.status,
+                        said.trim()
+                    ));
+                }
+                Err(error) => {
+                    failure = Some(format!("unmount {}: {error}", host_mnt.display()));
+                    break;
+                }
+            }
+            if !busy || !is_mounted()? || Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        // Still mounted: detach it, so no mount outlives the case, and fail.
+        if is_mounted()? {
+            let lazy = deadline_command(unmount, MOUNT_COMMAND_LIMIT)
+                .args(["-uz", host_mnt.to_str().unwrap()])
+                .status();
+            failure = Some(format!(
+                "{}; detached it{}: {lazy:?}",
+                failure.unwrap_or_default(),
+                if busy {
+                    format!(" after it stayed busy for {BUSY_UNMOUNT_LIMIT:?}")
+                } else {
+                    String::new()
+                }
+            ));
         }
     } else if required {
         failure = Some(format!(
@@ -389,7 +430,11 @@ impl MountTestTools {
         let scripts = [
             ("mount", "#!/bin/sh\nroot=$(dirname \"$(dirname \"$0\")\")\ndir=\"$root$6\"\nprintf '%s' \"$$\" > \"$root/daemon-$(basename \"$5\")\"\ncase \"$5\" in *startup-fail*) exit 7;; esac\ntouch \"$dir/mounted\"\nwhile test -e \"$dir/mounted\"; do sleep .05; done\n"),
             ("probe", "#!/bin/sh\ntest -e \"$2/mounted\" || exit 32\n"),
-            ("unmount", if unmount_failure { "#!/bin/sh\nrm \"$2/mounted\"\nexit 42\n" } else { "#!/bin/sh\nrm -f \"$2/mounted\"\n" }),
+            // `-uz` detaches whatever holds the mount, as fusermount3's lazy
+            // unmount does. A plain `-u` while `busy` exists in the mount is
+            // refused as the kernel refuses it (EBUSY) while a process still
+            // has a file or its working directory there.
+            ("unmount", if unmount_failure { "#!/bin/sh\nrm \"$2/mounted\"\nexit 42\n" } else { "#!/bin/sh\necho \"$1\" >> \"$2.unmounts\"\nif test \"$1\" = -uz; then rm -f \"$2/busy\" \"$2/mounted\"; exit 0; fi\nif test -e \"$2/busy\"; then echo \"fusermount3: failed to unmount $2: Device or resource busy\" >&2; exit 1; fi\nrm -f \"$2/mounted\"\n" }),
         ];
         for (name, contents) in scripts {
             let path = bin.join(name);
@@ -407,6 +452,7 @@ impl MountTestTools {
     fn run<T>(&self, name: &str, body: impl FnOnce(&Path) -> T) -> T {
         with_reference_mount_using(
             &self.root.join(name),
+            "ro,noatime",
             body,
             self.root.path(),
             &self.mount,
@@ -471,6 +517,151 @@ fn mount_lifecycle_failed_unmount_is_failure() {
     assert!(std::panic::catch_unwind(|| tools.run("unmount-fails", |_| ())).is_err());
 }
 
+fn daemon_is_gone(tools: &MountTestTools, name: &str) -> bool {
+    let pid = std::fs::read_to_string(tools.root.join(format!("daemon-{name}"))).unwrap();
+    !Command::new("kill")
+        .args(["-0", &pid])
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+fn unmount_calls(host_mnt: &Path) -> Vec<String> {
+    let log = host_mnt.with_extension("unmounts");
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// #702 RUN-02: the intermittent failure was an unmount refused as busy (a
+/// process, or the kernel, still held the mount for a moment after the test's
+/// last write) and judged on that one attempt. Cleanup asks again while the
+/// mount is busy, within a deadline, and the case passes once it is released.
+#[test]
+fn mount_lifecycle_busy_unmount_is_retried_until_released() {
+    let tools = MountTestTools::new(false);
+    let mut seen = PathBuf::new();
+    let released = tools.run("busy-released", |path| {
+        seen = path.to_owned();
+        std::fs::write(path.join("busy"), "").unwrap();
+        let busy = path.join("busy");
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1500));
+            std::fs::remove_file(busy).unwrap();
+        })
+    });
+    released.join().unwrap();
+    let calls = unmount_calls(&seen);
+    assert!(
+        calls.len() > 1 && calls.iter().all(|c| c == "-u"),
+        "the busy mount was asked again, never detached: {calls:?}"
+    );
+    assert!(!seen.exists(), "{} was left behind", seen.display());
+    assert!(daemon_is_gone(&tools, "busy-released"));
+}
+
+/// A mount that stays busy past the deadline is a failure, never a pass, and
+/// still leaves neither a mount, a directory nor a daemon behind.
+#[test]
+fn mount_lifecycle_busy_unmount_past_deadline_fails_and_leaves_nothing() {
+    let tools = MountTestTools::new(false);
+    let mut seen = PathBuf::new();
+    let started = Instant::now();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        tools.run("busy-forever", |path| {
+            seen = path.to_owned();
+            std::fs::write(path.join("busy"), "").unwrap();
+        })
+    }));
+    let took = started.elapsed();
+    assert!(result.is_err(), "a mount that stayed busy passed");
+    assert!(
+        took < BUSY_UNMOUNT_LIMIT + Duration::from_secs(10),
+        "cleanup took {took:?}"
+    );
+    let calls = unmount_calls(&seen);
+    assert_eq!(calls.last().map(String::as_str), Some("-uz"), "{calls:?}");
+    assert!(!seen.exists(), "{} was left behind", seen.display());
+    assert!(daemon_is_gone(&tools, "busy-forever"));
+}
+
+/// Invocations running at the same time each own a mount path, are all
+/// mounted at once, and each comes down without touching the others.
+#[test]
+fn mount_lifecycle_concurrent_invocations_own_their_paths() {
+    const RUNS: usize = 8;
+    let tools = MountTestTools::new(false);
+    let all_mounted = std::sync::Barrier::new(RUNS);
+    let paths: Vec<PathBuf> = std::thread::scope(|scope| {
+        let runs: Vec<_> = (0..RUNS)
+            .map(|n| {
+                let (tools, all_mounted) = (&tools, &all_mounted);
+                scope.spawn(move || {
+                    tools.run(&format!("concurrent-{n}"), |path| {
+                        all_mounted.wait();
+                        assert!(path.join("mounted").exists());
+                        // Half of them are busy for a moment when they finish.
+                        if n % 2 == 0 {
+                            std::fs::write(path.join("busy"), "").unwrap();
+                            let busy = path.join("busy");
+                            std::thread::spawn(move || {
+                                std::thread::sleep(Duration::from_millis(700));
+                                std::fs::remove_file(busy).unwrap();
+                            });
+                        }
+                        path.to_owned()
+                    })
+                })
+            })
+            .collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    let distinct: std::collections::HashSet<_> = paths.iter().collect();
+    assert_eq!(distinct.len(), RUNS, "{paths:?}");
+    for (n, path) in paths.iter().enumerate() {
+        assert!(!path.exists(), "{} was left behind", path.display());
+        assert!(daemon_is_gone(&tools, &format!("concurrent-{n}")));
+    }
+    let left: Vec<_> = std::fs::read_dir(tools.root.join("mnt"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .filter(|name| !name.to_string_lossy().ends_with(".unmounts"))
+        .collect();
+    assert!(left.is_empty(), "left behind: {left:?}");
+}
+
+/// The busy unmount, reproduced on the reference implementation's own FUSE
+/// mount: a process whose working directory is in the mount makes
+/// `fusermount3 -u` fail with EBUSY, and cleanup still brings the mount down
+/// once it has gone, leaving no mount point behind.
+#[test]
+fn reference_mount_busy_unmount_is_reproduced_and_cleaned_up() {
+    let img = scratch("default.img", "busy-unmount");
+    let mut seen = PathBuf::new();
+    let mut holder = with_reference_mount(&img, |host_mnt| {
+        seen = host_mnt.to_owned();
+        let holder = Command::new("sleep")
+            .arg("3")
+            .current_dir(host_mnt)
+            .spawn()
+            .unwrap();
+        let refused = deadline_command("fusermount3", MOUNT_COMMAND_LIMIT)
+            .args(["-u", host_mnt.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            !refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("busy"),
+            "an unmount with a process inside the mount was not refused as busy: {refused:?}"
+        );
+        holder
+    });
+    holder.wait().unwrap();
+    assert!(!seen.exists(), "{} was left behind", seen.display());
+}
+
 /// The bytes of a file a compressor can shrink by a set amount: `random` bytes
 /// of noise in each 4 KiB, then zeros.
 fn partly_compressible(seed: &mut u64, size: usize, random: usize) -> Vec<u8> {
@@ -512,50 +703,39 @@ fn both_checkers_judge_a_bucket_holding_pieces_of_compressed_extents() {
     ]);
     assert!(ok, "the reference formatter refused:\n{text}");
 
-    let host_mnt = PathBuf::from(format!("{REF_ROOT}{MNT}"));
-    std::fs::create_dir_all(&host_mnt).unwrap();
-    let mut daemon = mount_deadline_command()
-        .args(["fusemount", "-f", "-o", "rw,noatime", path, MNT])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::fs::File::create(img.with_extension("fuse.log")).unwrap())
-        .process_group(0)
-        .spawn()
-        .unwrap();
-    let mounted = wait_for_mount(&host_mnt);
-    assert!(mounted, "the reference implementation did not mount {path}");
-    let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        use std::os::unix::fs::FileExt;
-        let mut seed = 380;
-        for (name, random) in [("a", 1500), ("b", 700), ("c", 2800), ("d", 2200)] {
-            let path = host_mnt.join(name);
-            std::fs::write(&path, partly_compressible(&mut seed, 2 << 20, random)).unwrap();
-            let file = std::fs::File::open(&path).unwrap().sync_all();
-            file.unwrap();
-        }
-        for name in ["a", "b", "c", "d"] {
-            let file = std::fs::OpenOptions::new()
-                .write(true)
-                .open(host_mnt.join(name))
-                .unwrap();
-            for (n, at) in (30_000..2 << 20).step_by(173_000).enumerate() {
-                let size = [512, 1024, 4096, 9000][n % 4];
-                let noise = partly_compressible(&mut seed, size, size);
-                file.write_all_at(&noise, at as u64).unwrap();
+    // The mount is this invocation's own, and comes down (unmounted, daemon
+    // stopped, directory removed) whether the writes pass or panic (#702 RUN-02).
+    with_reference_mount_using(
+        &img,
+        "rw,noatime",
+        |host_mnt| {
+            use std::os::unix::fs::FileExt;
+            let mut seed = 380;
+            for (name, random) in [("a", 1500), ("b", 700), ("c", 2800), ("d", 2200)] {
+                let path = host_mnt.join(name);
+                std::fs::write(&path, partly_compressible(&mut seed, 2 << 20, random)).unwrap();
+                let file = std::fs::File::open(&path).unwrap().sync_all();
+                file.unwrap();
             }
-            file.sync_all().unwrap();
-        }
-    }));
-    let _ = deadline_command("fusermount3", MOUNT_COMMAND_LIMIT)
-        .args(["-uz", host_mnt.to_str().unwrap()])
-        .status();
-    let stopped = wait_for_process(&mut daemon, Duration::from_secs(30));
-    if !stopped {
-        stop_process_group(&mut daemon);
-    }
-    if let Err(panic) = written {
-        std::panic::resume_unwind(panic);
-    }
-    assert!(stopped, "the reference mount did not stop");
+            for name in ["a", "b", "c", "d"] {
+                let file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(host_mnt.join(name))
+                    .unwrap();
+                for (n, at) in (30_000..2 << 20).step_by(173_000).enumerate() {
+                    let size = [512, 1024, 4096, 9000][n % 4];
+                    let noise = partly_compressible(&mut seed, size, size);
+                    file.write_all_at(&noise, at as u64).unwrap();
+                }
+                file.sync_all().unwrap();
+            }
+        },
+        Path::new(REF_ROOT),
+        "bcachefs-ref",
+        "mountpoint",
+        "fusermount3",
+        Duration::from_secs(30),
+    );
     // The mount leaves a journal to replay: settled by the reference checker,
     // with nothing to fix, as the write study settles its images.
     let (ok, text) = reference(&["fsck", "-y", path]);

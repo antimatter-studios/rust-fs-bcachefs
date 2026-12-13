@@ -12,7 +12,6 @@ use crate::common::started_superblock;
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
-use std::process::Command;
 
 use common::{ScratchDir, ScratchImage};
 use fs_bcachefs::check::check;
@@ -73,13 +72,15 @@ fn format(args: &[&str]) -> ScratchImage {
         .unwrap()
         .set_len(DEVICE_BYTES)
         .unwrap();
-    let out = common::reference_runs::bounded_output(
-        Command::new("bcachefs-ref")
-            .args(["format", "-q", "--version=1.39"])
-            .args(args)
-            .arg(image.as_path()),
-    )
-    .expect("chore test:vm provides the reference formatter");
+    let out = common::reference_runs::finished(|| {
+        common::reference_runs::bounded_output(
+            common::reference_runs::deadline("bcachefs-ref", common::reference_runs::TOOL_LIMIT)
+                .args(["format", "-q", "--version=1.39"])
+                .args(args)
+                .arg(image.as_path()),
+        )
+        .expect("chore test:vm provides the reference formatter")
+    });
     assert!(out.status.success(), "format {args:?} failed");
     image
 }

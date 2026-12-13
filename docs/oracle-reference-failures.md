@@ -8,8 +8,11 @@ Every guest target that runs the reference tools under a deadline does it throug
 `tests/scripts/reference-key-field-outcomes.sh` fails on a test target with a
 deadline of its own.
 
-`write_oracle` is outside this: it runs the reference with no deadline, so a run
-that does not end blocks the job rather than failing a test (#584).
+`write_oracle` runs its reference tools and mount helpers under `timeout` too
+(`deadline_command`: 120 s a process, 600 s a mount, 5 s kill grace), so a run
+that does not end fails its test rather than blocking the job (#584, #702 RUN-01).
+`tests/scripts/reference-processes-have-deadlines.sh` fails on a bare launch of
+`bcachefs-ref`, `fusemount`, `mountpoint` or `fusermount3` in any test file.
 
 ## A run that reaches the deadline
 
