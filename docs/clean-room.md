@@ -1182,6 +1182,15 @@ measured and is not judged. No reference source was read.
   [40462927967](https://github.com/antimatter-studios/rust-fs-bcachefs/actions/runs/40462927967),
   #163). The checker judges totals after replay, so valid negative journal
   deltas are added before their sign is checked.
+- An `inum` accounting key's (kind 8) total is not judged for its sign. The
+  nightly differential runs changed one in `block4k.img` (seed 1659499,
+  counter 0 to -1099511627775, run 41822822138, #588) and in `default.img`
+  and `block4k.img` (seed 1661384, counter 1 to -2938438894180292487, run
+  42819634457, #701); the reference's `fsck -n` was clean on all three,
+  where this checker reported `accounting_underflow`. The checker now leaves
+  `inum` keys out of the underflow check; `nr_inodes` and every other kind
+  are still judged. `both_checkers_accept_a_negative_inum_accounting_counter`
+  repeats the change on every counter of each fixture's first `inum` key.
 - The superblock's clean bit is cleared after the first entry, and its
   replicas_v0 field lists the journal on the device (`02 01 00`; S4, and the
   checker's "superblock not marked as containing replicas for journal
