@@ -2692,20 +2692,19 @@ fn check_key_fields(id: u8, k: &Bkey, r: &mut Report) {
             ),
         );
     }
-    // An inline_data value is the file's bytes, zero-padded to a u64; the
-    // key covers `size` sectors, so a value past them disagrees with its
-    // size (#835). A size of 0 is a different rule, left to its own check.
+    // An extent key's position is its end, so its size cannot exceed its
+    // offset: the reference refuses "size greater than offset" (#835,
+    // measured on an inline_data key of the aged fixture with 1.39.7). Only
+    // this pair is judged, and a value longer than the size is accepted by
+    // the reference, so the value's length is not part of the rule.
     if (id, k.key_type) == (btree_id::EXTENTS, key_type::INLINE_DATA)
-        && k.size != 0
-        && k.value.len() as u64 > u64::from(k.size) * 512
+        && u64::from(k.size) > k.pos.offset
     {
         r.add(
-            "bkey_inline_data_size",
+            "bkey_size_exceeds_offset",
             format!(
-                "btree {name}: inline_data {} has {} bytes in {} sectors",
-                k.pos,
-                k.value.len(),
-                k.size
+                "btree {name}: inline_data {} has size {} greater than its offset",
+                k.pos, k.size
             ),
         );
     }
@@ -4398,24 +4397,22 @@ mod tests {
     }
 
     #[test]
-    fn an_inline_data_key_larger_than_its_size_is_named() {
+    fn an_inline_data_key_with_a_size_past_its_offset_is_named() {
         // Differential runs 47861176217 and 48635154765 (#835): the
-        // reference refuses an inline_data key whose size is changed so
-        // that its value no longer fits in the sectors it covers.
+        // reference refuses an inline_data key whose size was changed to
+        // more than its offset ("size greater than offset (2 > 1)").
         let mut k = key(key_type::INLINE_DATA, 8, vec![1; 104]);
+        k.pos.offset = 1;
         k.size = 1;
-        // 104 bytes fit in 1 sector; 4096 bytes need 8.
+        assert_eq!(field_kinds(btree_id::EXTENTS, &k), Vec::<&str>::new());
+        k.size = 2;
         assert_eq!(
             field_kinds(btree_id::EXTENTS, &k),
-            Vec::<&str>::new(),
-            "a small file's value fits in its one sector"
+            ["bkey_size_exceeds_offset"]
         );
-        k.value = vec![1; 4096];
-        assert_eq!(
-            field_kinds(btree_id::EXTENTS, &k),
-            ["bkey_inline_data_size"]
-        );
-        k.size = 8;
+        // A value longer than the size is not what the reference refuses.
+        k.size = 1;
+        k.value = vec![1; 1024];
         assert_eq!(field_kinds(btree_id::EXTENTS, &k), Vec::<&str>::new());
     }
 

@@ -57,9 +57,8 @@ enum Change {
     Snapshot(u32),
     Inode(u64),
     KeyType(u8),
-    /// A key whose value is padded to this many bytes and whose size is
-    /// then one sector, so the value no longer fits in what it covers.
-    OverflowOneSector(usize),
+    /// A key whose size is made one more than its offset.
+    OnePastOffset,
 }
 
 /// Change one field of the first key of type `kt` in btree `id` of a copy
@@ -105,11 +104,7 @@ fn refused(set: &str, id: u8, kt: u8, pick: impl Fn(&Bkey) -> bool, change: Chan
             k.pos.inode = inode;
         }
         Change::KeyType(key_type) => k.key_type = key_type,
-        Change::OverflowOneSector(bytes) => {
-            assert!(k.value.len() <= bytes, "{test}: the value is longer");
-            k.value.resize(bytes, 0);
-            k.size = 1;
-        }
+        Change::OnePastOffset => k.size = (k.pos.offset + 1) as u32,
     }
     let pos = k.pos;
     let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
@@ -470,17 +465,18 @@ fn a_backpointer_on_a_device_the_filesystem_lacks_is_refused() {
 
 /// Differential runs 47861176217 (kernel-rootsnap-1663594) and
 /// 48635154765 (kernel-rootsnap-1663836) changed the size of an inline_data
-/// key in the extents btree and the reference refused it (#835). The
-/// value is the file's bytes, so it must fit in the sectors the key covers:
-/// the key's value is made two sectors long and its size one.
+/// key in the extents btree and the reference refused it (#835): measured
+/// with 1.39.7 on the aged fixture, a size one past the key's offset is
+/// "size greater than offset", while a value longer than the size is not
+/// refused at all.
 #[test]
-fn an_inline_data_key_larger_than_its_size_is_refused() {
+fn an_inline_data_key_with_a_size_past_its_offset_is_refused() {
     refused(
         "aged",
         btree_id::EXTENTS,
         key_type::INLINE_DATA,
         any,
-        Change::OverflowOneSector(1024),
-        "bkey_inline_data_size",
+        Change::OnePastOffset,
+        "bkey_size_exceeds_offset",
     );
 }
