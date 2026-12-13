@@ -289,6 +289,132 @@ fn a_damaged_extent_is_reported_missing_never_zeros_as_data() {
             && r.output_offset + r.length > piece.file_offset));
 }
 
+/// A device whose reads fail inside one byte range, as a bad sector does.
+struct FailingRange<'a> {
+    dev: &'a FileDevice,
+    bad: std::ops::Range<u64>,
+}
+
+impl fs_core::BlockRead for FailingRange<'_> {
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> fs_core::Result<()> {
+        let end = offset + buf.len() as u64;
+        if offset < self.bad.end && end > self.bad.start {
+            return Err(fs_core::Error::Io(std::io::Error::other(
+                "the sector does not read",
+            )));
+        }
+        fs_core::BlockRead::read_at(self.dev, offset, buf)
+    }
+    fn size_bytes(&self) -> u64 {
+        fs_core::BlockRead::size_bytes(self.dev)
+    }
+}
+
+/// API-04: bytes the device cannot read are written as zeros in the output
+/// but reported missing, never as data and never as a hole. The same file on
+/// the same device, read without the bad range, is complete and has no
+/// missing range (the negative control).
+#[test]
+fn unreadable_data_is_reported_missing_never_as_real_zero_bytes() {
+    let set = "default";
+    let dev = FileDevice::open(fixture(&format!("{set}.img"))).unwrap();
+    let mut s = Salvage::open(&dev).unwrap();
+    s.index(&dev);
+    let live: Vec<Candidate> = s
+        .all_candidates(&dev)
+        .0
+        .into_iter()
+        .filter(|c| c.state == CandidateState::Live && c.is_file() && c.size > 4096)
+        .collect();
+    let (c, piece) = live
+        .iter()
+        .find_map(|c| {
+            let walk = s.walk_extents(&dev, c);
+            let p = walk.pieces.into_iter().find(|p| {
+                matches!(
+                    &p.kind,
+                    fs_bcachefs::salvage::PieceKind::Data {
+                        unwritten: false,
+                        ..
+                    }
+                )
+            })?;
+            Some((c.clone(), p))
+        })
+        .expect("a file with stored data");
+    let fs_bcachefs::salvage::PieceKind::Data {
+        device_offset: extent_at,
+        data_skip,
+        ..
+    } = piece.kind
+    else {
+        unreachable!()
+    };
+    // The first stored byte this piece's output is read from.
+    let device_offset = extent_at + data_skip;
+    let walk = s.walk_extents(&dev, &c);
+    let plan = s.plan(&walk);
+
+    // Negative control: the healthy device supplies every byte.
+    let mut healthy = Vec::new();
+    let report = s.materialize(&dev, &plan, &mut healthy).unwrap();
+    assert!(report.is_complete(), "{:?}", report.ranges);
+    assert_eq!(report.written, c.size);
+
+    let bad = FailingRange {
+        dev: &dev,
+        bad: device_offset..device_offset + 512,
+    };
+    let mut out = Vec::new();
+    let report = s.materialize(&bad, &plan, &mut out).unwrap();
+    assert_eq!(report.written, c.size, "the output keeps the file's size");
+    assert!(!report.is_complete(), "an unreadable range is reported");
+    let piece_range =
+        piece.file_offset..piece.file_offset + piece.length.min(c.size - piece.file_offset);
+    let overlaps = |r: &fs_bcachefs::salvage::MaterializedRange| {
+        r.output_offset < piece_range.end && r.output_offset + r.length > piece_range.start
+    };
+    let missing: Vec<_> = report.missing().collect();
+    assert!(
+        missing.iter().any(|r| overlaps(r)),
+        "the unreadable piece at file byte {} is not reported missing: {:?}",
+        piece.file_offset,
+        report.ranges
+    );
+    for r in report.missing() {
+        assert!(
+            out[r.output_offset as usize..(r.output_offset + r.length) as usize]
+                .iter()
+                .all(|&b| b == 0),
+            "a missing range is written as zeros"
+        );
+    }
+    // Every output byte that maps onto the unreadable sector is claimed as
+    // missing: no range claiming data or a hole covers it.
+    for r in &report.ranges {
+        let claims_real = !matches!(r.source, fs_bcachefs::salvage::RangeSource::Missing(_));
+        if !claims_real {
+            continue;
+        }
+        if let fs_bcachefs::salvage::RangeSource::Source(at) = r.source {
+            assert!(
+                at + r.length <= device_offset || at >= device_offset + 512,
+                "a range read from the device covers the unreadable sector: {r:?}"
+            );
+        }
+        if let fs_bcachefs::salvage::RangeSource::Extent(at) = r.source {
+            assert_ne!(
+                at, extent_at,
+                "an extent over the unreadable sector is claimed as data: {r:?}"
+            );
+        }
+        assert!(
+            !(matches!(r.source, fs_bcachefs::salvage::RangeSource::Zeros) && overlaps(r)),
+            "unreadable stored data is presented as a hole: {r:?}"
+        );
+    }
+}
+
 #[test]
 fn encrypted_and_multi_device_volumes_are_refused_by_name() {
     for (image, words) in [
