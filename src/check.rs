@@ -818,7 +818,8 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
         // Back-references (#163): an inode one entry names says which, in
         // bi_dir and bi_dir_offset, and that entry names it back. A file
         // with several names, a subvolume's root and an inode with no
-        // back-reference at all are not judged.
+        // back-reference at all (both fields 0) are not judged; either
+        // field set is a back-reference, as the reference judges it (#833).
         for (ino, ks) in inode_keys.iter().filter(|_| both) {
             if subvolume_roots.contains(ino) || roots.contains(ino) {
                 continue;
@@ -835,7 +836,7 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
             };
             let dir = raw.field("dir").unwrap_or(0);
             let off = raw.field("dir_offset").unwrap_or(0);
-            if dir == 0 {
+            if dir == 0 && off == 0 {
                 continue;
             }
             let entry = dirent_keys
