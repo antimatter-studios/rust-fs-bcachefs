@@ -1352,9 +1352,10 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
     // extent that starts before it ends overlaps it (S1's check_extents,
     // "no overlaps"; issue #60).
     let mut prev: Option<(u64, u32, u64)> = None;
-    // Every `reflink_p`: where it is, and the reflink btree sectors
-    // `idx..idx + size` it shows (#139).
-    let mut pointers: Vec<(Bpos, u64, u64)> = Vec::new();
+    // Every `reflink_p`: where it is, the reflink btree sectors
+    // `idx..idx + size` it shows (#139), and the wider range its pads hold
+    // a reference on (#567).
+    let mut pointers: Vec<(Bpos, u64, u64, u64, u64)> = Vec::new();
     // Where each extent's pointers land, for the backpointers no extent claims
     // and those moved off their extent's position.
     let mut claims: BTreeMap<(u64, u64), Vec<Claim>> = BTreeMap::new();
@@ -1375,7 +1376,17 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
         }
         if k.key_type == key_type::REFLINK_P {
             match crate::extent::reflink_p_idx(&k.value) {
-                Ok(idx) => pointers.push((k.pos, idx, idx + u64::from(k.size))),
+                Ok(idx) => {
+                    let end = idx + u64::from(k.size);
+                    let (front, back) = crate::extent::reflink_p_pads(&k.value);
+                    pointers.push((
+                        k.pos,
+                        idx,
+                        end,
+                        idx.saturating_sub(u64::from(front)),
+                        end.saturating_add(u64::from(back)),
+                    ));
+                }
                 Err(e) => r.add("reflink", format!("extent {}: {e}", k.pos)),
             }
         }
@@ -1517,7 +1528,10 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
     // cover its whole range, and each indirect extent's refcount is the
     // number of pointers into it (S1 9.1.6: the count of references; the
     // kernel oracle's clone pair, two pointers each, passes the reference
-    // checker). Each indirect extent's data is checked as an extent's is.
+    // checker). A pointer's front_pad and back_pad reach further than the
+    // range it reads, and each indirect extent they reach counts it too
+    // (#567: the reference's "reflink key has wrong refcount" after a pad
+    // was set). Each indirect extent's data is checked as an extent's is.
     let indirect: Vec<&Bkey> = trees
         .get(&btree_id::REFLINK)
         .into_iter()
@@ -1525,14 +1539,14 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
         .filter(|k| k.key_type == key_type::REFLINK_V)
         .collect();
     let mut refs = vec![0u64; indirect.len()];
-    for (pos, idx, end) in &pointers {
+    for (pos, idx, end, held_from, held_to) in &pointers {
         let mut at = *idx;
         for (n, v) in indirect.iter().enumerate() {
-            if v.start_offset() < *end && v.pos.offset > *idx {
+            if v.start_offset() < *held_to && v.pos.offset > *held_from {
                 refs[n] += 1;
-                if v.start_offset() <= at {
-                    at = at.max(v.pos.offset);
-                }
+            }
+            if v.start_offset() < *end && v.pos.offset > *idx && v.start_offset() <= at {
+                at = at.max(v.pos.offset);
             }
         }
         if at < *end {
@@ -4994,6 +5008,17 @@ mod tests {
             k.pos.offset = u64::MAX;
             assert_eq!(field_kinds(ACCOUNTING, &k), ["accounting_key_junk_at_end"]);
         }
+    }
+
+    #[test]
+    fn a_reflink_pointers_pads_are_read_from_its_second_word() {
+        // #567: front_pad at bytes 8..12, back_pad at 12..16.
+        let mut value = 5504u64.to_le_bytes().to_vec();
+        value.extend_from_slice(&3u32.to_le_bytes());
+        value.extend_from_slice(&7u32.to_le_bytes());
+        assert_eq!(crate::extent::reflink_p_pads(&value), (3, 7));
+        assert_eq!(crate::extent::reflink_p_pads(&value[..12]), (3, 0));
+        assert_eq!(crate::extent::reflink_p_pads(&value[..8]), (0, 0));
     }
 
     #[test]
