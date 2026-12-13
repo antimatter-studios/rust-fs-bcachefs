@@ -1778,6 +1778,78 @@ fn both_checkers_reject_a_negative_accounting_counter() {
     );
 }
 
+/// A compression type's counter (kind 4: extents, sectors before, sectors
+/// after) is what the extents stored with that type add up to (#616: on
+/// lz4.img the reference printed "accounting mismatch for compression
+/// incompressible: got 501 12730 12730 should be 500 12666 12666" where this
+/// checker was clean). The same difference, one extent of 64 sectors, and
+/// each counter changed alone, through the writer on a copy of lz4.img.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_reject_a_compression_counter_out_of_step() {
+    use fs_bcachefs::btree;
+    use fs_bcachefs::write::Writer;
+
+    const ACCOUNTING: u8 = 20;
+    // Kind 4, compression type 5 (incompressible).
+    const INCOMPRESSIBLE: u64 = 0x0405 << 48;
+    assert!(
+        Path::new("/usr/local/bin/bcachefs-ref").exists(),
+        "the reference checker is not here: run `chore test:vm`"
+    );
+    let dir = ScratchDir::new("check-compression-accounting");
+    assert_seen_by_reference(&dir);
+    let src = fixture("lz4.img");
+    let (bad, text) = reference_finds_a_problem(&src);
+    assert!(!bad, "the unchanged fixture must be clean:\n{text}");
+    assert!(check(&FileDevice::open(&src).unwrap()).unwrap().clean());
+    let counter = {
+        let dev = FileDevice::open(&src).unwrap();
+        let sb = Superblock::read(&dev).unwrap();
+        btree::walk(&dev, &sb, ACCOUNTING)
+            .unwrap()
+            .into_iter()
+            .find(|k| k.pos.inode == INCOMPRESSIBLE && k.value.len() >= 24)
+            .expect("lz4.img counts its incompressible extents")
+    };
+    for (name, delta) in [
+        ("one-extent", [1i64, 64, 64]),
+        ("extents", [1, 0, 0]),
+        ("uncompressed", [0, 64, 0]),
+        ("compressed", [0, 0, 64]),
+    ] {
+        let img = dir.path().join(format!("compression-{name}.img"));
+        common::copy_sparse(&src, &img);
+        let mut wrong = counter.clone();
+        for (i, d) in delta.iter().enumerate() {
+            let w = i64::from_le_bytes(wrong.value[i * 8..i * 8 + 8].try_into().unwrap());
+            wrong.value[i * 8..i * 8 + 8].copy_from_slice(&(w + d).to_le_bytes());
+        }
+        let mut writer = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+        writer.insert(ACCOUNTING, vec![wrong]).unwrap();
+        drop(writer);
+
+        let (bad, text) = reference_finds_a_problem(&img);
+        let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+        println!(
+            "compression verdict: {name} {delta:?}: reference {} / ours {:?}",
+            if bad { "problem" } else { "clean" },
+            ours.problems.iter().map(|p| p.kind).collect::<Vec<_>>()
+        );
+        assert!(
+            bad && text.contains("accounting mismatch for compression incompressible"),
+            "{name}: {text}"
+        );
+        assert!(
+            ours.problems.iter().any(|p| p.kind == "accounting_mismatch"
+                && p.detail.contains("compression incompressible")),
+            "{name} {delta:?} was not reported: {:?}\n{text}",
+            ours.problems
+        );
+        std::fs::remove_file(&img).ok();
+    }
+}
+
 /// A btree's per-snapshot counters (kind 5: keys, bytes, data sectors) are
 /// what the btree holds in that snapshot; the reference recounts them.
 #[cfg(feature = "write")]
