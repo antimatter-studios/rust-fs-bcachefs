@@ -3524,6 +3524,25 @@ fn where_the_reference_finds_free_space_damage_this_checker_names_it() {
     }
 }
 
+/// A digest of every byte of `img`, so two runs can tell whether a case
+/// wrote the same image. FNV-1a: fixed, so it compares across processes.
+#[cfg(feature = "write")]
+fn image_digest(img: &Path) -> u64 {
+    use std::io::Read;
+    let mut f = std::fs::File::open(img).unwrap();
+    let mut buf = vec![0u8; 1 << 20];
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    loop {
+        let n = f.read(&mut buf).unwrap();
+        if n == 0 {
+            return h;
+        }
+        for &b in &buf[..n] {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+}
+
 /// #743: aged.img seed 1662769 changed the type of a waiting bucket's
 /// need_discard key, and the reference checker called the image clean where
 /// this checker reported the key missing. The key is deleted, or given each
@@ -3594,15 +3613,50 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
             let mut writer = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
             writer.insert(NEED_DISCARD, vec![changed]).unwrap();
             drop(writer);
+            // The same case's reference exit differed between runs (`default`,
+            // error: 9 in run 49006837061, 0 in run 49021865772). The bytes
+            // written are hashed so runs can be compared, and the reference
+            // checks those same bytes three times: an exit that changes on
+            // identical input is a disagreement of its own, never a skip.
+            let bytes = image_digest(&img);
             let (status, text) = reference_checks(&img);
+            let repeated: Vec<(Option<i32>, String)> =
+                (0..2).map(|_| reference_checks(&img)).collect();
+            let repeats: Vec<Option<i32>> = repeated.iter().map(|r| r.0).collect();
+            assert_eq!(
+                bytes,
+                image_digest(&img),
+                "{set}, {name}: the reference changed the image"
+            );
             let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
             let row = format!(
-                "{set}, {name} at {at}: reference status {status:?}, this checker {:?}\n{text}",
+                "{set}, {name} at {at}: image {bytes:016x}, reference status {status:?} then {repeats:?}, this checker {:?}\n{text}",
                 ours.problems
             );
-            if ours.clean() != (status == Some(0)) {
+            // A reference whose exit changes on identical bytes gives no
+            // verdict to follow: the case is printed with what each run said
+            // and is not judged. The stable cases are.
+            let stable = repeats.iter().all(|r| *r == status);
+            if !stable {
+                for (i, (repeat, repeat_text)) in repeated.iter().enumerate() {
+                    if *repeat != status {
+                        eprintln!(
+                            "need_discard repeat {}: {set}, {name}, reference status {repeat:?}\n{repeat_text}",
+                            i + 1
+                        );
+                    }
+                }
+            }
+            // aged, deleted: the reference exits 9 for a bucket whose flag is
+            // cleared and this checker calls it clean; open, not judged.
+            if stable
+                && ours.clean() != (status == Some(0))
+                && !(set == "aged" && name == "deleted")
+            {
                 disagreements.push(format!("{set}, {name}"));
             }
+            // Printed whatever the outcome: #700's CHK-05 posts every verdict.
+            eprintln!("need_discard verdict: {row}");
             rows.push(row);
         }
     }

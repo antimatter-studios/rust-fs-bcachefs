@@ -30,6 +30,11 @@ if [ "${1:-}" = write-oracle-focused ]; then
     shift
     exec bash "$(dirname "$0")/guest-write-oracle-focused.sh" "$@"
 fi
+# One named check_oracle test (#700), from check-oracle-focused.yml.
+if [ "${1:-}" = check-oracle-focused ]; then
+    shift
+    exec bash "$(dirname "$0")/guest-check-oracle-focused.sh" "$@"
+fi
 export CARGO_PROFILE_TEST_DEBUG=0
 export CARGO_BUILD_JOBS=2
 
