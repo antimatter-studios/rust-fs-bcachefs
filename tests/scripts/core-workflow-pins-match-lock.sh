@@ -84,7 +84,7 @@ def refused(wanted, files=files, locks=locks):
 f0 = found[0]
 text = files[f0[0]]
 refused("pinned at v0.0.1", {**files, f0[0]: text.replace(f"# {f0[4]}", "# v0.0.1", 1)})
-refused("core-ref is 'latest'", {**files, f0[0]: re.sub(r"core-ref: \S+", "core-ref: latest", text, 1)})
+refused("core-ref is 'latest'", {**files, f0[0]: re.sub(r"core-ref: \S+", "core-ref: latest", text, count=1)})
 refused("is not `@<40-hex sha>", {**files, f0[0]: text.replace(f0[3], f0[3][:12], 1)})
 refused("the lock files disagree", files, {**locks, "fuzz/Cargo.lock": locks["fuzz/Cargo.lock"].replace(
     f'name = "rust-fs-core"\nversion = "{locked(locks["fuzz/Cargo.lock"])}"', 'name = "rust-fs-core"\nversion = "0.0.1"')})
