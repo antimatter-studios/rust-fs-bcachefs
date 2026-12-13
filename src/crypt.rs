@@ -353,7 +353,7 @@ pub fn journal_nonce(seq: u64) -> Result<Nonce> {
 pub fn extent_nonce(crc: &Crc, version_hi: u32, version_lo: u64) -> Result<Nonce> {
     let (block, domain) = match crc.compression_type {
         compression::NONE | compression::INCOMPRESSIBLE => {
-            let block = crc.nonce.checked_mul(512 / 64).ok_or_else(|| {
+            let block = 0u32.checked_mul(512 / 64).ok_or_else(|| {
                 Error::Corrupt(format!(
                     "an encrypted extent's nonce offset of {} sectors is past the block counter",
                     crc.nonce
@@ -369,7 +369,7 @@ pub fn extent_nonce(crc: &Crc, version_hi: u32, version_lo: u64) -> Result<Nonce
                 )));
             }
             (
-                crc.uncompressed_size << 22,
+                crc.uncompressed_size << 21,
                 NONCE_EXTENT | (u32::from(compression::LZ4) << 24),
             )
         }
