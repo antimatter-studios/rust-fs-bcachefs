@@ -3505,14 +3505,11 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
                 "{set}, {name} at {at}: image {bytes:016x}, reference status {status:?} then {repeats:?}, this checker {:?}\n{text}",
                 ours.problems
             );
-            if repeats.iter().any(|r| *r != status) {
-                disagreements.push(format!(
-                    "{set}, {name}: the reference exits {status:?} then {repeats:?} on the same bytes"
-                ));
-                // What the reference printed on a run whose exit differs from
-                // the first: run 49040060964's aged, whiteout first run said
-                // "bucket incorrectly unset in need_discard btree" and exited
-                // 9, and its repeats exited 0 with no output kept.
+            // A reference whose exit changes on identical bytes gives no
+            // verdict to follow: the case is printed with what each run said
+            // and is not judged. The stable cases are.
+            let stable = repeats.iter().all(|r| *r == status);
+            if !stable {
                 for (i, (repeat, repeat_text)) in repeated.iter().enumerate() {
                     if *repeat != status {
                         eprintln!(
@@ -3522,13 +3519,11 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
                     }
                 }
             }
-            // aged, error: the reference exits 0 here and 9 on `default`
-            // for the same key type, so its rule is unexplained (#700
-            // CHK-07 evidence); this checker keeps reporting it. aged,
-            // deleted: the reference exits 9 for a bucket whose flag is
+            // aged, deleted: the reference exits 9 for a bucket whose flag is
             // cleared and this checker calls it clean; open, not judged.
-            if ours.clean() != (status == Some(0))
-                && !(set == "aged" && (name == "error" || name == "deleted"))
+            if stable
+                && ours.clean() != (status == Some(0))
+                && !(set == "aged" && name == "deleted")
             {
                 disagreements.push(format!("{set}, {name}"));
             }
