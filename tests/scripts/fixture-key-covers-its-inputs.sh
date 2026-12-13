@@ -289,6 +289,7 @@ case "$1 $2" in
         esac
         ;;
     "release download")
+        if [ "${FAKE_DOWNLOAD:-ok}" != ok ]; then echo "gh: Service Unavailable (HTTP 503)" >&2; exit 4; fi
         while [ "$#" -gt 0 ]; do
             if [ "$1" = --dir ]; then dir="$2"; fi
             shift
@@ -347,6 +348,11 @@ esac
     r, _ = kept("fetch", tag, "0" * 64, str(out))
     check(r.returncode != 0 and "no fallback" in r.stderr, "other bytes than the recorded digest were accepted")
     check(not (out / "fixtures.tar.gz").exists(), "refused bytes were left behind")
+    r, calls = kept("fetch", tag, digest, str(out), FAKE_DOWNLOAD="fail")
+    check(r.returncode != 0, "a failed download was not a failure")
+    check(calls.count("release download") == 2, f"a failed download was not tried KEPT_FIXTURES_TRIES times: {calls}")
+    check(f"gh release download {tag}" in r.stderr and "status 4" in r.stderr,
+          f"a failed download did not name its command and status: {r.stderr!r}")
 
     r, calls = kept("publish", str(scratch / "asset"), "123", FAKE_API="miss")
     check(r.returncode == 0, f"publish failed: {r.stderr}")

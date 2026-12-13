@@ -99,12 +99,16 @@ select_build() {
 }
 
 fetch() {
-    local tag="$1" want="$2" dir="$3" got attempt=0
+    local tag="$1" want="$2" dir="$3" got attempt=0 status
     [ -n "$tag" ] && [ -n "$want" ] && [ -n "$dir" ] || die "fetch needs a tag, a sha256 and a directory"
     mkdir -p "$dir"
-    until "$gh" release download "$tag" --repo "$repo" --pattern fixtures.tar.gz --dir "$dir" --clobber; do
+    while :; do
+        status=0
+        "$gh" release download "$tag" --repo "$repo" --pattern fixtures.tar.gz --dir "$dir" --clobber || status=$?
+        [ "$status" != 0 ] || break
         attempt=$((attempt + 1))
-        [ "$attempt" -lt "$tries" ] || die "cannot download fixtures.tar.gz of $tag"
+        [ "$attempt" -lt "$tries" ] ||
+            die "gh release download $tag failed with status $status after $attempt tries; fixtures.tar.gz not downloaded"
         sleep "$pause"
     done
     got="$(sha256_of "$dir/fixtures.tar.gz")"
