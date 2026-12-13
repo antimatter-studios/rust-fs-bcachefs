@@ -45,6 +45,7 @@ FILES=(
     scripts/kernel-oracle-boot.sh
     scripts/kernel-oracle-init.sh
     scripts/kernel-oracle-hang.py
+    scripts/reference-tools-install.sh
     scripts/cli-install.sh
     # The reference pin.
     scripts/vm-setup.sh

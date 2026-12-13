@@ -202,6 +202,13 @@ const UNCOUNTED_KEY_TYPES: [u8; 3] = [
 const ACCT_BTREE: u64 = 6;
 /// The kind of a compression type's accounting key (S4, #105).
 const ACCT_COMPRESSION: u64 = 4;
+/// The kind of accounting key that counts one inode's usage, which the
+/// lister prints as `inum` (S8: the reference's own journal carries
+/// `inum -1 -14 -14`). The reference does not judge its total's sign:
+/// counter 0 at -1099511627775 (#588, block4k) and counter 1 at
+/// -2938438894180292487 (#701, default and block4k) were both clean
+/// under its `fsck -n`.
+const ACCT_INUM: u64 = 8;
 /// The logged_ops, reconcile_work and reconcile_work_phys btrees.
 const LOGGED_OPS: u8 = 17;
 const RECONCILE_WORK: u8 = 18;
@@ -381,31 +388,12 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
             None => continue,
         }
     }
-    // Accounting keys are totals after journal replay: negative deltas are
-    // valid in the journal, but a total below zero is an underflow (#163).
-    for k in trees
-        .get(&ACCOUNTING)
-        .into_iter()
-        .flatten()
-        .filter(|k| k.key_type == KEY_ACCOUNTING)
-    {
-        for (i, word) in k.value.chunks_exact(8).enumerate() {
-            let total = i64::from_le_bytes(word.try_into().unwrap());
-            if total < 0 {
-                r.add(
-                    "accounting_underflow",
-                    format!(
-                        "accounting key {} counter {i} has negative total {total}",
-                        k.pos
-                    ),
-                );
-            }
-        }
-    }
+    check_accounting_underflow(&trees, &mut r);
     check_replicas_entries(&trees, &sb, &mut r);
     if sb.is_clean() {
         check_replicas_counters(&trees, &sb, &mut r);
         check_inode_count(&trees, &mut r);
+        check_compression_accounting(&trees, &mut r);
     }
     // A btree's own accounting key (#381, #741). Like the other allocation
     // figures, only on a filesystem shut down cleanly.
@@ -1332,9 +1320,10 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
     // extent that starts before it ends overlaps it (S1's check_extents,
     // "no overlaps"; issue #60).
     let mut prev: Option<(u64, u32, u64)> = None;
-    // Every `reflink_p`: where it is, and the reflink btree sectors
-    // `idx..idx + size` it shows (#139).
-    let mut pointers: Vec<(Bpos, u64, u64)> = Vec::new();
+    // Every `reflink_p`: where it is, the reflink btree sectors
+    // `idx..idx + size` it shows (#139), and the wider range its pads hold
+    // a reference on (#567).
+    let mut pointers: Vec<(Bpos, u64, u64, u64, u64)> = Vec::new();
     // Where each extent's pointers land, for the backpointers no extent claims
     // and those moved off their extent's position.
     let mut claims: BTreeMap<(u64, u64), Vec<Claim>> = BTreeMap::new();
@@ -1355,7 +1344,17 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
         }
         if k.key_type == key_type::REFLINK_P {
             match crate::extent::reflink_p_idx(&k.value) {
-                Ok(idx) => pointers.push((k.pos, idx, idx + u64::from(k.size))),
+                Ok(idx) => {
+                    let end = idx + u64::from(k.size);
+                    let (front, back) = crate::extent::reflink_p_pads(&k.value);
+                    pointers.push((
+                        k.pos,
+                        idx,
+                        end,
+                        idx.saturating_sub(u64::from(front)),
+                        end.saturating_add(u64::from(back)),
+                    ));
+                }
                 Err(e) => r.add("reflink", format!("extent {}: {e}", k.pos)),
             }
         }
@@ -1497,7 +1496,10 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
     // cover its whole range, and each indirect extent's refcount is the
     // number of pointers into it (S1 9.1.6: the count of references; the
     // kernel oracle's clone pair, two pointers each, passes the reference
-    // checker). Each indirect extent's data is checked as an extent's is.
+    // checker). A pointer's front_pad and back_pad reach further than the
+    // range it reads, and each indirect extent they reach counts it too
+    // (#567: the reference's "reflink key has wrong refcount" after a pad
+    // was set). Each indirect extent's data is checked as an extent's is.
     let indirect: Vec<&Bkey> = trees
         .get(&btree_id::REFLINK)
         .into_iter()
@@ -1505,14 +1507,14 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
         .filter(|k| k.key_type == key_type::REFLINK_V)
         .collect();
     let mut refs = vec![0u64; indirect.len()];
-    for (pos, idx, end) in &pointers {
+    for (pos, idx, end, held_from, held_to) in &pointers {
         let mut at = *idx;
         for (n, v) in indirect.iter().enumerate() {
-            if v.start_offset() < *end && v.pos.offset > *idx {
+            if v.start_offset() < *held_to && v.pos.offset > *held_from {
                 refs[n] += 1;
-                if v.start_offset() <= at {
-                    at = at.max(v.pos.offset);
-                }
+            }
+            if v.start_offset() < *end && v.pos.offset > *idx && v.start_offset() <= at {
+                at = at.max(v.pos.offset);
             }
         }
         if at < *end {
@@ -3188,6 +3190,31 @@ fn check_alloc_v4_value(name: &str, k: &Bkey, r: &mut Report) {
     }
 }
 
+/// Accounting keys are totals after journal replay: negative deltas are
+/// valid in the journal, but a total below zero is an underflow (#163).
+/// An `inum` key's total is left out, as the reference leaves it (#701).
+fn check_accounting_underflow(trees: &BTreeMap<u8, Vec<Bkey>>, r: &mut Report) {
+    for k in trees
+        .get(&ACCOUNTING)
+        .into_iter()
+        .flatten()
+        .filter(|k| k.key_type == KEY_ACCOUNTING && k.pos.inode >> 56 != ACCT_INUM)
+    {
+        for (i, word) in k.value.chunks_exact(8).enumerate() {
+            let total = i64::from_le_bytes(word.try_into().unwrap());
+            if total < 0 {
+                r.add(
+                    "accounting_underflow",
+                    format!(
+                        "accounting key {} counter {i} has negative total {total}",
+                        k.pos
+                    ),
+                );
+            }
+        }
+    }
+}
+
 /// The kinds of accounting key whose own fields the reference was seen to
 /// judge on read (#219): `nr_inodes`, `replicas` and `dev_data_type`.
 const ACCT_NR_INODES: u64 = 0;
@@ -3413,6 +3440,98 @@ fn check_inode_count(trees: &BTreeMap<u8, Vec<Bkey>>, r: &mut Report) {
             "accounting_mismatch",
             format!("nr_inodes: the btree holds {held} inodes; the accounting says {said}"),
         );
+    }
+}
+
+/// A compression type's accounting key (kind 4, the type in the next byte)
+/// counts the extents stored with that type, their sectors before and their
+/// sectors after (S4: the lz4 fixture's [404, 6585, 6585] for its 404
+/// incompressible extents; S3: the reference's "accounting mismatch for
+/// compression incompressible: got 501 12730 12730 should be 500 12666
+/// 12666", #616). Each extent counts once, from its crc entry. Measured only
+/// for extents with one pointer, so where an extent has more, or an indirect
+/// extent is compressed, nothing is judged. A type with no key counts none.
+/// Clean only, like the other allocation figures.
+fn check_compression_accounting(trees: &BTreeMap<u8, Vec<Bkey>>, r: &mut Report) {
+    use crate::extent::{compression, parse_entries, ExtentEntry};
+    let entries_of = |v: &[u8]| parse_entries(v).unwrap_or_default();
+    let compressed = |e: &ExtentEntry| matches!(e, ExtentEntry::Crc(c) if c.compression_type != compression::NONE);
+    // An indirect extent's share has not been measured.
+    if trees
+        .get(&btree_id::REFLINK)
+        .into_iter()
+        .flatten()
+        .filter(|k| k.key_type == key_type::REFLINK_V)
+        .any(|k| {
+            k.value
+                .get(8..)
+                .is_some_and(|v| entries_of(v).iter().any(compressed))
+        })
+    {
+        return;
+    }
+    let mut want: BTreeMap<u8, [u64; 3]> = BTreeMap::new();
+    for k in trees
+        .get(&btree_id::EXTENTS)
+        .into_iter()
+        .flatten()
+        .filter(|k| k.key_type == key_type::EXTENT)
+    {
+        let entries = entries_of(&k.value);
+        let ptrs = entries
+            .iter()
+            .filter(|e| matches!(e, ExtentEntry::Ptr(_)))
+            .count();
+        let crc = entries.iter().find_map(|e| match e {
+            ExtentEntry::Crc(c) if c.compression_type != compression::NONE => Some(*c),
+            _ => None,
+        });
+        let Some(c) = crc else { continue };
+        if ptrs != 1 {
+            return;
+        }
+        let t = want.entry(c.compression_type).or_default();
+        t[0] += 1;
+        t[1] += u64::from(c.uncompressed_size);
+        t[2] += u64::from(c.compressed_size);
+    }
+    let mut have: BTreeMap<u8, [u64; 3]> = BTreeMap::new();
+    for k in trees.get(&ACCOUNTING).into_iter().flatten().filter(|k| {
+        k.key_type == KEY_ACCOUNTING
+            && k.pos.inode >> 56 == ACCT_COMPRESSION
+            && k.pos.inode & 0x0000_ffff_ffff_ffff == 0
+            && k.pos.offset == 0
+            && k.pos.snapshot == 0
+    }) {
+        let ty = (k.pos.inode >> 48) as u8;
+        have.insert(
+            ty,
+            [0, 1, 2].map(|i| k.value.get(i * 8..i * 8 + 8).map_or(0, |w| le64(w, 0))),
+        );
+    }
+    let types: BTreeSet<u8> = want.keys().chain(have.keys()).copied().collect();
+    for ty in types {
+        let (w, h) = (
+            want.get(&ty).copied().unwrap_or_default(),
+            have.get(&ty).copied().unwrap_or_default(),
+        );
+        if w != h {
+            let name = match ty {
+                compression::GZIP => "gzip".to_string(),
+                compression::LZ4 => "lz4".to_string(),
+                compression::ZSTD => "zstd".to_string(),
+                compression::INCOMPRESSIBLE => "incompressible".to_string(),
+                other => format!("type {other}"),
+            };
+            r.add(
+                "accounting_mismatch",
+                format!(
+                    "compression {name}: the extents hold {} extents, {} sectors before, {} \
+                     after; the accounting says {}, {}, {}",
+                    w[0], w[1], w[2], h[0], h[1], h[2]
+                ),
+            );
+        }
     }
 }
 
@@ -4122,6 +4241,45 @@ mod tests {
         assert!(r.problems.is_empty());
     }
 
+    /// The reference's verdicts on negative totals: `nr_inodes` at -1 is
+    /// "Accounting underflow" (S8, run 40462927967); the two `inum` keys the
+    /// differential runs changed were clean (#588, #701).
+    #[test]
+    fn a_negative_total_is_an_underflow_except_on_an_inum_key() {
+        let kinds = |inode: u64, counters: &[i64]| {
+            let mut k = key(
+                KEY_ACCOUNTING,
+                0,
+                counters.iter().flat_map(|c| c.to_le_bytes()).collect(),
+            );
+            k.pos.inode = inode;
+            let mut btrees = BTreeMap::new();
+            btrees.insert(ACCOUNTING, vec![k]);
+            let mut r = Report::default();
+            check_accounting_underflow(&btrees, &mut r);
+            r.problems.iter().map(|p| p.kind).collect::<Vec<_>>()
+        };
+        assert_eq!(kinds(ACCT_NR_INODES, &[-1]), ["accounting_underflow"]);
+        assert_eq!(kinds(ACCT_NR_INODES, &[3]), Vec::<&str>::new());
+        // #701: default.img and block4k.img, seed 1661384, counter 1.
+        assert_eq!(
+            kinds(577305179381039104, &[14, -2938438894180292487, 14]),
+            Vec::<&str>::new()
+        );
+        // #588: block4k.img, seed 1659499, counter 0.
+        assert_eq!(
+            kinds(609393326726053888, &[-1099511627775, 0, 0]),
+            Vec::<&str>::new()
+        );
+        assert_eq!(577305179381039104u64 >> 56, ACCT_INUM);
+        assert_eq!(609393326726053888u64 >> 56, ACCT_INUM);
+        // Every other kind is still judged.
+        assert_eq!(
+            kinds(ACCT_SNAPSHOT_BTREE << 56, &[-1, 0, 0]),
+            ["accounting_underflow"]
+        );
+    }
+
     #[test]
     fn accounting_keys_the_reference_refuses_are_named() {
         // The guest probes of #219 on default.img: each change below was
@@ -4785,6 +4943,17 @@ mod tests {
     }
 
     #[test]
+    fn a_reflink_pointers_pads_are_read_from_its_second_word() {
+        // #567: front_pad at bytes 8..12, back_pad at 12..16.
+        let mut value = 5504u64.to_le_bytes().to_vec();
+        value.extend_from_slice(&3u32.to_le_bytes());
+        value.extend_from_slice(&7u32.to_le_bytes());
+        assert_eq!(crate::extent::reflink_p_pads(&value), (3, 7));
+        assert_eq!(crate::extent::reflink_p_pads(&value[..12]), (3, 0));
+        assert_eq!(crate::extent::reflink_p_pads(&value[..8]), (0, 0));
+    }
+
+    #[test]
     fn a_reflink_pointer_whose_index_is_below_its_front_pad_is_named() {
         // Differential run 41193184068 (#470): "idx < front_pad".
         let pointer = |idx: u64, front_pad: u32| {
@@ -5039,6 +5208,81 @@ mod tests {
                 assert!(report.problems[0].detail.contains(&format!("size {size}")));
             }
         }
+    }
+
+    #[test]
+    fn a_compression_counter_is_what_its_extents_add_up_to() {
+        // #616: lz4.img's incompressible counter one extent of 64 sectors
+        // over what its extents hold is an accounting mismatch.
+        let crc = |c: u64, u: u64, ty: u64| 0b10 | (c - 1) << 2 | (u - 1) << 9 | 5 << 24 | ty << 28;
+        let ptr = |sector: u64| 1 | sector << 4;
+        let extent = |words: &[u64]| {
+            let mut k = key(
+                key_type::EXTENT,
+                64,
+                words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+            );
+            k.pos.inode = 4096;
+            k.size = 64;
+            k
+        };
+        let counter = |ty: u64, v: [u64; 3]| {
+            let mut k = key(
+                KEY_ACCOUNTING,
+                0,
+                v.iter().flat_map(|w| w.to_le_bytes()).collect(),
+            );
+            k.pos.inode = ACCT_COMPRESSION << 56 | ty << 48;
+            k
+        };
+        let report = |extents: Vec<Bkey>, accounting: Vec<Bkey>| {
+            let mut r = Report::default();
+            let trees = BTreeMap::from([(btree_id::EXTENTS, extents), (ACCOUNTING, accounting)]);
+            check_compression_accounting(&trees, &mut r);
+            r
+        };
+        let raw = || extent(&[crc(64, 64, 5), ptr(1024)]);
+        let lz4 = || extent(&[crc(16, 64, 3), ptr(2048)]);
+        let plain = || extent(&[ptr(4096)]);
+        let both = || vec![counter(5, [1, 64, 64]), counter(3, [1, 64, 16])];
+        assert!(report(vec![raw(), lz4(), plain()], both()).clean());
+
+        let over = report(
+            vec![raw(), lz4()],
+            vec![counter(5, [2, 128, 128]), counter(3, [1, 64, 16])],
+        );
+        assert_eq!(over.problems.len(), 1, "{over:?}");
+        assert_eq!(over.problems[0].kind, "accounting_mismatch");
+        assert!(over.problems[0]
+            .detail
+            .contains("compression incompressible"));
+        for (i, wrong) in [[1, 64, 17], [1, 63, 16], [0, 64, 16]]
+            .into_iter()
+            .enumerate()
+        {
+            let r = report(
+                vec![raw(), lz4()],
+                vec![counter(5, [1, 64, 64]), counter(3, wrong)],
+            );
+            assert_eq!(r.problems.len(), 1, "{i}: {r:?}");
+            assert!(r.problems[0].detail.contains("compression lz4"), "{r:?}");
+        }
+        // Extents of a type with no key, and a key with no extents.
+        assert_eq!(
+            report(vec![raw(), lz4()], vec![counter(5, [1, 64, 64])])
+                .problems
+                .len(),
+            1
+        );
+        assert_eq!(
+            report(vec![plain()], vec![counter(4, [1, 8, 8])])
+                .problems
+                .len(),
+            1
+        );
+        // Two pointers: not measured, not judged.
+        let two = extent(&[crc(64, 64, 5), ptr(1024), ptr(8192)]);
+        assert!(report(vec![two], vec![]).clean());
     }
 
     #[test]

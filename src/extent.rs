@@ -188,6 +188,19 @@ pub fn reflink_p_idx(v: &[u8]) -> Result<u64> {
     Ok(crate::util::le64(v, 0) & ((1 << 56) - 1))
 }
 
+/// A `reflink_p` value's front_pad and back_pad: the u32s at bytes 8..12
+/// and 12..16 (the reference lister prints both; #470 measured the front
+/// one, #567 both). The pointer holds a reference on the reflink btree's
+/// sectors `idx - front_pad .. idx + size + back_pad`, not only on the
+/// `idx..idx + size` it reads. A value too short to hold them has none.
+pub fn reflink_p_pads(v: &[u8]) -> (u32, u32) {
+    let pad = |at: usize| {
+        v.get(at..at + 4)
+            .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    (pad(8), pad(12))
+}
+
 pub fn parse_entries(v: &[u8]) -> Result<Vec<ExtentEntry>> {
     Ok(entries(v)?.0)
 }

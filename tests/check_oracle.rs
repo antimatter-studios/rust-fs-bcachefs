@@ -1778,6 +1778,143 @@ fn both_checkers_reject_a_negative_accounting_counter() {
     );
 }
 
+/// An `inum` accounting key (kind 8) counts one inode's usage. The
+/// differential runs changed one to a negative total and the reference was
+/// clean (#588, #701); this checker reported `accounting_underflow`. The
+/// same change through the writer, on every counter, judged by both.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_accept_a_negative_inum_accounting_counter() {
+    use fs_bcachefs::btree;
+    use fs_bcachefs::write::Writer;
+
+    const ACCOUNTING: u8 = 20;
+    const ACCT_INUM: u64 = 8;
+    assert!(
+        Path::new("/usr/local/bin/bcachefs-ref").exists(),
+        "the reference checker is not here: run `chore test:vm`"
+    );
+    let dir = ScratchDir::new("check-inum-accounting");
+    assert_seen_by_reference(&dir);
+    for fixture_name in ["default.img", "block4k.img"] {
+        let src = {
+            let dev = FileDevice::open(fixture(fixture_name)).unwrap();
+            let sb = Superblock::read(&dev).unwrap();
+            btree::walk(&dev, &sb, ACCOUNTING)
+                .unwrap()
+                .into_iter()
+                .find(|k| k.pos.inode >> 56 == ACCT_INUM && k.value.len() >= 8)
+                .expect("the fixture has an inum accounting key")
+        };
+        for counter in 0..src.value.len() / 8 {
+            let img = dir
+                .path()
+                .join(format!("inum-{fixture_name}-{counter}.img"));
+            common::copy_sparse(fixture(fixture_name), &img);
+            let mut negative = src.clone();
+            negative.value[counter * 8..counter * 8 + 8]
+                .copy_from_slice(&(-2938438894180292487i64).to_le_bytes());
+            let mut writer = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+            writer.insert(ACCOUNTING, vec![negative]).unwrap();
+            drop(writer);
+
+            let (bad, text) = reference_finds_a_problem(&img);
+            let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+            println!(
+                "inum verdict: {fixture_name} {} counter {counter}: reference {} / ours {:?}",
+                src.pos,
+                if bad { "problem" } else { "clean" },
+                ours.problems.iter().map(|p| p.kind).collect::<Vec<_>>()
+            );
+            assert!(
+                !bad,
+                "the reference refused {fixture_name} counter {counter}:\n{text}"
+            );
+            assert!(
+                !ours
+                    .problems
+                    .iter()
+                    .any(|p| p.kind == "accounting_underflow"),
+                "{fixture_name} counter {counter}: {:?}",
+                ours.problems
+            );
+            std::fs::remove_file(&img).ok();
+        }
+    }
+}
+
+/// A compression type's counter (kind 4: extents, sectors before, sectors
+/// after) is what the extents stored with that type add up to (#616: on
+/// lz4.img the reference printed "accounting mismatch for compression
+/// incompressible: got 501 12730 12730 should be 500 12666 12666" where this
+/// checker was clean). The same difference, one extent of 64 sectors, and
+/// each counter changed alone, through the writer on a copy of lz4.img.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_reject_a_compression_counter_out_of_step() {
+    use fs_bcachefs::btree;
+    use fs_bcachefs::write::Writer;
+
+    const ACCOUNTING: u8 = 20;
+    // Kind 4, compression type 5 (incompressible).
+    const INCOMPRESSIBLE: u64 = 0x0405 << 48;
+    assert!(
+        Path::new("/usr/local/bin/bcachefs-ref").exists(),
+        "the reference checker is not here: run `chore test:vm`"
+    );
+    let dir = ScratchDir::new("check-compression-accounting");
+    assert_seen_by_reference(&dir);
+    let src = fixture("lz4.img");
+    let (bad, text) = reference_finds_a_problem(&src);
+    assert!(!bad, "the unchanged fixture must be clean:\n{text}");
+    assert!(check(&FileDevice::open(&src).unwrap()).unwrap().clean());
+    let counter = {
+        let dev = FileDevice::open(&src).unwrap();
+        let sb = Superblock::read(&dev).unwrap();
+        btree::walk(&dev, &sb, ACCOUNTING)
+            .unwrap()
+            .into_iter()
+            .find(|k| k.pos.inode == INCOMPRESSIBLE && k.value.len() >= 24)
+            .expect("lz4.img counts its incompressible extents")
+    };
+    for (name, delta) in [
+        ("one-extent", [1i64, 64, 64]),
+        ("extents", [1, 0, 0]),
+        ("uncompressed", [0, 64, 0]),
+        ("compressed", [0, 0, 64]),
+    ] {
+        let img = dir.path().join(format!("compression-{name}.img"));
+        common::copy_sparse(&src, &img);
+        let mut wrong = counter.clone();
+        for (i, d) in delta.iter().enumerate() {
+            let w = i64::from_le_bytes(wrong.value[i * 8..i * 8 + 8].try_into().unwrap());
+            wrong.value[i * 8..i * 8 + 8].copy_from_slice(&(w + d).to_le_bytes());
+        }
+        let mut writer = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+        writer.insert(ACCOUNTING, vec![wrong]).unwrap();
+        drop(writer);
+
+        let (bad, text) = reference_finds_a_problem(&img);
+        let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+        println!(
+            "compression verdict: {name} {delta:?}: reference {} / ours {:?}",
+            if bad { "problem" } else { "clean" },
+            ours.problems.iter().map(|p| p.kind).collect::<Vec<_>>()
+        );
+        assert!(
+            bad && text.contains("accounting mismatch for compression incompressible"),
+            "{name}: {text}"
+        );
+        assert!(
+            ours.problems.iter().any(|p| p.kind == "accounting_mismatch"
+                && p.detail.contains("compression incompressible")),
+            "{name} {delta:?} was not reported: {:?}\n{text}",
+            ours.problems
+        );
+        std::fs::remove_file(&img).ok();
+    }
+}
+
 /// A btree's per-snapshot counters (kind 5: keys, bytes, data sectors) are
 /// what the btree holds in that snapshot; the reference recounts them.
 #[cfg(feature = "write")]
@@ -5299,6 +5436,66 @@ fn a_shared_extent_sector_is_reported_when_bucket_totals_balance() {
                 .iter()
                 .any(|problem| problem.kind == "backpointer_to_missing_ptr"),
             "{set}: {:?}",
+            ours.problems
+        );
+    }
+}
+
+/// #567 (nightly run 41633956585, kernel.img seed 1660845): a `reflink_p`
+/// holds a reference on the indirect extents its front_pad and back_pad
+/// reach as well as on those `idx..idx + size` shows. The reference
+/// recounts each `reflink_v`'s refcount over `idx - front_pad .. idx + size
+/// + back_pad` and prints "reflink key has wrong refcount" when a pad
+/// reaches one more indirect extent than its refcount says.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_count_a_reflink_pointers_pads_in_the_refcount() {
+    use fs_bcachefs::btree;
+    use fs_bcachefs::write::Writer;
+
+    assert!(
+        Path::new("/usr/local/bin/bcachefs-ref").exists(),
+        "the reference checker is not here: run `chore test:vm`"
+    );
+    // (case, byte range of the pad in the value, the pad)
+    let cases: [(&str, std::ops::Range<usize>, u32); 2] =
+        [("front-pad", 8..12, 1), ("back-pad", 12..16, 1)];
+    for (name, at, pad) in cases {
+        let dir = ScratchDir::new("check-reflink-pad");
+        assert_seen_by_reference(&dir);
+        let img = dir.into_image(format!("{name}.img"));
+        common::copy_sparse(fixture("kernel.img"), &img);
+
+        let (bad, text) = reference_finds_a_problem(&img);
+        assert!(!bad, "{name}: the unchanged fixture must be clean:\n{text}");
+        assert!(check(&FileDevice::open(&img).unwrap()).unwrap().clean());
+
+        // A pointer with an indirect extent on each side of its range.
+        let dev = FileDevice::open(&img).unwrap();
+        let sb = Superblock::read(&dev).unwrap();
+        let mut k = btree::walk(&dev, &sb, btree_id::EXTENTS)
+            .unwrap()
+            .into_iter()
+            .filter(|k| k.key_type == bkey::key_type::REFLINK_P && k.value.len() >= 16)
+            .find(|k| fs_bcachefs::extent::reflink_p_idx(&k.value).is_ok_and(|i| i >= 64))
+            .expect("kernel.img has a reflink_p past the first indirect extent");
+        drop(dev);
+        k.value[at].copy_from_slice(&pad.to_le_bytes());
+        let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+        w.insert(btree_id::EXTENTS, vec![k.clone()]).unwrap();
+        drop(w);
+
+        let (bad, text) = reference_finds_a_problem(&img);
+        assert!(
+            bad && text.contains("reflink key has wrong refcount"),
+            "{name}: the reference did not name the refcount, so this case proves nothing:\n{text}"
+        );
+        let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+        assert!(
+            ours.problems.iter().any(|p| p.kind == "reflink_refcount"),
+            "{name}: a pad on reflink_p {} reaches one more indirect extent, and this checker \
+             did not report its refcount: {:?}\n{text}",
+            k.pos,
             ours.problems
         );
     }
