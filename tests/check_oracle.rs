@@ -1418,7 +1418,13 @@ fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
                 let _ = daemon.kill();
                 let _ = daemon.wait();
             }
-            let _ = std::fs::remove_dir(self.mount);
+            // A directory that cannot be removed is a failed cleanup, not a pass
+            // (#702 RUN-06); a test already failing keeps its own message.
+            if let Err(e) = std::fs::remove_dir(self.mount) {
+                if !std::thread::panicking() && self.mount.exists() {
+                    panic!("{}: mount directory not removed: {e}", self.mount.display());
+                }
+            }
         }
     }
     let mut cleanup = Cleanup {
@@ -1452,7 +1458,16 @@ fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
     if unmounted {
         // A clean unmount ends the foreground daemon; wait for it, bounded by
         // the wrapper's deadline, and leave nothing for the guard to kill.
-        let _ = cleanup.daemon.take().unwrap().wait();
+        // A daemon that reached its deadline or was killed did not shut down
+        // cleanly: that fails the case, it is not a pass (#702 RUN-06).
+        let ended = cleanup.daemon.take().unwrap().wait();
+        assert!(
+            ended
+                .as_ref()
+                .is_ok_and(|s| s.code().is_some_and(|c| c != 124 && c != 137)),
+            "{}: the reference daemon did not shut down cleanly: {ended:?}",
+            img.display()
+        );
     }
     assert!(unmounted, "{}: not unmounted", img.display());
     wrote.unwrap();
