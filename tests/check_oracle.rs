@@ -3492,7 +3492,9 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
             // identical input is a disagreement of its own, never a skip.
             let bytes = image_digest(&img);
             let (status, text) = reference_checks(&img);
-            let repeats: Vec<Option<i32>> = (0..2).map(|_| reference_checks(&img).0).collect();
+            let repeated: Vec<(Option<i32>, String)> =
+                (0..2).map(|_| reference_checks(&img)).collect();
+            let repeats: Vec<Option<i32>> = repeated.iter().map(|r| r.0).collect();
             assert_eq!(
                 bytes,
                 image_digest(&img),
@@ -3507,6 +3509,18 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
                 disagreements.push(format!(
                     "{set}, {name}: the reference exits {status:?} then {repeats:?} on the same bytes"
                 ));
+                // What the reference printed on a run whose exit differs from
+                // the first: run 49040060964's aged, whiteout first run said
+                // "bucket incorrectly unset in need_discard btree" and exited
+                // 9, and its repeats exited 0 with no output kept.
+                for (i, (repeat, repeat_text)) in repeated.iter().enumerate() {
+                    if *repeat != status {
+                        eprintln!(
+                            "need_discard repeat {}: {set}, {name}, reference status {repeat:?}\n{repeat_text}",
+                            i + 1
+                        );
+                    }
+                }
             }
             // aged, error: the reference exits 0 here and 9 on `default`
             // for the same key type, so its rule is unexplained (#700
