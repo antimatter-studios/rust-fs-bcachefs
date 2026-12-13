@@ -3683,6 +3683,33 @@ with that number. That this count is the reference's is held by every fixture
 checking clean, and by `check_oracle.rs`, which changes and removes the key in the
 guest and requires both checkers to report it. No GPL source was read.
 
+## A compression counter against its extents (#616)
+
+Differential [run 42475842401](https://github.com/antimatter-studios/rust-fs-bcachefs/actions/runs/42475842401)
+re-stamped a node of `lz4.img` (seed 1661200). This crate called the image
+clean. The reference checker 1.39.7 exits 9 and prints "accounting mismatch for
+compression incompressible: got 501 12730 12730 should be 500 12666 12666".
+
+The counter is the accounting key of kind 4 with the compression type in the
+next byte (`0x0405 << 48` for incompressible). Its three words are extents,
+sectors before compression and sectors after, one extent counted for each extent
+key whose crc entry names that type, with that entry's uncompressed and
+compressed sizes. The unchanged `lz4.img` holds `[501, 12730, 12730]` at
+`0x0405 << 48`, and the reference's "should be" on every changed copy below is
+`501 12730 12730`. Through the writer on copies of `lz4.img` (2026-12-13, the
+reference in the `bcachefs-oracle:1.39.7` container), each change printed the
+mismatch with the counter as written after "got": one extent of 64 sectors
+added to all three words (`got 502 12794 12794`), and 1, 64 and 64 added to each
+word alone (`got 502 12730 12730`, `got 501 12794 12730`, `got 501 12730
+12794`). This crate's checker on `main` called all four clean, and now reports
+`accounting_mismatch` naming the same numbers. Every fixture still checks clean,
+including `lz4`, `gzip`, `zstd`, `bgcompress` and `kernel`.
+
+Not measured: an extent with more than one pointer, and a compressed indirect
+extent in the reflink btree. Where the filesystem holds either, no compression
+counter is judged. Like the other allocation figures, the counters are judged
+only on a filesystem shut down cleanly. No GPL source was read.
+
 ## A set key with a value in the dirents btree (#775)
 
 Differential [run 46765366924](https://github.com/antimatter-studios/rust-fs-bcachefs/actions/runs/46765366924)

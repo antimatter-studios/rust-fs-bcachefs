@@ -400,6 +400,7 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
     if sb.is_clean() {
         check_replicas_counters(&trees, &sb, &mut r);
         check_inode_count(&trees, &mut r);
+        check_compression_accounting(&trees, &mut r);
     }
     // A btree's own accounting key (#381, #741). Like the other allocation
     // figures, only on a filesystem shut down cleanly.
@@ -3393,6 +3394,98 @@ fn check_inode_count(trees: &BTreeMap<u8, Vec<Bkey>>, r: &mut Report) {
     }
 }
 
+/// A compression type's accounting key (kind 4, the type in the next byte)
+/// counts the extents stored with that type, their sectors before and their
+/// sectors after (S4: the lz4 fixture's [404, 6585, 6585] for its 404
+/// incompressible extents; S3: the reference's "accounting mismatch for
+/// compression incompressible: got 501 12730 12730 should be 500 12666
+/// 12666", #616). Each extent counts once, from its crc entry. Measured only
+/// for extents with one pointer, so where an extent has more, or an indirect
+/// extent is compressed, nothing is judged. A type with no key counts none.
+/// Clean only, like the other allocation figures.
+fn check_compression_accounting(trees: &BTreeMap<u8, Vec<Bkey>>, r: &mut Report) {
+    use crate::extent::{compression, parse_entries, ExtentEntry};
+    let entries_of = |v: &[u8]| parse_entries(v).unwrap_or_default();
+    let compressed = |e: &ExtentEntry| matches!(e, ExtentEntry::Crc(c) if c.compression_type != compression::NONE);
+    // An indirect extent's share has not been measured.
+    if trees
+        .get(&btree_id::REFLINK)
+        .into_iter()
+        .flatten()
+        .filter(|k| k.key_type == key_type::REFLINK_V)
+        .any(|k| {
+            k.value
+                .get(8..)
+                .is_some_and(|v| entries_of(v).iter().any(compressed))
+        })
+    {
+        return;
+    }
+    let mut want: BTreeMap<u8, [u64; 3]> = BTreeMap::new();
+    for k in trees
+        .get(&btree_id::EXTENTS)
+        .into_iter()
+        .flatten()
+        .filter(|k| k.key_type == key_type::EXTENT)
+    {
+        let entries = entries_of(&k.value);
+        let ptrs = entries
+            .iter()
+            .filter(|e| matches!(e, ExtentEntry::Ptr(_)))
+            .count();
+        let crc = entries.iter().find_map(|e| match e {
+            ExtentEntry::Crc(c) if c.compression_type != compression::NONE => Some(*c),
+            _ => None,
+        });
+        let Some(c) = crc else { continue };
+        if ptrs != 1 {
+            return;
+        }
+        let t = want.entry(c.compression_type).or_default();
+        t[0] += 1;
+        t[1] += u64::from(c.uncompressed_size);
+        t[2] += u64::from(c.compressed_size);
+    }
+    let mut have: BTreeMap<u8, [u64; 3]> = BTreeMap::new();
+    for k in trees.get(&ACCOUNTING).into_iter().flatten().filter(|k| {
+        k.key_type == KEY_ACCOUNTING
+            && k.pos.inode >> 56 == ACCT_COMPRESSION
+            && k.pos.inode & 0x0000_ffff_ffff_ffff == 0
+            && k.pos.offset == 0
+            && k.pos.snapshot == 0
+    }) {
+        let ty = (k.pos.inode >> 48) as u8;
+        have.insert(
+            ty,
+            [0, 1, 2].map(|i| k.value.get(i * 8..i * 8 + 8).map_or(0, |w| le64(w, 0))),
+        );
+    }
+    let types: BTreeSet<u8> = want.keys().chain(have.keys()).copied().collect();
+    for ty in types {
+        let (w, h) = (
+            want.get(&ty).copied().unwrap_or_default(),
+            have.get(&ty).copied().unwrap_or_default(),
+        );
+        if w != h {
+            let name = match ty {
+                compression::GZIP => "gzip".to_string(),
+                compression::LZ4 => "lz4".to_string(),
+                compression::ZSTD => "zstd".to_string(),
+                compression::INCOMPRESSIBLE => "incompressible".to_string(),
+                other => format!("type {other}"),
+            };
+            r.add(
+                "accounting_mismatch",
+                format!(
+                    "compression {name}: the extents hold {} extents, {} sectors before, {} \
+                     after; the accounting says {}, {}, {}",
+                    w[0], w[1], w[2], h[0], h[1], h[2]
+                ),
+            );
+        }
+    }
+}
+
 /// For a clean one-device filesystem, alloc_v4 keys independently record the
 /// occupied sectors by data type. The reference's black-box verdicts for
 /// changed replicas counters (#497) agree with these totals. Recovery can
@@ -5016,6 +5109,81 @@ mod tests {
                 assert!(report.problems[0].detail.contains(&format!("size {size}")));
             }
         }
+    }
+
+    #[test]
+    fn a_compression_counter_is_what_its_extents_add_up_to() {
+        // #616: lz4.img's incompressible counter one extent of 64 sectors
+        // over what its extents hold is an accounting mismatch.
+        let crc = |c: u64, u: u64, ty: u64| 0b10 | (c - 1) << 2 | (u - 1) << 9 | 5 << 24 | ty << 28;
+        let ptr = |sector: u64| 1 | sector << 4;
+        let extent = |words: &[u64]| {
+            let mut k = key(
+                key_type::EXTENT,
+                64,
+                words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+            );
+            k.pos.inode = 4096;
+            k.size = 64;
+            k
+        };
+        let counter = |ty: u64, v: [u64; 3]| {
+            let mut k = key(
+                KEY_ACCOUNTING,
+                0,
+                v.iter().flat_map(|w| w.to_le_bytes()).collect(),
+            );
+            k.pos.inode = ACCT_COMPRESSION << 56 | ty << 48;
+            k
+        };
+        let report = |extents: Vec<Bkey>, accounting: Vec<Bkey>| {
+            let mut r = Report::default();
+            let trees = BTreeMap::from([(btree_id::EXTENTS, extents), (ACCOUNTING, accounting)]);
+            check_compression_accounting(&trees, &mut r);
+            r
+        };
+        let raw = || extent(&[crc(64, 64, 5), ptr(1024)]);
+        let lz4 = || extent(&[crc(16, 64, 3), ptr(2048)]);
+        let plain = || extent(&[ptr(4096)]);
+        let both = || vec![counter(5, [1, 64, 64]), counter(3, [1, 64, 16])];
+        assert!(report(vec![raw(), lz4(), plain()], both()).clean());
+
+        let over = report(
+            vec![raw(), lz4()],
+            vec![counter(5, [2, 128, 128]), counter(3, [1, 64, 16])],
+        );
+        assert_eq!(over.problems.len(), 1, "{over:?}");
+        assert_eq!(over.problems[0].kind, "accounting_mismatch");
+        assert!(over.problems[0]
+            .detail
+            .contains("compression incompressible"));
+        for (i, wrong) in [[1, 64, 17], [1, 63, 16], [0, 64, 16]]
+            .into_iter()
+            .enumerate()
+        {
+            let r = report(
+                vec![raw(), lz4()],
+                vec![counter(5, [1, 64, 64]), counter(3, wrong)],
+            );
+            assert_eq!(r.problems.len(), 1, "{i}: {r:?}");
+            assert!(r.problems[0].detail.contains("compression lz4"), "{r:?}");
+        }
+        // Extents of a type with no key, and a key with no extents.
+        assert_eq!(
+            report(vec![raw(), lz4()], vec![counter(5, [1, 64, 64])])
+                .problems
+                .len(),
+            1
+        );
+        assert_eq!(
+            report(vec![plain()], vec![counter(4, [1, 8, 8])])
+                .problems
+                .len(),
+            1
+        );
+        // Two pointers: not measured, not judged.
+        let two = extent(&[crc(64, 64, 5), ptr(1024), ptr(8192)]);
+        assert!(report(vec![two], vec![]).clean());
     }
 
     #[test]
