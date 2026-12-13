@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       test:
-        description: module::test inside tests/main.rs
+        description: module::test or module inside tests/main.rs, several separated by spaces
         default: check_oracle_snapshot_claims::both_checkers_report_an_unlinked_root_beside_a_live_claimant
       runs:
         description: How many times to run it
@@ -96,12 +96,21 @@ jobs:
           set -euo pipefail
           vm=../fs-linux-test-harness/scripts/vm.sh
           share="$("$vm" share)"
-          bash ../rust-fs-core/scripts/stage-siblings.sh "$share" rust-fs-core -- \
-            "$vm" guest-test reference-timeout-repeat "$REPEAT_TEST" "$REPEAT_RUNS"
+          # Several tests or modules, separated by spaces, each in its turn;
+          # each keeps its own counts log.
+          status=0
+          mkdir -p "$RUNNER_TEMP/counts"
+          for t in $REPEAT_TEST; do
+            bash ../rust-fs-core/scripts/stage-siblings.sh "$share" rust-fs-core -- \
+              "$vm" guest-test reference-timeout-repeat "$t" "$REPEAT_RUNS" || status=1
+            cp -f .vm-share/logs/reference-timeout-repeat.log "$RUNNER_TEMP/counts/${t//::/__}.log" || status=1
+          done
+          cp -f "$RUNNER_TEMP"/counts/*.log .vm-share/logs/ || true
+          exit "$status"
       - name: Keep the counts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: reference-timeout-repeat
-          path: .vm-share/logs/reference-timeout-repeat.log
+          path: .vm-share/logs/*.log
           if-no-files-found: error
