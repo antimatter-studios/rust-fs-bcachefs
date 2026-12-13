@@ -133,6 +133,7 @@ python3 "$here/scripts/fixture-tree.py" "$work/root/tree"
 cp "$here/scripts/kernel-oracle-init.sh" "$work/root/init"
 cp "$here/scripts/ficlone.c" "$work/ficlone.c"
 cp "$here/scripts/prealloc.c" "$work/prealloc.c"
+cp "$here/scripts/oracle/install-reference-debs.sh" "$work/install-reference-debs.sh"
 chmod 0755 "$work/root/init"
 
 echo "kernel-oracle: building the module in a Debian 13 container"
@@ -152,19 +153,15 @@ build_step build-run "$BUILD_LIMIT" - \
     apt-get update -qq
     apt-get install -y -qq --no-install-recommends ca-certificates curl busybox-static \
         kmod xz-utils zstd cpio gcc libc6-dev >/dev/null
-    install -d -m 0755 /etc/apt/keyrings
-    curl -fsSL -o /etc/apt/keyrings/apt.bcachefs.org.asc https://apt.bcachefs.org/apt.bcachefs.org.asc
-    echo "deb [signed-by=/etc/apt/keyrings/apt.bcachefs.org.asc] https://apt.bcachefs.org/trixie bcachefs-tools-release main" \
-        >/etc/apt/sources.list.d/apt.bcachefs.org.list
-    apt-get update -qq
     arch="$(dpkg --print-architecture)"
     apt-get install -y -qq --no-install-recommends -t trixie-backports \
         "linux-image-$arch" "linux-headers-$arch" >/dev/null
     # The module is built from its source by DKMS, whose compiler output
     # can quote it: stderr stays in the container, and a failure reports
-    # only its status (#153, docs/clean-room.md).
-    apt-get install -y -qq --no-install-recommends \
-        "bcachefs-kernel-dkms=1:$REF_VERSION" "bcachefs-tools=1:$REF_VERSION" \
+    # only its status (#153, docs/clean-room.md). The pinned packages come
+    # from the pool of the repository by digest: its index names only the newest
+    # release (#825).
+    bash /work/install-reference-debs.sh "$REF_VERSION" bcachefs-kernel-dkms bcachefs-tools \
         >/dev/null 2>/tmp/dkms-install.err || {
         echo "kernel-oracle: the reference module did not install (apt-get exited $?); its output stays in the container, unprinted" >&2
         exit 1
