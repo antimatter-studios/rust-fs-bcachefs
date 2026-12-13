@@ -383,6 +383,16 @@ with tempfile.TemporaryDirectory(prefix='guest-fixture-cleanup-test.') as tmp:
             assert 'default.img' in log and 'chore fixtures:clean' in log, log
             assert stale.read_bytes() == b'filesystem left by an interrupted build'
             assert not (case / 'events').exists(), 'tools started before preflight refusal'
+            # The cleanup the refusal names removes the images; the next build then
+            # runs to the end and publishes, so the refusal is not a dead end (#625).
+            stale.unlink()
+            (partial / 'cached.json').write_text('published manifest from another job')
+            retry, again = start('interrupted-output-retry', 'format-hold', partial)
+            await_ready(retry, again)
+            (again / 'release').touch()
+            finish(retry, again, 0)
+            assert (partial / 'default.img').exists(), 'the build after the cleanup published nothing'
+            assert (partial / 'default.img').read_bytes() != b'filesystem left by an interrupted build'
         for mode, status in [('format-fail', 31), ('check-fail', 1),
                              ('mount-fail', 1), ('copy-fail', 34)]:
             if not wanted(mode): continue
@@ -463,7 +473,7 @@ with tempfile.TemporaryDirectory(prefix='guest-fixture-cleanup-test.') as tmp:
             proc, case = start('busy-unmount', 'unmount-fail')
             finish(proc, case, 1, retained=True)
         if not selected:
-            assert ran == dict(status=10, signal=16, descendant=3), ('cases that ran', ran)
+            assert ran == dict(status=11, signal=16, descendant=3), ('cases that ran', ran)
         passed = True
     finally:
         for proc in processes:
