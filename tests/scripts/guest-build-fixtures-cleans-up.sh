@@ -383,16 +383,20 @@ with tempfile.TemporaryDirectory(prefix='guest-fixture-cleanup-test.') as tmp:
             assert 'default.img' in log and 'chore fixtures:clean' in log, log
             assert stale.read_bytes() == b'filesystem left by an interrupted build'
             assert not (case / 'events').exists(), 'tools started before preflight refusal'
-            # The cleanup the refusal names removes the images; the next build then
-            # runs to the end and publishes, so the refusal is not a dead end (#625).
-            stale.unlink()
-            (partial / 'cached.json').write_text('published manifest from another job')
+            # The cleanup the refusal names, `chore fixtures:clean`, is
+            # `rm -rf .vm-share/fixtures`: the whole directory goes. The next
+            # build recreates it, runs to the end and publishes, so the refusal
+            # is not a dead end (#625).
+            import shutil
+            shutil.rmtree(partial)
             retry, again = start('interrupted-output-retry', 'format-hold', partial)
             await_ready(retry, again)
+            assert partial.is_dir(), 'the build after the cleanup did not recreate its output'
+            # Another job publishes beside this build; finish() checks it survives.
+            (partial / 'cached.json').write_text('published manifest from another job')
             (again / 'release').touch()
             finish(retry, again, 0)
             assert (partial / 'default.img').exists(), 'the build after the cleanup published nothing'
-            assert (partial / 'default.img').read_bytes() != b'filesystem left by an interrupted build'
         for mode, status in [('format-fail', 31), ('check-fail', 1),
                              ('mount-fail', 1), ('copy-fail', 34)]:
             if not wanted(mode): continue
