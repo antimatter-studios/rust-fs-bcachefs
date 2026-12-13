@@ -23,9 +23,13 @@ env:
   CI_APT_WRAPPER: sudo
   CHORE_VERSION: "0.11.0"
   CARGO_BUILD_JOBS: "2"
-  # check-oracle-focused.yml measured this guest's need (its sweep, 2026-12-07).
-  FLTH_SHARED_MEMORY: 1408M
-  FLTH_SHARED_CPUS: "4"
+  # The tier, not a size: the guest is the harness's `low` profile, with no
+  # memory or CPU override, and a suite fits it by capping concurrency, never by
+  # enlarging the guest (fs-linux-test-harness#290). It is named because the
+  # self-hosted pool's runner template sets FLTH_RESOURCE_PROFILE=high, whose
+  # 8 GiB guest the 3072 MiB CI QEMU budget refuses; the harness README asks
+  # self-hosted runners to select `low`.
+  FLTH_RESOURCE_PROFILE: low
   KEPT_TAG: differential-fixtures-1
   KEPT_TARBALL: 6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7
   CHECK_ORACLE_TEST: ${{ inputs.test || 'both_checkers_agree_on_a_need_discard_key_gone_or_changed_type' }}
