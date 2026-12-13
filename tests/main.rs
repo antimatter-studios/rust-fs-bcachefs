@@ -10,6 +10,7 @@ mod check_oracle_never_started;
 mod check_oracle_reconcile_dirent;
 mod check_oracle_snapshot_claims;
 mod check_oracle_started_superblock;
+mod check_oracle_subvol_root;
 #[cfg(feature = "cli")]
 mod cli_export_tree_args;
 #[cfg(feature = "cli")]
