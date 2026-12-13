@@ -58,10 +58,13 @@ env:
   CI_APT_WRAPPER: sudo
   CARGO_TERM_COLOR: always
   CHORE_VERSION: "0.11.0"
-  # Retain serial test execution while sizing the guest to fit the 3072 MiB
-  # harness CI budget, including the 384 MiB QEMU overhead.
-  FLTH_SHARED_MEMORY: 2560M
-  FLTH_SHARED_CPUS: "4"
+  # The tier, not a size: the guest is the harness's `low` profile, with no
+  # memory or CPU override, and a suite fits it by capping concurrency, never by
+  # enlarging the guest (fs-linux-test-harness#290). It is named because the
+  # self-hosted pool's runner template sets FLTH_RESOURCE_PROFILE=high, whose
+  # 8 GiB guest the 3072 MiB CI QEMU budget refuses; the harness README asks
+  # self-hosted runners to select `low`.
+  FLTH_RESOURCE_PROFILE: low
   # A boot that finds the node's memory in use waits for it to come back. The
   # jobs run on the shared self-hosted pool, where the runner pods have no
   # memory limit of their own, and a guest of a few GiB plus a neighbour's can
@@ -429,8 +432,6 @@ jobs:
     runs-on: ${{ needs.fixtures-gate.outputs.runner }}
     timeout-minutes: 45
     env:
-      # The fixture guest is separate from the kernel-oracle guest.
-      FLTH_SHARED_MEMORY: 2G
       BCACHEFS_STOP_FIXTURE_GUEST: "1"
     steps:
       - uses: actions/checkout@v4
@@ -811,9 +812,6 @@ jobs:
     needs: [changes, guest-smoke-gate]
     runs-on: ${{ needs.guest-smoke-gate.outputs.runner }}
     timeout-minutes: 30
-    env:
-      # Leave RAM for QEMU and the runner inside the 4 GiB job allocation.
-      FLTH_SHARED_MEMORY: 2G
     steps:
       - uses: actions/checkout@v4
       # The job's own cgroup is what it held: sampled from here, after

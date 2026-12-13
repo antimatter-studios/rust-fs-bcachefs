@@ -9,10 +9,6 @@ on:
       - scripts/guest-key-fields-focused.sh
       - tests/scripts/key-fields-focused-uses-kept-assets.sh
   workflow_dispatch:
-    inputs:
-      memory:
-        description: Guest memory for this run (the sweep names 768M, 1024M, 1536M)
-        default: 1536M
 
 permissions:
   contents: read
@@ -21,16 +17,13 @@ env:
   CI_APT_WRAPPER: sudo
   CHORE_VERSION: "0.11.0"
   CARGO_BUILD_JOBS: "2"
-  # MEASURED SWEEP 2026-12-07 (this workflow's `memory` input): 1536, 1408
-  # and 1280 pass; 1152, 1088 and 1024 OOM-kill rustc/cc1 in the build, and
-  # 768 loses the guest. The guest's peak is 1143-1201 MiB, of which Cached
-  # is 650-728 MiB and AnonPages about 23 MiB: most of the peak is
-  # reclaimable page cache, and the build's compilers (rustc + cc1, ~500 MiB
-  # anonymous) are the real need. 1408 leaves 10% over the highest peak, so
-  # the pod needs 1408 + 384 of QEMU overhead + the 1024 MiB cgroup reserve
-  # = 2816, where 2560 needed 3968 against the pod's own 3910.
-  FLTH_SHARED_MEMORY: "${{ inputs.memory || '1408M' }}"
-  FLTH_SHARED_CPUS: "4"
+  # The tier, not a size: the guest is the harness's `low` profile, with no
+  # memory or CPU override, and a suite fits it by capping concurrency, never by
+  # enlarging the guest (fs-linux-test-harness#290). It is named because the
+  # self-hosted pool's runner template sets FLTH_RESOURCE_PROFILE=high, whose
+  # 8 GiB guest the 3072 MiB CI QEMU budget refuses; the harness README asks
+  # self-hosted runners to select `low`.
+  FLTH_RESOURCE_PROFILE: low
   KEPT_TAG: differential-fixtures-1
   KEPT_TARBALL: 6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7
 
