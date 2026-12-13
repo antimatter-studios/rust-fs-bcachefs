@@ -155,6 +155,12 @@ const DATA_USER: u8 = 4;
 const LRU: u8 = 10;
 const KEY_SET: u8 = 25;
 const LRU_FRAGMENTATION: u64 = 1;
+/// A need_discard key type other than a set that the reference accepts: a
+/// whiteout, an error key and the unnamed type 40 (#743).
+fn accepted_need_discard_type(t: u8) -> bool {
+    t == key_type::WHITEOUT || t == key_type::ERROR || t == 40
+}
+
 /// The need_discard btree, and the data type of a bucket waiting for
 /// discard: its key sits at `journal_seq_empty : bucket`, the sequence
 /// number word 6 of the bucket's alloc key (S8; every need_discard bucket
@@ -1155,7 +1161,24 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
             .filter(|k| k.key_type == KEY_SET)
             .map(|k| (k.pos.inode, k.pos.offset))
             .collect();
+        // A key at the bucket's position of a type the reference accepts there
+        // is not a missing key: the reference exits 0, three runs on the same
+        // bytes, on `default` with the key changed to a whiteout, an error key
+        // or the unnamed type 40 (CI run 49043466628, #743, #700 CHK-06). A
+        // deleted key is gone from the tree and the reference exits 9, so it
+        // is still reported, and so is a cookie, which the reference calls an
+        // invalid bkey.
+        let placed: BTreeSet<(u64, u64)> = trees
+            .get(&NEED_DISCARD)
+            .into_iter()
+            .flatten()
+            .filter(|k| accepted_need_discard_type(k.key_type))
+            .map(|k| (k.pos.inode, k.pos.offset))
+            .collect();
         for &(seq, bucket) in want.difference(&have) {
+            if placed.contains(&(seq, bucket)) {
+                continue;
+            }
             r.add(
                 "missing_need_discard_entry",
                 format!("bucket {bucket}: waiting for discard and no need_discard key at {seq}:{bucket}"),
@@ -1170,11 +1193,11 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
             );
         }
         for k in trees.get(&NEED_DISCARD).into_iter().flatten() {
-            if k.key_type != KEY_SET && k.key_type != key_type::WHITEOUT {
+            if k.key_type != KEY_SET && !accepted_need_discard_type(k.key_type) {
                 r.add(
                     "incorrect_need_discard_entry",
                     format!(
-                        "need_discard key {}:{}: key type {} is neither a set nor a whiteout",
+                        "need_discard key {}:{}: key type {} is not a set, whiteout, error or type-40 key",
                         k.pos.inode, k.pos.offset, k.key_type
                     ),
                 );
