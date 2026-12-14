@@ -4,7 +4,6 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::{Read, Write};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use clap::builder::Resettable;
@@ -282,7 +281,7 @@ fn run(m: &ArgMatches) -> Result<Outcome, CliError> {
             &open(dev, passphrase_stdin)?,
             sub.get_one::<OsString>("path")
                 .expect("required")
-                .as_bytes(),
+                .as_encoded_bytes(),
         ),
         Some(("export", sub)) => {
             let request = transfer::ExportRequest::from_matches(sub)?;
@@ -530,7 +529,9 @@ fn export(
     request: &transfer::ExportRequest,
     options: transfer::ExportOptions,
 ) -> Result<Outcome, CliError> {
-    let node = fs.resolve_bytes(request.path.as_bytes()).map_err(failed)?;
+    let node = fs
+        .resolve_bytes(request.path.as_encoded_bytes())
+        .map_err(failed)?;
     let inode = fs.inode_at(node).map_err(failed)?;
     if !inode.is_file() {
         return Err(CliError::failed(format!(
@@ -582,7 +583,7 @@ struct TreeExport<'a> {
 impl TreeExport<'_> {
     fn resolve(&self, path: &Path) -> Result<Node, CliError> {
         self.fs
-            .resolve_bytes(path.as_os_str().as_bytes())
+            .resolve_bytes(path.as_os_str().as_encoded_bytes())
             .map_err(|e| at(path, e))
     }
 
@@ -635,7 +636,7 @@ impl transfer::TreeSource for TreeExport<'_> {
         }
         let target = self.fs.read_at(n).map_err(|e| at(path, e))?;
         Ok(Some(transfer::SymbolicLink {
-            target: PathBuf::from(OsString::from_vec(target)),
+            target: PathBuf::from(os_string(target)),
             // bcachefs stores no directory bit for a symlink. Never resolve
             // the target to guess one, even when it happens to exist.
             target_is_directory: false,
@@ -661,7 +662,7 @@ impl transfer::TreeSource for TreeExport<'_> {
             .map_err(|e| at(path, e))?
             .into_iter()
             .map(|x| transfer::ExtendedAttribute {
-                name: OsString::from_vec(x.name),
+                name: os_string(x.name),
                 value: x.value,
             })
             .collect())
@@ -679,7 +680,7 @@ impl transfer::TreeSource for TreeExport<'_> {
         entries
             .into_iter()
             .map(|d| {
-                let child = path.join(std::ffi::OsStr::from_bytes(&d.name));
+                let child = path.join(os_string(d.name.clone()));
                 // Type 16 is the reference lister's subvolume dirent, entered
                 // as `ls --recursive` enters it (S3, S4).
                 let node = match (d.d_type == 16).then_some(d.inum as u32) {
@@ -691,7 +692,7 @@ impl transfer::TreeSource for TreeExport<'_> {
                 };
                 Ok(transfer::TreeEntry {
                     metadata: self.metadata_for(node, &child)?,
-                    name: OsString::from_vec(d.name),
+                    name: os_string(d.name),
                 })
             })
             .collect()
@@ -872,7 +873,7 @@ fn ls_recursive(
     let path = sub
         .get_one::<OsString>("path")
         .expect("defaulted")
-        .as_bytes();
+        .as_encoded_bytes();
     let at = |path: &[u8], e: fs_bcachefs::Error| {
         let message = format!("{}: {e}", String::from_utf8_lossy(path));
         match e {
@@ -976,6 +977,23 @@ fn ls_recursive(
         return Err(error);
     }
     Ok(report)
+}
+
+/// A name read from the image, as the host spells it. On Unix the bytes are
+/// the name. Windows names are Unicode, so a name that is not UTF-8 there is
+/// shown with replacement characters rather than refused.
+#[cfg(unix)]
+fn os_string(name: Vec<u8>) -> OsString {
+    use std::os::unix::ffi::OsStringExt;
+    OsString::from_vec(name)
+}
+
+#[cfg(not(unix))]
+fn os_string(name: Vec<u8>) -> OsString {
+    match String::from_utf8(name) {
+        Ok(name) => name.into(),
+        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned().into(),
+    }
 }
 
 /// Recursive export keeps its established nonzero status for partial trees.
