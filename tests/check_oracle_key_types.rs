@@ -842,10 +842,11 @@ fn inode_v3_in_logged_ops_is_rejected_by_both_checkers() {
 }
 
 /// Differential run 43591206493 changed the logged_ops key at 1:2:0 into a
-/// logged_op_truncate. Its 16-byte value is shorter than the reference's
-/// 24-byte minimum.
-#[test]
-fn a_short_logged_op_truncate_value_is_rejected_by_both_checkers() {
+/// logged_op_truncate, keeping its 16-byte value. That key, with its value
+/// cut or padded with zeros to `len` bytes, planted into a copy of
+/// `kernel.img` and judged by both checkers: the reference's printed output
+/// and this checker's report, with the key's position.
+fn judged_logged_op_truncate(len: usize) -> (String, Report, String) {
     assert!(
         Path::new("/usr/local/bin/bcachefs-ref").exists(),
         "the reference checker is not here: this runs inside the harness guest (`chore test:vm`)"
@@ -860,14 +861,21 @@ fn a_short_logged_op_truncate_value_is_rejected_by_both_checkers() {
         .expect("kernel.img holds the logged_ops key from differential run 43591206493");
     assert_eq!(key.value.len(), 16, "the recorded mutation keeps its value");
     key.key_type = KEY_LOGGED_OP_TRUNCATE;
+    key.value.resize(len, 0);
     let p = key.pos.to_string();
 
-    let dir = common::ScratchDir::new("check-logged-ops-truncate-value-size");
+    let dir = common::ScratchDir::new(&format!("check-logged-ops-truncate-value-{len}"));
     let img = dir.join("kernel-43591206493.img");
-    let (text, report) = match judge(&source, &img, true, LOGGED_OPS, &key).unwrap() {
-        Judged::Seen(text, report) => (text, report),
-        Judged::Crashed => panic!("the reference checker crashed on the recorded mutation"),
-    };
+    match judge(&source, &img, true, LOGGED_OPS, &key).unwrap() {
+        Judged::Seen(text, report) => (text, report, p),
+        Judged::Crashed => panic!("the reference checker crashed on the {len}-byte value"),
+    }
+}
+
+/// The recorded 16-byte value is shorter than the reference's 24-byte minimum.
+#[test]
+fn a_short_logged_op_truncate_value_is_rejected_by_both_checkers() {
+    let (text, report, p) = judged_logged_op_truncate(16);
     let lines: Vec<&str> = text.lines().collect();
     let (_, reason) = verdict(&lines, &p, &[]);
     assert!(
@@ -885,6 +893,32 @@ fn a_short_logged_op_truncate_value_is_rejected_by_both_checkers() {
         }),
         "the checker did not report the short value: {:?}",
         report.problems
+    );
+}
+
+/// The control for the case above (#703, FIX-01): the same key padded to
+/// exactly 24 bytes is not refused for its size by either checker, so the
+/// rejection is the length and not the key. Only the size is judged here.
+/// What else either checker says of a zeroed logged op is not this case's.
+#[test]
+fn an_exact_fit_logged_op_truncate_value_is_not_refused_for_its_size_by_either_checker() {
+    let (text, report, p) = judged_logged_op_truncate(24);
+    let refused: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains("bad val size") || l.contains("val size too small"))
+        .collect();
+    assert!(
+        refused.is_empty(),
+        "the reference refused the 24-byte value for its size: {refused:?}"
+    );
+    let sized: Vec<_> = report
+        .problems
+        .iter()
+        .filter(|problem| problem.kind == "bkey_val_size_too_small" && problem.detail.contains(&p))
+        .collect();
+    assert!(
+        sized.is_empty(),
+        "the checker refused the 24-byte value for its size: {sized:?}"
     );
 }
 
