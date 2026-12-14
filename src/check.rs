@@ -813,6 +813,9 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
         // with several names, a subvolume's root and an inode with no
         // back-reference at all (both fields 0) are not judged; either
         // field set is a back-reference, as the reference judges it (#833).
+        // An entry whose type is a subvolume names the subvolume's id, never
+        // the inode that names the entry, so it does not point back either
+        // (#741).
         for (ino, ks) in inode_keys.iter().filter(|_| both) {
             if subvolume_roots.contains(ino) || roots.contains(ino) {
                 continue;
@@ -842,7 +845,7 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
                     "inode_points_to_missing_dirent",
                     format!("inode {ino} names entry {off} of directory {dir}, which is not there"),
                 ),
-                Some(d) if d.d_type != DT_SUBVOL && d.inum != *ino => add(
+                Some(d) if d.inum != *ino => add(
                     "inode_points_to_wrong_dirent",
                     format!(
                         "inode {ino} names entry {off} of directory {dir}, which names inode {}",
