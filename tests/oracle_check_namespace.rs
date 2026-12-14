@@ -295,3 +295,40 @@ fn a_subvolume_root_naming_another_subvolume_is_reported() {
         "a subvolume root whose bi_subvol is another subvolume",
     );
 }
+
+#[test]
+fn an_inode_naming_a_subvolume_entry_points_to_the_wrong_dirent() {
+    // #741: the 2026-12-14 night's kernel-rootsnap seed 1664111 changed a
+    // dirent's type to a subvolume, so the inode that names it pointed at an
+    // entry naming something else. The reference prints
+    // `check_inodes...inode points to dirent that does not point back`; this
+    // checker called the image clean because a subvolume-typed entry was exempt.
+    const SUBVOL: u8 = 16;
+    const TYPE_BITS: u8 = 0x1f;
+    let img = scratch("backref-subvolume-entry");
+    let k = inode_key(&img, "/dir/notes.md");
+    let raw = InodeV3Raw::parse(&k.value).unwrap();
+    let dir = raw.field("dir").unwrap();
+    let off = raw.field("dir_offset").unwrap();
+    assert_ne!(dir, 0, "the fixture's file has a back-reference");
+    let mut d = keys(&img, btree_id::DIRENTS)
+        .into_iter()
+        .find(|d| d.pos.inode == dir && d.pos.offset == off && d.key_type == key_type::DIRENT)
+        .expect("the entry the inode names");
+    assert_ne!(
+        d.value[8] & TYPE_BITS,
+        SUBVOL,
+        "the fixture's entry names an inode"
+    );
+    // The entry keeps its slot and its name and names subvolume 1 instead.
+    d.value[0..8].copy_from_slice(&1u64.to_le_bytes());
+    d.value[8] = (d.value[8] & !TYPE_BITS) | SUBVOL;
+    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    w.insert(btree_id::DIRENTS, vec![d]).unwrap();
+    drop(w);
+    assert_reported(
+        &img,
+        "inode_points_to_wrong_dirent",
+        "an inode naming an entry whose type is a subvolume",
+    );
+}
