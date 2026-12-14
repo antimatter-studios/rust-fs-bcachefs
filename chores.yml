@@ -276,14 +276,15 @@ tasks:
       # LIBTEST NAMES EVERY CASE (#752, #707 CI-11/CI-13): the unit tiers no
       # longer run --quiet, so each log carries `test NAME ... ok` and
       # `scripts/test-outcomes.py list` can name every test that ran. That
-      # raised the unit row, measured 2026-12-13 on main 1af8091 with the
-      # tier's own commands: 249 lines / 17,940 bytes (186 + 10 cases, the
-      # lib, fuzz_decoders and scratch_dir targets), against 150 / 12,000 with
-      # --quiet. Set 14% above: 285 lines / 20,500 bytes. unit-cli-export (18
-      # lines / 1,193 bytes) and unit-cli-bin (19 / 1,211) stay inside their
-      # 150 / 12,000 rows unchanged. No tier is quietened to fit.
+      # raised the unit row. MEASURED 2026-12-14 on Linux CI, run 49234057211
+      # (the unit job, this branch): 296 lines / 20,043 bytes for the lib,
+      # fuzz_decoders and scratch_dir targets, against 99 / 4,493 with --quiet
+      # on main 04ae3d9 (run 49233244571). Thirty percent headroom, rounded
+      # up, is 385 lines / 26,056 bytes. unit-cli-export (38 / 2,040) and
+      # unit-cli-bin (19 / 1,195) stay inside their 150 / 12,000 rows
+      # unchanged. No tier is quietened to fit.
       - |
-        EXPECT_OVERFLOW_CHECKS=1 bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:unit unit 285 20500 -- scripts/test-scratch-run.sh bash -c '
+        EXPECT_OVERFLOW_CHECKS=1 bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:unit unit 385 26056 -- scripts/test-scratch-run.sh bash -c '
           cargo test --locked --lib --test fuzz_decoders -- --nocapture &&
           cargo test --locked --test main -- scratch_dir:: --nocapture
         '
@@ -452,9 +453,15 @@ tasks:
     # MEASURED 2026-12-05 on Linux after folding #797 into #794: all 54
     # guards passed and printed 148 lines / 8703 bytes. Thirty percent
     # headroom, rounded up, is 193 lines / 11314 bytes.
+    # MEASURED 2026-12-14 on Linux CI, run 49234057211 (the unit job, this
+    # branch): all 72 guards passed with this change's work-volume guard and
+    # printed 219 lines / 12512 bytes. main 04ae3d9 had already printed 209 /
+    # 12097 (run 49233244571), a warning above the old row and three lines
+    # below its fail line. Thirty percent headroom, rounded up, is 285 lines /
+    # 16266 bytes.
     cmds:
       - |
-        bash ../rust-fs-core/scripts/tier.sh test:scripts scripts 193 11314 -- bash -c '
+        bash ../rust-fs-core/scripts/tier.sh test:scripts scripts 285 16266 -- bash -c '
           set -u
           failed=0
           for t in tests/scripts/*.sh; do
