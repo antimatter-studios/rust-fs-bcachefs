@@ -371,6 +371,7 @@ jobs:
         with:
           toolchain: 1.95.0
           components: rustfmt, clippy
+          targets: x86_64-pc-windows-msvc
       # DOWNLOADS ONLY, NEVER target/. A cached target/ held every test
       # program of the run that saved it, and this job restored it before
       # building its own beside it, on a work volume with a 10 GiB limit (#751).
@@ -390,6 +391,11 @@ jobs:
           tool: cargo-deny
       - name: chore lint
         run: chore lint
+      # The release zips are built for Windows (rust-fs-core#618), so the
+      # tool must compile there. A check needs no linker, so a Linux runner
+      # holds it; `std::os::unix` in the CLI fails it.
+      - name: The CLI compiles for Windows
+        run: cargo check --locked --target x86_64-pc-windows-msvc --features cli
       # An outside project depends on this crate by git alone (#706).
       - name: An external consumer resolves and builds by git
         run: bash scripts/check-external-consumer.sh

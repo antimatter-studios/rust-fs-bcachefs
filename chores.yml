@@ -715,6 +715,11 @@ tasks:
       # verbatim, judged against hashes of its phrases, never its text.
       - python3 scripts/s1-overlap.py check
       - cargo clippy --locked --all-targets --features cli,write -- -D warnings
+      # The release zips are built for Windows (rust-fs-core#618), so the tool
+      # must compile there too; a check needs no linker, so a Linux host runs
+      # it, and `std::os::unix` in the CLI fails it.
+      - rustup target add x86_64-pc-windows-msvc
+      - cargo check --locked --target x86_64-pc-windows-msvc --features cli
       # Every crate the shipped artifacts link has its notice (#155).
       - python3 scripts/third-party-notices.py check
       # The licence gate: every crate in the graph is permissive (deny.toml).
