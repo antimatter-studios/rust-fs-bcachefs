@@ -1834,6 +1834,71 @@ fn both_checkers_reject_a_negative_accounting_counter() {
     );
 }
 
+/// An `inum` accounting key (kind 8) counts one inode's usage. The
+/// differential runs changed one to a negative total and the reference was
+/// clean (#588, #701); this checker reported `accounting_underflow`. The
+/// same change through the writer, on every counter, judged by both.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_accept_a_negative_inum_accounting_counter() {
+    use fs_bcachefs::btree;
+    use fs_bcachefs::write::Writer;
+
+    const ACCOUNTING: u8 = 20;
+    const ACCT_INUM: u64 = 8;
+    assert!(
+        Path::new("/usr/local/bin/bcachefs-ref").exists(),
+        "the reference checker is not here: run `chore test:vm`"
+    );
+    let dir = ScratchDir::new("check-inum-accounting");
+    assert_seen_by_reference(&dir);
+    for fixture_name in ["default.img", "block4k.img"] {
+        let src = {
+            let dev = FileDevice::open(fixture(fixture_name)).unwrap();
+            let sb = Superblock::read(&dev).unwrap();
+            btree::walk(&dev, &sb, ACCOUNTING)
+                .unwrap()
+                .into_iter()
+                .find(|k| k.pos.inode >> 56 == ACCT_INUM && k.value.len() >= 8)
+                .expect("the fixture has an inum accounting key")
+        };
+        for counter in 0..src.value.len() / 8 {
+            let img = dir
+                .path()
+                .join(format!("inum-{fixture_name}-{counter}.img"));
+            common::copy_sparse(fixture(fixture_name), &img);
+            let mut negative = src.clone();
+            negative.value[counter * 8..counter * 8 + 8]
+                .copy_from_slice(&(-2938438894180292487i64).to_le_bytes());
+            let mut writer = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+            writer.insert(ACCOUNTING, vec![negative]).unwrap();
+            drop(writer);
+
+            let (bad, text) = reference_finds_a_problem(&img);
+            let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+            println!(
+                "inum verdict: {fixture_name} {} counter {counter}: reference {} / ours {:?}",
+                src.pos,
+                if bad { "problem" } else { "clean" },
+                ours.problems.iter().map(|p| p.kind).collect::<Vec<_>>()
+            );
+            assert!(
+                !bad,
+                "the reference refused {fixture_name} counter {counter}:\n{text}"
+            );
+            assert!(
+                !ours
+                    .problems
+                    .iter()
+                    .any(|p| p.kind == "accounting_underflow"),
+                "{fixture_name} counter {counter}: {:?}",
+                ours.problems
+            );
+            std::fs::remove_file(&img).ok();
+        }
+    }
+}
+
 /// A compression type's counter (kind 4: extents, sectors before, sectors
 /// after) is what the extents stored with that type add up to (#616: on
 /// lz4.img the reference printed "accounting mismatch for compression

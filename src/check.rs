@@ -202,6 +202,13 @@ const UNCOUNTED_KEY_TYPES: [u8; 3] = [
 const ACCT_BTREE: u64 = 6;
 /// The kind of a compression type's accounting key (S4, #105).
 const ACCT_COMPRESSION: u64 = 4;
+/// The kind of accounting key that counts one inode's usage, which the
+/// lister prints as `inum` (S8: the reference's own journal carries
+/// `inum -1 -14 -14`). The reference does not judge its total's sign:
+/// counter 0 at -1099511627775 (#588, block4k) and counter 1 at
+/// -2938438894180292487 (#701, default and block4k) were both clean
+/// under its `fsck -n`.
+const ACCT_INUM: u64 = 8;
 /// The logged_ops, reconcile_work and reconcile_work_phys btrees.
 const LOGGED_OPS: u8 = 17;
 const RECONCILE_WORK: u8 = 18;
@@ -381,27 +388,7 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
             None => continue,
         }
     }
-    // Accounting keys are totals after journal replay: negative deltas are
-    // valid in the journal, but a total below zero is an underflow (#163).
-    for k in trees
-        .get(&ACCOUNTING)
-        .into_iter()
-        .flatten()
-        .filter(|k| k.key_type == KEY_ACCOUNTING)
-    {
-        for (i, word) in k.value.chunks_exact(8).enumerate() {
-            let total = i64::from_le_bytes(word.try_into().unwrap());
-            if total < 0 {
-                r.add(
-                    "accounting_underflow",
-                    format!(
-                        "accounting key {} counter {i} has negative total {total}",
-                        k.pos
-                    ),
-                );
-            }
-        }
-    }
+    check_accounting_underflow(&trees, &mut r);
     check_replicas_entries(&trees, &sb, &mut r);
     if sb.is_clean() {
         check_replicas_counters(&trees, &sb, &mut r);
@@ -3221,6 +3208,31 @@ fn check_alloc_v4_value(name: &str, k: &Bkey, r: &mut Report) {
     }
 }
 
+/// Accounting keys are totals after journal replay: negative deltas are
+/// valid in the journal, but a total below zero is an underflow (#163).
+/// An `inum` key's total is left out, as the reference leaves it (#701).
+fn check_accounting_underflow(trees: &BTreeMap<u8, Vec<Bkey>>, r: &mut Report) {
+    for k in trees
+        .get(&ACCOUNTING)
+        .into_iter()
+        .flatten()
+        .filter(|k| k.key_type == KEY_ACCOUNTING && k.pos.inode >> 56 != ACCT_INUM)
+    {
+        for (i, word) in k.value.chunks_exact(8).enumerate() {
+            let total = i64::from_le_bytes(word.try_into().unwrap());
+            if total < 0 {
+                r.add(
+                    "accounting_underflow",
+                    format!(
+                        "accounting key {} counter {i} has negative total {total}",
+                        k.pos
+                    ),
+                );
+            }
+        }
+    }
+}
+
 /// The kinds of accounting key whose own fields the reference was seen to
 /// judge on read (#219): `nr_inodes`, `replicas` and `dev_data_type`.
 const ACCT_NR_INODES: u64 = 0;
@@ -4245,6 +4257,45 @@ mod tests {
         let mut r = Report::default();
         snapshot_links(&BTreeMap::new(), &BTreeMap::new(), &BTreeMap::new(), &mut r);
         assert!(r.problems.is_empty());
+    }
+
+    /// The reference's verdicts on negative totals: `nr_inodes` at -1 is
+    /// "Accounting underflow" (S8, run 40462927967); the two `inum` keys the
+    /// differential runs changed were clean (#588, #701).
+    #[test]
+    fn a_negative_total_is_an_underflow_except_on_an_inum_key() {
+        let kinds = |inode: u64, counters: &[i64]| {
+            let mut k = key(
+                KEY_ACCOUNTING,
+                0,
+                counters.iter().flat_map(|c| c.to_le_bytes()).collect(),
+            );
+            k.pos.inode = inode;
+            let mut btrees = BTreeMap::new();
+            btrees.insert(ACCOUNTING, vec![k]);
+            let mut r = Report::default();
+            check_accounting_underflow(&btrees, &mut r);
+            r.problems.iter().map(|p| p.kind).collect::<Vec<_>>()
+        };
+        assert_eq!(kinds(ACCT_NR_INODES, &[-1]), ["accounting_underflow"]);
+        assert_eq!(kinds(ACCT_NR_INODES, &[3]), Vec::<&str>::new());
+        // #701: default.img and block4k.img, seed 1661384, counter 1.
+        assert_eq!(
+            kinds(577305179381039104, &[14, -2938438894180292487, 14]),
+            Vec::<&str>::new()
+        );
+        // #588: block4k.img, seed 1659499, counter 0.
+        assert_eq!(
+            kinds(609393326726053888, &[-1099511627775, 0, 0]),
+            Vec::<&str>::new()
+        );
+        assert_eq!(577305179381039104u64 >> 56, ACCT_INUM);
+        assert_eq!(609393326726053888u64 >> 56, ACCT_INUM);
+        // Every other kind is still judged.
+        assert_eq!(
+            kinds(ACCT_SNAPSHOT_BTREE << 56, &[-1, 0, 0]),
+            ["accounting_underflow"]
+        );
     }
 
     #[test]
