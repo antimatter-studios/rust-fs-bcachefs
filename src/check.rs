@@ -2692,6 +2692,22 @@ fn check_key_fields(id: u8, k: &Bkey, r: &mut Report) {
             ),
         );
     }
+    // An extent key's position is its end, so its size cannot exceed its
+    // offset: the reference refuses "size greater than offset" (#835,
+    // measured on an inline_data key of the aged fixture with 1.39.7). Only
+    // this pair is judged, and a value longer than the size is accepted by
+    // the reference, so the value's length is not part of the rule.
+    if (id, k.key_type) == (btree_id::EXTENTS, key_type::INLINE_DATA)
+        && u64::from(k.size) > k.pos.offset
+    {
+        r.add(
+            "bkey_size_exceeds_offset",
+            format!(
+                "btree {name}: inline_data {} has size {} greater than its offset",
+                k.pos, k.size
+            ),
+        );
+    }
     if (id, k.key_type) == (ACCOUNTING, KEY_ACCOUNTING) {
         check_accounting_key(&name, k, r);
     }
@@ -4378,6 +4394,26 @@ mod tests {
         let mut report = Report::default();
         check_key_fields(id, k, &mut report);
         report.problems.iter().map(|p| p.kind).collect()
+    }
+
+    #[test]
+    fn an_inline_data_key_with_a_size_past_its_offset_is_named() {
+        // Differential runs 47861176217 and 48635154765 (#835): the
+        // reference refuses an inline_data key whose size was changed to
+        // more than its offset ("size greater than offset (2 > 1)").
+        let mut k = key(key_type::INLINE_DATA, 8, vec![1; 104]);
+        k.pos.offset = 1;
+        k.size = 1;
+        assert_eq!(field_kinds(btree_id::EXTENTS, &k), Vec::<&str>::new());
+        k.size = 2;
+        assert_eq!(
+            field_kinds(btree_id::EXTENTS, &k),
+            ["bkey_size_exceeds_offset"]
+        );
+        // A value longer than the size is not what the reference refuses.
+        k.size = 1;
+        k.value = vec![1; 1024];
+        assert_eq!(field_kinds(btree_id::EXTENTS, &k), Vec::<&str>::new());
     }
 
     #[test]
