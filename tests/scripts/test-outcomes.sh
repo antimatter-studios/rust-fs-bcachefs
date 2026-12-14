@@ -75,6 +75,33 @@ else
     fail "a verdict printed after the test's own output still counts"
 fi
 
+# THE OUTPUT MAY START ON THE NEXT LINE: libtest prints `test NAME ...` and ends
+# the line at the dots, with the test's own output below it and the verdict
+# alone after that. Without the line ending at the dots the test never becomes
+# pending, and the count loses it (bcachefs run 49255070937: "ran 181 tests but
+# 180 outcomes were found", the test being
+# journal::encrypted_tests::an_encrypted_entry_without_a_key_is_refused).
+cat > "$work/split-next-line.log" <<'LOG'
+     Running unittests src/lib.rs (target/debug/deps/rust_fs-6f5551945c596528)
+
+running 2 tests
+test journal::encrypted_tests::refused_before_it_runs ...
+reference refusal: invalid key
+ours: invalid
+ok
+test journal::tests::quiet ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+LOG
+want=$(printf '%s\n' \
+    $'unittests src/lib.rs::journal::encrypted_tests::refused_before_it_runs\tok' \
+    $'unittests src/lib.rs::journal::tests::quiet\tok')
+if got=$(python3 -I "$TOOL" list "$work/split-next-line.log") && [ "$got" = "$want" ]; then
+    ok "a test whose output starts on the next line still counts"
+else
+    fail "a test whose output starts on the next line still counts"
+fi
+
 python3 -I "$TOOL" list "$work/a.log" "$work/a.tsv"
 if python3 -I "$TOOL" compare "$work/a.tsv" "$work/a.tsv" >/dev/null; then
     ok "a list matches itself"

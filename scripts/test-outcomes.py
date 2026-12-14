@@ -35,8 +35,12 @@ DOCTESTS = re.compile(r"^\s+(Doc-tests \S+)$")
 COUNT = re.compile(r"^running (\d+) tests?$")
 OUTCOME = re.compile(r"^test (.+) \.\.\. (ok|FAILED|ignored)(?:, .*)?$")
 # A test that prints without capture splits its line: `test NAME ... <its
-# output>`, then its output, then the verdict alone on a later line.
-STARTED = re.compile(r"^test (.+?) \.\.\. ")
+# output>`, then its output, then the verdict alone on a later line. When the
+# output itself starts on the next line, the first line ends at the dots:
+# `test journal::tests::x ...` — without the space, and that is one test the
+# count then misses (bcachefs run 49255070937: "ran 181 tests but 180 outcomes
+# were found").
+STARTED = re.compile(r"^test (.+?) \.\.\.(?: |$)")
 VERDICT = re.compile(r"^(ok|FAILED|ignored)(?:, .*)?$")
 
 
