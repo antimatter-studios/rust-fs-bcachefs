@@ -49,11 +49,23 @@ mod overflow_checks {
         if std::env::var_os(HANDSHAKE).is_none() {
             return;
         }
+        // THE PANIC IS THE POINT, AND ITS MESSAGE MUST NOT REACH THE LOG: the
+        // unit tier runs with `--nocapture` (chores.yml), so the default hook's
+        // `thread '…' panicked at …` goes to stderr and the runner mixes it
+        // into libtest's own lines. Run 49353855491's unit.log holds
+        // `test journal::length_tests::… ... ` followed by this panic and
+        // `oknote: run with …`, and the tier then refused the log with
+        // `unittests src/lib.rs ran 182 tests but 181 outcomes were found`.
+        // This test's verdict is libtest's `ok`, so the hook is silenced for
+        // exactly the closure that is expected to panic, and restored after it.
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
         let trapped = std::panic::catch_unwind(|| {
             let x: u8 = std::hint::black_box(255);
             std::hint::black_box(x + 1)
         })
         .is_err();
+        std::panic::set_hook(previous);
         assert!(
             trapped,
             "{HANDSHAKE} is set but this build wraps on overflow: the debug tier is not checking what it claims"

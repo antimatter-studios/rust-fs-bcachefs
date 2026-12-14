@@ -282,15 +282,20 @@ fn every_target_has_a_corpus() {
 #[test]
 fn the_corpus_replays_exactly_as_committed_and_truncations_are_refused_cleanly() {
     let mut replayed = 0usize;
+    let mut progress = String::new();
     for target in targets() {
         for (name, bytes) in seeds(target.corpus) {
             // LIBTEST'S LINE IS ON STDOUT, AND `test NAME ... ` IS TOO: with
-            // `--nocapture` both the harness line and this progress line go to the
-            // process's stdout, which one stream cannot splice, where a line on
-            // stderr is merged into the log by the runner and split it: bcachefs
-            // run 49267836615 read `test … ... replaying oksuperblock` and
-            // `/test every_key_seed … ...`, and lost two of the eight outcomes.
-            println!("replaying {}/{}", target.corpus, name);
+            // `--nocapture` the harness's verdict and this progress share one
+            // stream, and libtest writes ` ... ` and `ok` as separate calls. A
+            // progress line printed between them lands inside the verdict: run
+            // 49362596907 read `test every_key_seed_decodes_as_its_kind ...
+            // okreplaying superblock/crc64`, so that outcome no longer ended the
+            // line and the tier refused the log with `tests/fuzz_decoders.rs ran
+            // 8 tests but 7 outcomes were found`. The lines are collected and
+            // written once, starting on a line of its own, so no verdict can
+            // absorb them.
+            progress.push_str(&format!("replaying {}/{}\n", target.corpus, name));
             (target.run)(&bytes);
             let step = (bytes.len() / 64).max(1);
             for n in (0..bytes.len()).step_by(step) {
@@ -299,6 +304,9 @@ fn the_corpus_replays_exactly_as_committed_and_truncations_are_refused_cleanly()
             replayed += 1;
         }
     }
+    // One write, starting a line of its own: a verdict libtest has not finished
+    // writing cannot absorb a block that begins with a newline.
+    print!("\n{progress}");
     assert!(
         replayed >= 12,
         "only {replayed} corpus files were replayed; the corpus has shrunk"
@@ -530,7 +538,8 @@ fn deterministic_mutations_of_real_structures_are_survived() {
         n >= CASE_FLOOR,
         "only {n} mutated cases ran (floor {CASE_FLOOR}): the target list or the corpus has collapsed"
     );
-    // On the harness's own stream, for the same reason as the replay line:
-    // a summary on stderr is merged into the log and can split an outcome.
-    println!("fuzz_decoders: {n} mutated cases survived");
+    // On the harness's own stream, for the same reason as the replay block: the
+    // line starts on one of its own, so a verdict libtest has not finished
+    // writing cannot absorb it.
+    print!("\nfuzz_decoders: {n} mutated cases survived\n");
 }

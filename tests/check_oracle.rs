@@ -5496,3 +5496,63 @@ fn a_shared_extent_sector_is_reported_when_bucket_totals_balance() {
         );
     }
 }
+
+/// #567 (nightly run 41633956585, kernel.img seed 1660845): a `reflink_p`
+/// holds a reference on the indirect extents its front_pad and back_pad
+/// reach as well as on those `idx..idx + size` shows. The reference
+/// recounts each `reflink_v`'s refcount over `idx - front_pad .. idx + size
+/// + back_pad` and prints "reflink key has wrong refcount" when a pad
+///   reaches one more indirect extent than its refcount says.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_count_a_reflink_pointers_pads_in_the_refcount() {
+    use fs_bcachefs::btree;
+    use fs_bcachefs::write::Writer;
+
+    assert!(
+        Path::new("/usr/local/bin/bcachefs-ref").exists(),
+        "the reference checker is not here: run `chore test:vm`"
+    );
+    // (case, byte range of the pad in the value, the pad)
+    let cases: [(&str, std::ops::Range<usize>, u32); 2] =
+        [("front-pad", 8..12, 1), ("back-pad", 12..16, 1)];
+    for (name, at, pad) in cases {
+        let dir = ScratchDir::new("check-reflink-pad");
+        assert_seen_by_reference(&dir);
+        let img = dir.into_image(format!("{name}.img"));
+        common::copy_sparse(fixture("kernel.img"), &img);
+
+        let (bad, text) = reference_finds_a_problem(&img);
+        assert!(!bad, "{name}: the unchanged fixture must be clean:\n{text}");
+        assert!(check(&FileDevice::open(&img).unwrap()).unwrap().clean());
+
+        // A pointer with an indirect extent on each side of its range.
+        let dev = FileDevice::open(&img).unwrap();
+        let sb = Superblock::read(&dev).unwrap();
+        let mut k = btree::walk(&dev, &sb, btree_id::EXTENTS)
+            .unwrap()
+            .into_iter()
+            .filter(|k| k.key_type == bkey::key_type::REFLINK_P && k.value.len() >= 16)
+            .find(|k| fs_bcachefs::extent::reflink_p_idx(&k.value).is_ok_and(|i| i >= 64))
+            .expect("kernel.img has a reflink_p past the first indirect extent");
+        drop(dev);
+        k.value[at].copy_from_slice(&pad.to_le_bytes());
+        let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+        w.insert(btree_id::EXTENTS, vec![k.clone()]).unwrap();
+        drop(w);
+
+        let (bad, text) = reference_finds_a_problem(&img);
+        assert!(
+            bad && text.contains("reflink key has wrong refcount"),
+            "{name}: the reference did not name the refcount, so this case proves nothing:\n{text}"
+        );
+        let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+        assert!(
+            ours.problems.iter().any(|p| p.kind == "reflink_refcount"),
+            "{name}: a pad on reflink_p {} reaches one more indirect extent, and this checker \
+             did not report its refcount: {:?}\n{text}",
+            k.pos,
+            ours.problems
+        );
+    }
+}
