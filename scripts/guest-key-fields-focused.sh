@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# PR #226's unchanged size/snapshot cases and the inherited native refusals.
+# PR #226's unchanged size/snapshot cases, the inherited native refusals and
+# #703's logged-op truncation pair (16 bytes refused, 24 bytes accepted).
 # This is focused evidence; the full zero-ignored matrix remains required.
 set -euo pipefail
 [ "${FLTH_GUEST:-}" = 1 ] || {
@@ -45,13 +46,22 @@ FS_CORE_CALLER=/repo bash /share/siblings/rust-fs-core/scripts/guest-rust-run.sh
                     scripts/test-scratch-run.sh cargo test --locked --features write --test write_oracle \
                         "$case_name" -- --exact --test-threads=1
                 done
+                # #703 FIX-01: the logged-op truncation pair, judged in the guest
+                # by the reference and by this checker (no CI job runs it).
+                for case_name in \
+                    check_oracle_key_types::a_short_logged_op_truncate_value_is_rejected_by_both_checkers \
+                    check_oracle_key_types::an_exact_fit_logged_op_truncate_value_is_not_refused_for_its_size_by_either_checker
+                do
+                    scripts/test-scratch-run.sh cargo test --locked --features write --test main \
+                        "$case_name" -- --exact --test-threads=1
+                done
             '\''
         python3 -c '\''
 import pathlib, re
 text = pathlib.Path("tmp/logs/key-fields-focused.log").read_text()
 counts = re.findall(r"test result: ok\. (\d+) passed; 0 failed; 0 ignored;", text)
-assert counts == ["31", "1", "1", "1"], counts
-print("key-fields-focused: 34 passed, 0 failed, 0 ignored")
+assert counts == ["31", "1", "1", "1", "1", "1"], counts
+print("key-fields-focused: 36 passed, 0 failed, 0 ignored")
 '\''
         mkdir -p /share/logs && cp -f tmp/logs/key-fields-focused.log /share/logs/ || true
     '
