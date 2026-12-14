@@ -1,9 +1,11 @@
 name: write oracle focused
 
-# One named tests/write_oracle.rs test against the reference mount and
-# checker, in the harness guest (#704, WRITES-IMPORTS-SRC-01). No CI job runs
-# the whole guest suite, and the reference tools exist only in there. This
-# does not replace any full gate.
+# Named tests/write_oracle.rs tests against the reference mount and checker,
+# in one harness guest boot (#704: WRITES-IMPORTS-SRC-01's positioned write,
+# SRC-04's imports: 64 MiB and one byte with --verify, out of space, and
+# killed between persist and publish, and SRC-05's --preserve=links,times
+# tree). No CI job runs the whole guest suite, and the reference tools exist
+# only in there. This does not replace any full gate.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
@@ -14,8 +16,13 @@ on:
   workflow_dispatch:
     inputs:
       test:
-        description: The tests/write_oracle.rs test to run
-        default: positioned_writes_of_a_64_mib_file_match_the_reference
+        description: The tests/write_oracle.rs tests to run, separated by spaces
+        default: >-
+          positioned_writes_of_a_64_mib_file_match_the_reference
+          cli_imports_are_read_by_the_reference
+          cli_import_out_of_space_keeps_the_old_file
+          cli_import_killed_before_publish_keeps_the_old_file
+          cli_import_preserves_links_and_times_as_the_reference_does
 
 permissions:
   contents: read
@@ -33,7 +40,12 @@ env:
   FLTH_RESOURCE_PROFILE: low
   KEPT_TAG: differential-fixtures-1
   KEPT_TARBALL: 6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7
-  WRITE_ORACLE_TEST: ${{ inputs.test || 'positioned_writes_of_a_64_mib_file_match_the_reference' }}
+  WRITE_ORACLE_TEST: >-
+    ${{ inputs.test || 'positioned_writes_of_a_64_mib_file_match_the_reference
+    cli_imports_are_read_by_the_reference
+    cli_import_out_of_space_keeps_the_old_file
+    cli_import_killed_before_publish_keeps_the_old_file
+    cli_import_preserves_links_and_times_as_the_reference_does' }}
 
 jobs:
   write-oracle-focused-gate:
@@ -96,7 +108,7 @@ jobs:
       # .oracle/bcachefs-<pin>.tar and never compiles it (run 48440661776).
       - name: Build the reference tools
         run: scripts/oracle/build.sh
-      - name: The named write_oracle test, read back by the reference
+      - name: The named write_oracle tests, read back by the reference
         run: |
           set -euo pipefail
           vm=../fs-linux-test-harness/scripts/vm.sh
