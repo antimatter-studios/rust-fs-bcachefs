@@ -284,7 +284,13 @@ fn the_corpus_replays_exactly_as_committed_and_truncations_are_refused_cleanly()
     let mut replayed = 0usize;
     for target in targets() {
         for (name, bytes) in seeds(target.corpus) {
-            eprintln!("replaying {}/{}", target.corpus, name);
+            // LIBTEST'S LINE IS ON STDOUT, AND `test NAME ... ` IS TOO: with
+            // `--nocapture` both the harness line and this progress line go to the
+            // process's stdout, which one stream cannot splice, where a line on
+            // stderr is merged into the log by the runner and split it: bcachefs
+            // run 49267836615 read `test … ... replaying oksuperblock` and
+            // `/test every_key_seed … ...`, and lost two of the eight outcomes.
+            println!("replaying {}/{}", target.corpus, name);
             (target.run)(&bytes);
             let step = (bytes.len() / 64).max(1);
             for n in (0..bytes.len()).step_by(step) {
@@ -524,5 +530,7 @@ fn deterministic_mutations_of_real_structures_are_survived() {
         n >= CASE_FLOOR,
         "only {n} mutated cases ran (floor {CASE_FLOOR}): the target list or the corpus has collapsed"
     );
-    eprintln!("fuzz_decoders: {n} mutated cases survived");
+    // On the harness's own stream, for the same reason as the replay line:
+    // a summary on stderr is merged into the log and can split an outcome.
+    println!("fuzz_decoders: {n} mutated cases survived");
 }
