@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Execute both fetch steps with an offline GitHub catalog and real digest checks.
+# The differential workflow runs it before its cases, so every run's log names
+# the fallback the nightly takes when no fixtures artifact is unexpired (#741).
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
@@ -75,6 +77,18 @@ for workflow in fuzz differential; do
     grep -Fq "release $FIXTURE_TEST_TAG" "$sandbox/$workflow-expired/log"
 done
 grep -Fq "DIFFERENTIAL_FIXTURES_FROM=release $FIXTURE_TEST_TAG" "$sandbox/differential-expired/env"
+# The Dec 4 night (#741): the selector exhausted every green main run, so the
+# fetch must say it fell back, and the run's log shows both lines.
+exhausted='holds an unexpired fixtures artifact'
+fallback="release $FIXTURE_TEST_TAG (this tree's kept build; no unexpired main fixtures artifact)"
+for line in "$exhausted" "$fallback"; do
+    if ! grep -Fq "$line" "$sandbox/differential-expired/log"; then
+        cat "$sandbox/differential-expired/log" >&2
+        echo "FAIL  the differential fetch log does not name the fallback: $line" >&2
+        exit 1
+    fi
+done
+grep -F -e "$exhausted" -e "fixtures from $fallback" "$sandbox/differential-expired/log" | sed 's/^/fallback shown: /'
 
 if run_fetch differential pinned-expired FIXTURE_RUN=123 FIXTURE_DIGEST="sha256:$digest"; then
     echo "FAIL  an expired pinned run fell back to the kept release" >&2
