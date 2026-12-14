@@ -561,9 +561,13 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
             .push(k);
     }
     // A subvolume's root is named by an entry in its parent that names
-    // the subvolume, not the inode.
-    let subvolume_roots: std::collections::BTreeSet<u64> =
-        subvolumes.values().map(|(root, _)| *root).collect();
+    // the subvolume, not the inode. Its first word's low half is the
+    // subvolume and its high half the parent (S3 + S4), so the subvolume
+    // this root inode is, at its own snapshot, says what points back.
+    let subvolume_ids: BTreeMap<(u64, u32), u32> = subvolumes
+        .iter()
+        .map(|(id, (root, snapshot))| ((*root, *snapshot), *id))
+        .collect();
     // Every inode key decoded once; a key that does not decode is named.
     let mut decoded: BTreeMap<Bpos, Inode> = BTreeMap::new();
     for k in trees.get(&btree_id::INODES).into_iter().flatten() {
@@ -810,16 +814,18 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
 
         // Back-references (#163): an inode one entry names says which, in
         // bi_dir and bi_dir_offset, and that entry names it back. A file
-        // with several names, a subvolume's root and an inode with no
-        // back-reference at all (both fields 0) are not judged; either
-        // field set is a back-reference, as the reference judges it (#833).
-        // An entry whose type is a subvolume names the subvolume's id, never
-        // the inode that names the entry, so it does not point back either
-        // (#741).
+        // with several names and an inode with no back-reference at all
+        // (both fields 0) are not judged; either field set is a
+        // back-reference, as the reference judges it (#833). An entry of
+        // type `subvol` holds the subvolume in its low half and the
+        // parent in its high half (S3 + S4) instead of an inode number,
+        // so it never points back at an inode that is not a subvolume's
+        // root (#741), and it points back at a root when it names the
+        // subvolume whose root this inode is, at the inode key's own
+        // snapshot (#700). A root version an older view sees belongs to
+        // another subvolume with the same inode number, so only the view's
+        // own version is judged.
         for (ino, ks) in inode_keys.iter().filter(|_| both) {
-            if subvolume_roots.contains(ino) || roots.contains(ino) {
-                continue;
-            }
             let Some(k) = nearest(&c, ks) else { continue };
             let Some(i) = decoded.get(&k.pos) else {
                 continue;
@@ -835,17 +841,43 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
             if dir == 0 && off == 0 {
                 continue;
             }
-            let entry = dirent_keys
-                .get(&(dir, off))
-                .and_then(|ks| nearest(&c, ks))
-                .filter(|d| d.key_type == key_type::DIRENT)
-                .and_then(|d| Dirent::from_key(d).ok());
+            if roots.contains(ino) && k.pos.snapshot != *snap {
+                continue;
+            }
+            // A subvolume root's naming entry sits in the parent subvolume,
+            // whose snapshot need not be the root's own (#700). The entry
+            // is taken from every snapshot at the slot then, the newest
+            // version of it.
+            let entry = if roots.contains(ino) {
+                dirent_keys
+                    .get(&(dir, off))
+                    .and_then(|ks| {
+                        ks.iter()
+                            .filter(|d| d.key_type == key_type::DIRENT)
+                            .max_by_key(|d| d.pos.snapshot)
+                            .copied()
+                    })
+                    .and_then(|d| Dirent::from_key(d).ok())
+            } else {
+                dirent_keys
+                    .get(&(dir, off))
+                    .and_then(|ks| nearest(&c, ks))
+                    .filter(|d| d.key_type == key_type::DIRENT)
+                    .and_then(|d| Dirent::from_key(d).ok())
+            };
+            let points_back = |d: &Dirent| {
+                if d.d_type == DT_SUBVOL {
+                    subvolume_ids.get(&(*ino, k.pos.snapshot)) == Some(&(d.inum as u32))
+                } else {
+                    d.inum == *ino
+                }
+            };
             match entry {
                 None => add(
                     "inode_points_to_missing_dirent",
                     format!("inode {ino} names entry {off} of directory {dir}, which is not there"),
                 ),
-                Some(d) if d.inum != *ino => add(
+                Some(d) if !points_back(&d) => add(
                     "inode_points_to_wrong_dirent",
                     format!(
                         "inode {ino} names entry {off} of directory {dir}, which names inode {}",
