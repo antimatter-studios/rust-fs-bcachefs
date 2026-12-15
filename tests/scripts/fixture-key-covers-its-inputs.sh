@@ -211,12 +211,28 @@ with tempfile.TemporaryDirectory(prefix="fixture-key-guard-") as tmp:
         git("reset", "-q", "--hard", base)
         return result, changed
 
-    if "LINUX_HARNESS_REF: latest" in (tree / "chores.yml").read_text():
-        check(f"LINUX_HARNESS_SHA: {harness_sha}" in key("--manifest"),
-              "the fixture manifest did not record the harness commit")
-        os.environ["LINUX_HARNESS_SHA"] = "2" * 40
-        check(key() != original, "moving latest did not change the fixture key")
-        os.environ["LINUX_HARNESS_SHA"] = harness_sha
+    # Test both tag styles with a local remote whose latest has moved past the
+    # release. The release tag is annotated, so provenance must use its commit.
+    git("tag", "-am", "harness release", "v9.8.7", base)
+    chores = tree / "chores.yml"
+    contents = chores.read_text()
+    local_url = re.sub(r"LINUX_HARNESS_URL: \S+", f"LINUX_HARNESS_URL: {tree}", contents)
+    chores.write_text(re.sub(r"LINUX_HARNESS_REF: \S+", "LINUX_HARNESS_REF: v9.8.7", local_url))
+    git("tag", "latest", commit("pinned harness fixture"))
+    del os.environ["LINUX_HARNESS_SHA"]
+    check(key("--harness-sha") == base, "fixture provenance did not resolve the pinned harness release")
+
+    chores.write_text(re.sub(r"LINUX_HARNESS_REF: \S+", "LINUX_HARNESS_REF: latest", local_url))
+    commit("moving harness fixture")
+    check(key("--harness-sha") == git("rev-parse", "latest"), "fixture provenance did not resolve latest")
+    os.environ["LINUX_HARNESS_SHA"] = harness_sha
+    moving_key = key()
+    check(f"LINUX_HARNESS_SHA: {harness_sha}" in key("--manifest"),
+          "the fixture manifest did not record the harness commit")
+    os.environ["LINUX_HARNESS_SHA"] = "2" * 40
+    check(key() != moving_key, "moving latest did not change the fixture key")
+    os.environ["LINUX_HARNESS_SHA"] = harness_sha
+    git("reset", "-q", "--hard", base)
 
     # Each input moves the key, and the pull request step sees it.
     for name in files:
@@ -415,7 +431,7 @@ fresh = source[0].get("env", {}).get("FRESH", "") if source else ""
 check("inputs.fresh_fixtures" in fresh and "refs/tags/" in fresh, f"a tag or a dispatch does not build fresh: {fresh}")
 names = [s.get("name", s.get("uses", "")) for s in steps]
 for wanted in ["chore fixtures", "Pack the fixtures, keeping their holes",
-               "KVM, QEMU and Vagrant", "Install chore", "chore siblings", "Install Rust", "Cache the Vagrant box"]:
+               "KVM, QEMU", "Install chore", "chore siblings", "Install Rust"]:
     match = [s for s in steps if s.get("name") == wanted]
     check(len(match) == 1 and without_windows_guard(match[0].get("if", "")) == "steps.source.outputs.kept != 'true'",
           f"{wanted} does not run exactly when no build is kept")

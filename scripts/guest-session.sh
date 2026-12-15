@@ -5,11 +5,9 @@
 # guest and keep its console.
 #
 # `vm.sh guest-test` runs the suite over ssh, whose own failures are status 255.
-# Vagrant's ssh settings carry `LogLevel FATAL`, so ssh says nothing about them,
-# and the teardown that follows removes what could have told why. Runs
-# 41598439077 and 41608993199 ended that way: a tier log stopping in the middle
-# of a test binary, then `==> default: Stopping the instance...`, which is that
-# teardown and not the cause (#504).
+# The teardown can remove the files that explain why the connection was lost.
+# Runs 41598439077 and 41608993199 stopped in the middle of a test binary and
+# recorded only the teardown (#504).
 #
 # This script is a session of the harness (vm-session.sh, sourced), so the guest
 # outlives COMMAND until the report is made: the harness brings a guest down
@@ -63,6 +61,8 @@
 # called under its budget, so in CI it fails the same way.
 set -uo pipefail
 
+export FLTH_ENGINE="${FLTH_ENGINE:-qemu}"
+
 [ "$#" -gt 0 ] || { echo "usage: guest-session.sh COMMAND [ARGS...]" >&2; exit 64; }
 
 HARNESS_SCRIPTS=../fs-linux-test-harness/scripts
@@ -87,8 +87,8 @@ say() { echo "guest-session: $*" >&2; }
 
 # The guest's own files on the host, as the harness names them: its machine (the
 # disks), the share, and the overlay's directory, which the harness makes under
-# FLTH_STATE_DIR (lib/engine-vagrant.sh, engine_vagrant_tmpdir). Sets own_files, or
-# not_judged when the harness does not name them.
+# FLTH_STATE_DIR/tmp. Sets own_files, or not_judged when the harness does not
+# name the files.
 find_own_files() {
     local config machine share state
     config="$("$VM" config 2>/dev/null)"

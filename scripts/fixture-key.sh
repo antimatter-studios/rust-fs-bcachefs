@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # fixture-key.sh [TREE]              print the key of TREE's fixtures (default HEAD)
 # fixture-key.sh --manifest [TREE]   print what that key is a hash of
-# fixture-key.sh --harness-sha       resolve the moving harness tag for HEAD
+# fixture-key.sh --harness-sha       resolve the configured harness tag for HEAD
 # fixture-key.sh --files             print the files the key reads, one a line
 # fixture-key.sh --changed-from BASE print changed=true or changed=false, for HEAD
 #
@@ -106,14 +106,16 @@ block() {
 }
 
 harness_sha() {
-    local tree="$1" sha="${LINUX_HARNESS_SHA:-}" url refs
+    local tree="$1" sha="${LINUX_HARNESS_SHA:-}" url tag refs
     if [ -z "$sha" ]; then
         url="$(git show "$tree:chores.yml" | awk '$1 == "LINUX_HARNESS_URL:" { print $2 }')"
         [ -n "$url" ] || die "chores.yml does not name the harness URL"
-        refs="$(git ls-remote --exit-code "$url" refs/tags/latest 'refs/tags/latest^{}')" ||
-            die "cannot resolve the harness latest tag"
+        tag="$(git show "$tree:chores.yml" | awk '$1 == "LINUX_HARNESS_REF:" { print $2 }')"
+        [ -n "$tag" ] || die "chores.yml does not name the harness tag"
+        refs="$(git ls-remote --exit-code "$url" "refs/tags/$tag" "refs/tags/$tag^{}")" ||
+            die "cannot resolve the harness $tag tag"
         # For an annotated tag use the peeled commit.
-        sha="$(printf '%s\n' "$refs" | awk '$2 == "refs/tags/latest" { tag=$1 } $2 == "refs/tags/latest^{}" { commit=$1 } END { print commit ? commit : tag }')"
+        sha="$(printf '%s\n' "$refs" | awk -v ref="refs/tags/$tag" '$2 == ref { tag=$1 } $2 == ref "^{}" { commit=$1 } END { print commit ? commit : tag }')"
     fi
     [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "invalid harness commit SHA"
     printf '%s\n' "$sha"
