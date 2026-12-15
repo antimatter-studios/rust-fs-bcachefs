@@ -138,8 +138,8 @@ cat > "$work/split-two-failed.log" <<'LOG'
 running 2 tests
 test first_to_start ...
 test second_to_start ...
-FAILED
 ok
+FAILED
 
 failures:
 
