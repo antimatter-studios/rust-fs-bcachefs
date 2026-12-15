@@ -415,3 +415,57 @@ fn a_torn_journal_entry_is_listed_and_the_bucket_read_past_it() {
         "the strict reader ends the bucket at the torn entry ({strict_after} of {strict_before})"
     );
 }
+
+#[test]
+fn a_journal_length_past_the_bucket_keeps_the_next_readable_entry() {
+    let set = "aged-unclean";
+    let img = scratch(set, "journal-length-damage");
+    let dev = FileDevice::open(&img).unwrap();
+    let sb = Superblock::read(&dev).unwrap();
+    let bucket_sectors = u64::from(sb.members().unwrap()[usize::from(sb.dev_idx)].bucket_size);
+    let block_bytes = usize::from(sb.block_size) * 512;
+    let reference = reference_journal(set);
+    let pair = reference
+        .windows(2)
+        .find(|pair| {
+            let (_, bytes, _, _, first) = pair[0];
+            let (_, _, _, _, next) = pair[1];
+            let padded_sectors = (bytes.div_ceil(block_bytes) * block_bytes / 512) as u64;
+            first / bucket_sectors == next / bucket_sectors && first + padded_sectors == next
+        })
+        .expect("the reference lists adjacent entries in a single bucket");
+    let (victim_seq, _, _, _, victim_sector) = pair[0];
+    let (next_seq, next_bytes, next_last_seq, next_flush, next_sector) = pair[1];
+
+    let check_next = |survey: &primitive::JournalSurvey, phase: &str| {
+        let next = survey
+            .entries
+            .iter()
+            .find(|entry| entry.sector == next_sector)
+            .unwrap_or_else(|| {
+                panic!("{phase}: missing reference journal entry {next_seq} at {next_sector}")
+            });
+        assert_eq!(next.verdict, Verdict::Valid);
+        assert_eq!(
+            (next.seq, next.bytes, next.last_seq, next.flush),
+            (next_seq, next_bytes, next_last_seq, next_flush)
+        );
+    };
+    check_next(&primitive::survey_journal(&dev, &sb), "intact image");
+    drop(dev);
+
+    // The jset's 32-bit data length in u64s. This leaves its magic and the
+    // next entry's original bytes intact.
+    patch(&img, victim_sector * 512 + 40, &u32::MAX.to_le_bytes());
+
+    let dev = FileDevice::open(&img).unwrap();
+    let survey = primitive::survey_journal(&dev, &sb);
+    let damaged = survey
+        .entries
+        .iter()
+        .find(|entry| entry.sector == victim_sector)
+        .expect("the damaged entry stays in the survey");
+    assert_eq!(damaged.seq, victim_seq);
+    assert!(matches!(damaged.verdict, Verdict::Corrupt(_)));
+    check_next(&survey, "after the length damage");
+}
