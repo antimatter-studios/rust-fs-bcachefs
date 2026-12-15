@@ -9,32 +9,51 @@ set -euo pipefail
 }
 cd /repo
 # The log is kept whatever ends the run, an OOM kill of the build included.
-copy_log() { mkdir -p /share/logs && cp -f tmp/logs/key-fields-focused.log /share/logs/ 2>/dev/null || true; }
+copy_log() {
+    if mkdir -p /share/logs; then
+        cp -f tmp/logs/key-fields-focused.log /share/logs/ 2>/dev/null || true
+    fi
+}
 trap copy_log EXIT
-# One rustc and one test at a time. The guest is capped at 2560 MiB,
+# One rustc and one test at a time. The guest uses the harness's low profile,
 # and its disk writes reach the host through QEMU's page cache, inside
 # the job's 4 GiB: with two tests copying fixture images at once, run
 # 46535475136 lost its runner 13 minutes in, with no log.
 export CARGO_BUILD_JOBS=1
-# WHERE THE GUEST'S MEMORY GOES: memory.peak per phase, plus the anonymous,
-# file-cache and shmem parts at each phase's end. A peak made of Cached is
-# reclaimable; one made of AnonPages is not.
+# The root cgroup has no memory.peak. Give each phase a fresh accounting
+# scope so the kernel records its peak, including page cache charged to it,
+# without requiring reset support. The harness reports the guest-wide peak.
 mem() { grep -E "^(AnonPages|Cached|Shmem):" /proc/meminfo; }
-peak() { cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo unknown; }
-reset_peak() { echo 0 > /sys/fs/cgroup/memory.peak 2>/dev/null || true; }
-echo "kf-memory: base peak=$(peak)" >&2
+measure_phase() {
+    # shellcheck disable=SC2016 # The scope's shell expands these expressions.
+    systemd-run --quiet --scope --property=MemoryAccounting=yes -- bash -c '
+        set -euo pipefail
+        phase="$1"
+        shift
+        status=0
+        "$@" || status=$?
+        cgroup="$(sed -n "s/^0:://p" /proc/self/cgroup)"
+        if [[ -n "$cgroup" && "$cgroup" != / ]] &&
+            read -r peak < "/sys/fs/cgroup$cgroup/memory.peak" &&
+            [[ "$peak" =~ ^[0-9]+$ ]]; then
+            echo "kf-memory: $phase peak=$peak bytes" >&2
+        else
+            echo "kf-memory: cannot read the $phase scope peak ($cgroup)" >&2
+            if (( status == 0 )); then status=1; fi
+        fi
+        mem >&2
+        exit "$status"
+    ' kf-memory "$@"
+}
+export -f mem measure_phase
+echo "kf-memory: baseline" >&2
 mem >&2
-reset_peak
 FS_CORE_CALLER=/repo bash /share/siblings/rust-fs-core/scripts/guest-rust-run.sh \
     fs-bcachefs /share rust-fs-core -- bash -c '
         set -euo pipefail
-        nice -n 10 cargo test --locked --features write \
+        measure_phase compile nice -n 10 cargo test --locked --features write \
             --test main --test write_oracle --no-run --quiet
-        echo "kf-memory: compile peak:" >&2
-        cat /sys/fs/cgroup/memory.peak 2>/dev/null >&2 || true
-        grep -E "^(AnonPages|Cached|Shmem):" /proc/meminfo >&2
-        echo 0 > /sys/fs/cgroup/memory.peak 2>/dev/null || true
-        bash /share/siblings/rust-fs-core/scripts/tier.sh --refuse-ignored \
+        measure_phase tests bash /share/siblings/rust-fs-core/scripts/tier.sh --refuse-ignored \
             test:key-fields-focused key-fields-focused 160 16000 -- bash -c '\''
                 set -euo pipefail
                 cargo test --locked --features write --test main -- fixture_oracles::oracle_check_key_fields::
@@ -60,12 +79,9 @@ FS_CORE_CALLER=/repo bash /share/siblings/rust-fs-core/scripts/guest-rust-run.sh
 import pathlib, re
 text = pathlib.Path("tmp/logs/key-fields-focused.log").read_text()
 counts = re.findall(r"test result: ok\. (\d+) passed; 0 failed; 0 ignored;", text)
-assert counts == ["31", "1", "1", "1", "1", "1"], counts
-print("key-fields-focused: 36 passed, 0 failed, 0 ignored")
+# The module includes the inline-data size regression from #842.
+assert counts == ["32", "1", "1", "1", "1", "1"], counts
+print("key-fields-focused: 37 passed, 0 failed, 0 ignored")
 '\''
         mkdir -p /share/logs && cp -f tmp/logs/key-fields-focused.log /share/logs/ || true
     '
-status=$?
-echo "kf-memory: end peak=$(peak)" >&2
-mem >&2
-exit "$status"
