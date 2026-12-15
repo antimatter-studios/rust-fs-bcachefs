@@ -172,6 +172,7 @@ dump() { # IMAGE NAME
 }
 
 # The base: one directory holding one file, everything else as formatted.
+step "write-study: base"
 base="$work/base.img"
 truncate -s 64M "$ROOT$base"
 bcachefs-ref format -q "$base" >/dev/null
@@ -185,6 +186,7 @@ cp --sparse=always "$ROOT$base" "$out/base.img"
 # Its nodes are 256k: at the 32k this size of image gets by default a node
 # is eight such blocks, the settled image's nodes had no block left, and
 # this writer appends to a node but cannot rewrite one (#44).
+step "write-study: base-bs4k"
 base4k="$work/base-bs4k.img"
 # 128M: the formatter refuses 256k nodes on anything smaller.
 truncate -s 128M "$ROOT$base4k"
