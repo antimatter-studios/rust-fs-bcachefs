@@ -47,15 +47,12 @@ vars:
   # one. The shared guest is sized by a host resource profile.
   # v0.9.1: a macOS host needs the virtiofsd port 1.14.0.1 or newer, and a
   # grep check under pipefail no longer fails on its own match.
-  # Follow the harness's moving tag, including the runner-pod KVM setup.
+  # v0.16.0 runs the QEMU engine on the harness's published guest disk.
   # Keep the install-virtiofsd action refs in .github/workflows in sync.
-  # The harness main's QEMU engine, after v0.13.0's fixtures hung the
-  # reference kernel module for its 300 s boot limit with journal_full on vdb.
-  # `latest` is the moving tag the Linux harness keeps at its newest release
-  # (v0.13.1), which contains the harness main's QEMU engine that fixes
-  # v0.13.0's fixtures hung kernel boot (journal_full on vdb, 300 s). Naming
-  # the moving tag ends the constant pin churn; the fixtures job judges it.
-  LINUX_HARNESS_REF: latest
+  LINUX_HARNESS_REF: v0.16.0
+
+env:
+  FLTH_ENGINE: qemu
 
 includes:
   vm:

@@ -6,6 +6,8 @@
 # scripts/guest-build-fixtures.sh, run as root in the shared guest. CI stops
 # that guest after the session, before the separate kernel oracle starts.
 set -euo pipefail
+
+export FLTH_ENGINE="${FLTH_ENGINE:-qemu}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 harness="$here/../fs-linux-test-harness"
 [ -x "$harness/scripts/vm.sh" ] || {

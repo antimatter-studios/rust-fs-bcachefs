@@ -61,6 +61,8 @@
 # called under its budget, so in CI it fails the same way.
 set -uo pipefail
 
+export FLTH_ENGINE="${FLTH_ENGINE:-qemu}"
+
 [ "$#" -gt 0 ] || { echo "usage: guest-session.sh COMMAND [ARGS...]" >&2; exit 64; }
 
 HARNESS_SCRIPTS=../fs-linux-test-harness/scripts

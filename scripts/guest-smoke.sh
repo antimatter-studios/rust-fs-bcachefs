@@ -12,6 +12,8 @@
 # and the log's tail, where the failed check names itself.
 set -euo pipefail
 
+export FLTH_ENGINE="${FLTH_ENGINE:-qemu}"
+
 HARNESS=../fs-linux-test-harness/scripts/vm.sh
 LOG=tmp/logs/guest-smoke.log
 

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # CI host entry point. Reference tools run only inside the harness guest.
 set -euo pipefail
+
+export FLTH_ENGINE="${FLTH_ENGINE:-qemu}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 harness="$here/../fs-linux-test-harness"
 [ -x "$harness/scripts/vm.sh" ] || {
