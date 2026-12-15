@@ -821,6 +821,81 @@ fn reference_mount_reads(img: &Path, files: &[(&str, &[u8])]) -> bool {
     read.is_ok()
 }
 
+/// A legacy SipHash directory made by the reference keeps its bytes when
+/// a namespace command cannot calculate its name slots (#867).
+#[cfg(feature = "cli")]
+#[test]
+fn cli_names_legacy_siphash_when_refusing_namespace_mutations() {
+    use std::os::unix::fs::FileExt;
+
+    require_guest();
+    let dir = ScratchDir::new("write-oracle");
+    assert_seen_by_reference(&dir);
+    let original = dir.join("legacy-siphash.img");
+    // The exported #867 image has the root the old kernel selected.
+    // Restore only its nonzero ranges in the same format as the packed
+    // unclean backpointer fixtures (offset, length, then bytes).
+    let packed = include_bytes!("data/legacy-siphash-867.bin");
+    let raw = miniz_oxide::inflate::decompress_to_vec_with_limit(packed, 1 << 20).unwrap();
+    let file = std::fs::File::create(&original).unwrap();
+    file.set_len(256 << 20).unwrap();
+    let mut ranges = raw.as_slice();
+    while !ranges.is_empty() {
+        let offset = u64::from_le_bytes(ranges[..8].try_into().unwrap());
+        let len = u64::from_le_bytes(ranges[8..16].try_into().unwrap()) as usize;
+        file.write_all_at(&ranges[16..16 + len], offset).unwrap();
+        ranges = &ranges[16 + len..];
+    }
+    drop(file);
+    let path = original.to_str().unwrap();
+    let (ok, text) = reference(&["fsck", "-f", "-n", "-K", path]);
+    assert!(ok, "the reference checker refused the fixture:\n{text}");
+    let (ok, text) = reference(&["list", "-b", "inodes", path]);
+    let root = text
+        .split("u64s ")
+        .find(|key| key.contains(" 0:4096:"))
+        .unwrap_or_default();
+    assert!(ok && root.contains("hash_type=siphash_old"), "{text}");
+    let fs = Filesystem::open(FileDevice::open(&original).unwrap()).unwrap();
+    let hash_type = fs.inode(fs_bcachefs::inode::ROOT_INO).unwrap().hash_type();
+    eprintln!("the reference's siphash_old root has string hash type {hash_type}");
+    let data: String = (0..1024).map(|i| format!("data{i:04}")).collect();
+    assert_eq!(
+        fs.read(fs.lookup("/data.bin").unwrap()).unwrap(),
+        data.as_bytes()
+    );
+    assert!(fs.inode(fs.lookup("/empty").unwrap()).unwrap().is_dir());
+
+    let image = dir.join("working.img");
+    common::copy_sparse(&original, &image);
+    let mut unnamed = Vec::new();
+    for args in [
+        &["rm", "/data.bin"][..],
+        &["rmdir", "/empty"],
+        &["mv", "/data.bin", "/moved"],
+        &["ln", "/data.bin", "/hard"],
+        &["ln", "-s", "data.bin", "/symbolic"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_rust-fs-bcachefs"))
+            .arg("fs")
+            .arg(&image)
+            .args(args)
+            .output()
+            .unwrap();
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(3), "{args:?}: {diagnostic}");
+        assert!(output.stdout.is_empty(), "{args:?}: wrote to stdout");
+        common::assert_files_equal(&original, &image, &args.join(" "));
+        if !diagnostic.contains("siphash_old") {
+            unnamed.push(format!("{args:?}: {diagnostic}"));
+        }
+    }
+    assert!(
+        unnamed.is_empty(),
+        "the refusal must name siphash_old: {unnamed:?}"
+    );
+}
+
 /// `fs.bcachefs stat` reports what the reference mount's own lstat reports,
 /// for every path of the kernel-made tree, subvolumes and snapshots among
 /// them, and for a name that is not UTF-8 (tests/cli/stat-oracle.py).

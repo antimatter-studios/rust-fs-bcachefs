@@ -858,8 +858,17 @@ impl<D: BlockDevice> Writer<D> {
                  does not make"
             )));
         }
-        let start = crate::inode::name_hash(dir.raw.hash_type(), dir.raw.hash_seed, name)
-            .ok_or_else(|| Error::Unsupported(format!("directory {ino}: unknown string hash")))?;
+        let hash_type = dir.raw.hash_type();
+        let start =
+            crate::inode::name_hash(hash_type, dir.raw.hash_seed, name).ok_or_else(|| {
+                let reason = match hash_type {
+                    crate::inode::HASH_TYPE_SIPHASH_OLD => {
+                        "legacy SipHash (siphash_old) is unsupported"
+                    }
+                    _ => "unknown string hash",
+                };
+                Error::Unsupported(format!("directory {ino}: {reason}"))
+            })?;
         let slots: std::collections::BTreeMap<u64, Bkey> = self
             .run_from(
                 ids::DIRENTS,

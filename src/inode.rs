@@ -42,6 +42,9 @@ pub const ROOT_INO: u64 = 4096;
 /// inode of the `--str_hash=crc32c` images); crc64's number is open
 /// question 17 in docs/clean-room.md.
 pub const HASH_TYPE_SIPHASH: u8 = 3;
+/// Legacy SipHash, printed as `siphash_old` by the reference lister (#867).
+#[cfg(feature = "write")]
+pub(crate) const HASH_TYPE_SIPHASH_OLD: u8 = 2;
 /// See [`HASH_TYPE_SIPHASH`].
 pub const HASH_TYPE_CRC32C: u8 = 0;
 
