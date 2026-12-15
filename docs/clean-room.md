@@ -103,10 +103,10 @@ re-checked against 1.39.7+efec39c (2026-10-12, #157), reviewed against
   that a re-read can settle: the primary superblock is still at sector 8
   (4 KiB from the device start) and the layout copy is still written 3584
   bytes from the start; the format is still described as "one of 28 btrees",
-  with the same btree names as 9471c2c; and 9.1.4.1 still gives the extent
-  nonce as a 128-bit value composed of the extent's 96-bit version, its
-  compression type and uncompressed size, combined with a per-CRC nonce
-  offset, with data MACs in CRC entries. Nothing this repository records
+  with the same btree names as 9471c2c; and 9.1.4.1 still places a
+  nonce's first 96 bits from the extent version, the next ones from the
+  extent's compression type and uncompressed size, and the CRC offset after
+  them, data MACs staying in CRC entries. Nothing this repository records
   reads differently. The committed hashes were rebuilt from ef1adad (46372
   words, 44834 phrases), and `s1-overlap.py check` finds no run of eight
   words shared with it.
