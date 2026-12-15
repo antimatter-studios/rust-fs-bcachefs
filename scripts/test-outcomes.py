@@ -43,10 +43,9 @@ OUTCOME = re.compile(r"^test (.+) \.\.\. (ok|FAILED|ignored)(?:, .*)?$")
 STARTED = re.compile(r"^test (.+?) \.\.\.(?: |$)")
 VERDICT = re.compile(r"^(ok|FAILED|ignored)(?:, .*)?$")
 # Two tests can be split at once: each prints `test NAME ...` as it starts, and
-# their bare verdicts come later in the order they finish (bcachefs merge-queue
-# run 49267836615: "tests/fuzz_decoders.rs ran 8 tests but 6 outcomes were
-# found"). So every started test waits in a queue, and a bare verdict goes to
-# the oldest. That order is a guess when the verdicts differ, so libtest's
+# their bare verdicts come later in the order they finish. Every started test
+# waits in a queue, and a bare verdict goes to the oldest. That order is a
+# guess when the verdicts differ, so libtest's
 # closing `failures:` list, which names each failed test, decides which of the
 # split tests failed; a list that disagrees with the bare verdicts is refused.
 FAILURES = "failures:"
