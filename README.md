@@ -64,6 +64,17 @@ what could not be learned that way is listed there as an open question.
 Every tier runs through rust-fs-core's `tier.sh`, quiet and output-budgeted,
 with an executed-test floor from `test-floor.sh`.
 
+CI keeps per-test outcome lists (`*-outcomes.tsv`) beside the Cargo test tier
+logs. To generate the same list after a local guest run, use its retained log:
+
+```sh
+python3 scripts/test-outcomes.py list tmp/logs/vm.log tmp/logs/vm-outcomes.tsv
+```
+
+The command also accepts an archived `vm.log` from when CI ran the full guest
+suite. Use `scripts/test-outcomes.py compare` with two outcome lists to see
+which tests were added, removed, or changed outcome.
+
 Mutable image copies have scoped owners and live below one private scratch
 root per test command. The unit, oracle, coverage and guest commands use
 `scripts/test-scratch-run.sh` to remove that root after success, failure or
