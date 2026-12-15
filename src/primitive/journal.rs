@@ -65,8 +65,10 @@ impl JournalSurvey {
 /// list every entry in each. An entry is recognised by its magic; one whose
 /// checksum fails, or whose sub-entries do not parse, is listed with that
 /// verdict, and the bucket is read on past it by the length its header
-/// claims. A bucket ends at the first block that does not carry the magic,
-/// or at an entry whose claimed length runs past the bucket.
+/// claims. An entry whose claimed length runs past the bucket is listed as
+/// corrupt. The survey then scans one filesystem block at a time for the next
+/// header in that bucket. Outside that scan, a block without the magic ends
+/// the bucket.
 ///
 /// Never fails: a journal that cannot be located is a survey with `error`.
 pub fn survey_journal(dev: &dyn BlockRead, sb: &Superblock) -> JournalSurvey {
@@ -146,7 +148,11 @@ fn read_bucket(
                 b.len()
             ));
             out.push(e);
-            return;
+            at += block;
+            while at + JSET_HEADER <= buf.len() && le64(buf, at + 16) != magic {
+                at += block;
+            }
+            continue;
         }
         let end = bytes as usize;
         let csum_type = (flags & 0xf) as u8;
