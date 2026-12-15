@@ -30,9 +30,9 @@ import zlib
 from pathlib import Path
 
 N = 8
-# The S1 revision the committed hashes were made from: 1.39.7+9471c2c,
-# fetched 2026-11-22 from https://bcachefs.org/bcachefs-principles-of-operation.pdf
-PDF_SHA256 = "0494ec017dcb271a0b6991a6e1d10c57d9d6ecfcebf99cc8e74f21ab59e7673d"
+# The S1 revision the committed hashes were made from: 1.40.1+ef1adad,
+# fetched 2026-12-15 from https://bcachefs.org/bcachefs-principles-of-operation.pdf
+PDF_SHA256 = "7debd1425016aef7f1b64b537bb2e352a2a6a25077cd4da339012a9453236e38"
 HASHES = Path("tests/data/s1-shingles.bin")
 TEXT_SUFFIXES = (".rs", ".md", ".sh", ".py", ".yml", ".yaml", ".toml", ".h", ".c", ".txt")
 WORD = re.compile(r"[a-z0-9_]+")

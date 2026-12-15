@@ -26,7 +26,7 @@ be learned this way is an **open question**, not a guess.
 
 | # | Source | Kind | What it told us |
 |---|---|---|---|
-| S1 | "bcachefs: Principles of Operation", https://bcachefs.org/bcachefs-principles-of-operation.pdf (first read 2026-10-06 at title page "Revision 1.39.7+915c4e1"; re-read 2026-10-12 at "Revision 1.39.7+efec39c"; re-read 2026-11-22 at "Revision 1.39.7+9471c2c", PDF SHA-256 `0494ec017dcb271a0b6991a6e1d10c57d9d6ecfcebf99cc8e74f21ab59e7673d` -- see "The specification's own licence" and "S1's revisions" below) | prose documentation | Superblock at sector 8 (4 KiB), layout copy at 3584 bytes; superblock carries UUIDs, label (32 bytes), block size, btree node size, device count, version and minimum version, seq, typed variable-length fields (journal, members_v2, clean, ...); 28 btrees by name; `struct bpos {u64 inode; u64 offset; u32 snapshot}` and `struct bkey {u8 u64s; u8 format; u8 type; u8 pad; bversion; u32 size; bpos p}` as documented C declarations; packed keys use a per-node `bkey_format` with a base offset and bit width for six fields (inode, offset, snapshot, size, version_hi, version_lo) and keep a 3-byte header; extent key positions are the END of the extent; btree node = header (checksum, magic, seq, flags with btree id and level, min/max key, format, first bset) followed by `btree_node_entry` bsets; extent values are a list of entries whose type is the position of the first set bit of the first word; crc32/crc64/crc128 entry sizes (8/16/24 bytes); pointer has a device, a sector offset and a generation (the offset's 44 bits are S4's: efec39c no longer gives a width); list of key types and metadata versions in order. |
+| S1 | "bcachefs: Principles of Operation", https://bcachefs.org/bcachefs-principles-of-operation.pdf (first read 2026-10-06 at title page "Revision 1.39.7+915c4e1"; re-read 2026-10-12 at "Revision 1.39.7+efec39c"; re-read 2026-11-22 at "Revision 1.39.7+9471c2c", re-read 2026-12-15 at "Revision 1.40.1+ef1adad", PDF SHA-256 `7debd1425016aef7f1b64b537bb2e352a2a6a25077cd4da339012a9453236e38` -- see "The specification's own licence" and "S1's revisions" below) | prose documentation | Superblock at sector 8 (4 KiB), layout copy at 3584 bytes; superblock carries UUIDs, label (32 bytes), block size, btree node size, device count, version and minimum version, seq, typed variable-length fields (journal, members_v2, clean, ...); 28 btrees by name; `struct bpos {u64 inode; u64 offset; u32 snapshot}` and `struct bkey {u8 u64s; u8 format; u8 type; u8 pad; bversion; u32 size; bpos p}` as documented C declarations; packed keys use a per-node `bkey_format` with a base offset and bit width for six fields (inode, offset, snapshot, size, version_hi, version_lo) and keep a 3-byte header; extent key positions are the END of the extent; btree node = header (checksum, magic, seq, flags with btree id and level, min/max key, format, first bset) followed by `btree_node_entry` bsets; extent values are a list of entries whose type is the position of the first set bit of the first word; crc32/crc64/crc128 entry sizes (8/16/24 bytes); pointer has a device, a sector offset and a generation (the offset's 44 bits are S4's: efec39c no longer gives a width); list of key types and metadata versions in order. |
 | S2 | bcachefs-tools `INSTALL.md` at v1.39.7 (build instructions only) | prose documentation | The reference tools' build dependencies, minimum Rust and the `BCACHEFS_FUSE=1` switch for their FUSE mount, used only to build the oracle inside the VM. Contains no format information. |
 | S3 | Reference tools v1.39.7, run in the test VM | black-box oracle | `show-super`, `list`, `fsck` output for each fixture; recorded in `.vm-share/fixtures/*.json` and `*.txt` beside the images. |
 | S4 | Hexdumps of fixture images, and candidate computations over their bytes (checksum conventions) | black-box observation | See the per-structure notes below. |
@@ -78,8 +78,9 @@ allows MIT, Apache-2.0, BSD, ISC, Zlib and 0BSD and fails on anything else.
 
 S1 is regenerated from the tools repository, so it changes under the URL.
 This record was written against revision 1.39.7+915c4e1 (2026-10-06),
-re-checked against 1.39.7+efec39c (2026-10-12, #157), and reviewed against
-1.39.7+9471c2c (2026-11-22, #699):
+re-checked against 1.39.7+efec39c (2026-10-12, #157), reviewed against
+1.39.7+9471c2c (2026-11-22, #699), and re-read against 1.40.1+ef1adad
+(2026-12-12, #861):
 
 - Every section cited here exists in efec39c under the same number (1.3,
   2.7, 5.5.5, 6.12, 7.1, 7.7, 9.1.2.1, 9.1.3, 9.1.3.1, 9.1.3.3, 9.1.6,
@@ -98,8 +99,19 @@ re-checked against 1.39.7+efec39c (2026-10-12, #157), and reviewed against
   entries (80 bits by default, 128 with `wide_macs`). These prose facts do
   not specify the crypt-field byte layout or nonce word layout; those remain
   established only by the recorded S4 observations below.
+- The ef1adad revision was checked on the facts recorded in the notes below
+  that a re-read can settle: the primary superblock is still at sector 8
+  (4 KiB from the device start) and the layout copy is still written 3584
+  bytes from the start; the format is still described as "one of 28 btrees",
+  with the same btree names as 9471c2c; and 9.1.4.1 still gives the extent
+  nonce as a 128-bit value composed of the extent's 96-bit version, its
+  compression type and uncompressed size, combined with a per-CRC nonce
+  offset, with data MACs in CRC entries. Nothing this repository records
+  reads differently. The committed hashes were rebuilt from ef1adad (46372
+  words, 44834 phrases), and `s1-overlap.py check` finds no run of eight
+  words shared with it.
 
-`scripts/s1-overlap.py` pins 9471c2c by its SHA-256 (#154, #699), and
+`scripts/s1-overlap.py` pins ef1adad by its SHA-256 (#154, #699, #861), and
 `.github/workflows/s1-watch.yml` fetches the PDF every week: when its
 SHA-256 differs from the pin, it opens an issue (or comments on the open
 one) to re-read the new revision against this record and move the pin.
