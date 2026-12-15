@@ -65,7 +65,8 @@ Every tier runs through rust-fs-core's `tier.sh`, quiet and output-budgeted,
 with an executed-test floor from `test-floor.sh`.
 
 CI keeps per-test outcome lists (`*-outcomes.tsv`) beside the Cargo test tier
-logs. To generate the same list after a local guest run, use its retained log:
+logs. A successful `chore test:vm` writes `tmp/logs/vm-outcomes.tsv` beside
+its guest log. To regenerate the list from a retained log, run:
 
 ```sh
 python3 scripts/test-outcomes.py list tmp/logs/vm.log tmp/logs/vm-outcomes.tsv
