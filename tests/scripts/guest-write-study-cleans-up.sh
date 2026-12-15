@@ -50,8 +50,10 @@ if name == 'bcachefs-ref':
     op = args[0]
     if op == 'format':
         img = image(args[-1])
-        record('format', image=str(img), scratch=str(img.parent))
+        record('format', image=str(img), scratch=str(img.parent),
+               step=(case / 'step').read_text().strip())
         if mode == 'format-fail': sys.exit(31)
+        if mode == 'base-deadlines' and img.name == 'base-bs4k.img': sys.exit(31)
         if mode in ('hold', 'descendant-hold'):
             if mode == 'descendant-hold':
                 child = os.fork()
@@ -177,7 +179,7 @@ with tempfile.TemporaryDirectory(prefix='guest-write-study-test.') as tmp:
                  'truncate', 'seq', 'sleep', 'sync', 'python3', 'stat', 'rm', 'pkill', 'pgrep'):
         (tools / name).symlink_to(executable)
     watchdog = sandbox / 'watchdog.sh'
-    watchdog.write_text('step() { :; }\n')
+    watchdog.write_text('step() { printf "%s\\n" "$1" >"$STUDY_CASE/step"; }\n')
     root = sandbox / 'ref'
     old = root / 'var/tmp/write-study'
     old.mkdir(parents=True)
@@ -198,6 +200,8 @@ with tempfile.TemporaryDirectory(prefix='guest-write-study-test.') as tmp:
     def start(label, mode):
         case = sandbox / label
         case.mkdir()
+        # The fixture producer passes its watchdog on to the nested write study.
+        (case / 'step').write_text('previous fixture step\n')
         # The host's own setsid wins; tests/scripts/support is for a host with none.
         env = dict(os.environ, PATH=os.pathsep.join((str(tools), os.environ['PATH'], str(support))),
                    BCACHEFS_REF_ROOT=str(root), BCACHEFS_STUDY_OUT=str(fixtures),
@@ -259,6 +263,14 @@ with tempfile.TemporaryDirectory(prefix='guest-write-study-test.') as tmp:
         subprocess.run([str(tools / 'rm'), '-rf', '--', str(mount.parent)],
                        env=env, check=True)
         assert not mount.parent.exists(), 'recursive rm control did not remove its root'
+        if wanted('base-deadlines'):
+            proc, case = start('base-deadlines', 'base-deadlines')
+            finish(proc, case, 31)
+            steps = [(Path(e['image']).name, e['step']) for e in events(case)
+                     if e['kind'] == 'format']
+            assert steps == [('base.img', 'write-study: base'),
+                             ('base-bs4k.img', 'write-study: base-bs4k')], (
+                'each base image must arm its own watchdog step before starting the formatter', steps)
         for mode, status in [('format-fail', 31), ('mount-fail', 1),
                              ('check-fail', 1), ('copy-fail', 34)]:
             if not wanted(mode): continue
@@ -315,7 +327,7 @@ with tempfile.TemporaryDirectory(prefix='guest-write-study-test.') as tmp:
             checker_output = (fixtures / 'xcollide-reset.fsck.txt').read_text().strip()
             assert checker_output == 'stand-in oracle output', checker_output
         if not selected:
-            assert ran == dict(status=6, signal=13, descendant=3), ('cases that ran', ran)
+            assert ran == dict(status=7, signal=13, descendant=3), ('cases that ran', ran)
         passed = True
     finally:
         # The regression itself owns only these process groups and this sandbox.
