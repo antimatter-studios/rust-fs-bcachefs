@@ -415,7 +415,7 @@ fresh = source[0].get("env", {}).get("FRESH", "") if source else ""
 check("inputs.fresh_fixtures" in fresh and "refs/tags/" in fresh, f"a tag or a dispatch does not build fresh: {fresh}")
 names = [s.get("name", s.get("uses", "")) for s in steps]
 for wanted in ["chore fixtures", "Pack the fixtures, keeping their holes",
-               "KVM, QEMU and Vagrant", "Install chore", "chore siblings", "Install Rust", "Cache the Vagrant box"]:
+               "KVM, QEMU", "Install chore", "chore siblings", "Install Rust"]:
     match = [s for s in steps if s.get("name") == wanted]
     check(len(match) == 1 and without_windows_guard(match[0].get("if", "")) == "steps.source.outputs.kept != 'true'",
           f"{wanted} does not run exactly when no build is kept")

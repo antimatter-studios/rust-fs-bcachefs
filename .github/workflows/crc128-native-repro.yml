@@ -19,6 +19,7 @@ env:
   # self-hosted pool's runner template sets FLTH_RESOURCE_PROFILE=high, whose
   # 8 GiB guest the 3072 MiB CI QEMU budget refuses; the harness README asks
   # self-hosted runners to select `low`.
+  FLTH_ENGINE: qemu
   FLTH_RESOURCE_PROFILE: low
 
 jobs:
@@ -63,14 +64,8 @@ jobs:
         # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
         # match LINUX_HARNESS_REF in chores.yml.
         uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
-      - name: KVM, QEMU and Vagrant
-        id: vm-host
+      - name: KVM, QEMU
         run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
-      - name: Cache the Vagrant box
-        uses: actions/cache@v4
-        with:
-          path: ~/.vagrant.d/boxes
-          key: ${{ steps.vm-host.outputs.box-cache-key }}
       - name: Reproduce only the native crc128 overwrite
         run: nice -n 10 bash scripts/repro-crc128-overwrite.sh
       - name: Keep native transcripts

@@ -23,6 +23,7 @@ env:
   # self-hosted pool's runner template sets FLTH_RESOURCE_PROFILE=high, whose
   # 8 GiB guest the 3072 MiB CI QEMU budget refuses; the harness README asks
   # self-hosted runners to select `low`.
+  FLTH_ENGINE: qemu
   FLTH_RESOURCE_PROFILE: low
   KEPT_TAG: differential-fixtures-1
   KEPT_TARBALL: 6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7
@@ -82,14 +83,8 @@ jobs:
         # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
         # match LINUX_HARNESS_REF in chores.yml.
         uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@latest
-      - name: KVM, QEMU and Vagrant
-        id: vm-host
+      - name: KVM, QEMU
         run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
-      - name: Cache the Vagrant box
-        uses: actions/cache@v4
-        with:
-          path: ~/.vagrant.d/boxes
-          key: ${{ steps.vm-host.outputs.box-cache-key }}
       # THE REFERENCE TOOLS ARE BUILT HERE, ON THE HOST, before the guest that
       # only installs them boots: scripts/vm-setup.sh needs
       # .oracle/bcachefs-<pin>.tar and never compiles it. Run 48440661776
