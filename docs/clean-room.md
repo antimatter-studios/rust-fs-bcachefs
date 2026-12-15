@@ -2844,6 +2844,14 @@ by one unit, one oracle and one native case. Suites remain CI-only under the
 issue-agent brief; local validation builds the test targets and reproduces
 the differential verdict directly. Only #262's exact allowance is removed.
 
+## Journal survey recovery after an oversized entry (#868)
+
+The recorded `aged-unclean.journal-headers.txt` from the reference lister
+(S8) places entries 116 and 117 in the same bucket, seven filesystem
+blocks apart. After changing only entry 116's length to overrun the bucket,
+the regression requires the survey to report it as corrupt and recover
+entry 117 with the header values recorded by the lister on the intact image.
+
 ## Snapshot pad, subvolume state and dirent type bytes (#465, #469, #473)
 
 Black-box guest probes on 2026-11-02 used reference checker 1.39.7 and copies
