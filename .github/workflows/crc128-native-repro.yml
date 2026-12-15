@@ -66,6 +66,9 @@ jobs:
         uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@v0.16.0
       - name: KVM, QEMU
         run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
+      # Guest setup installs the reference tools from this archive.
+      - name: Build the reference tools
+        run: scripts/oracle/build.sh
       - name: Reproduce only the native crc128 overwrite
         run: nice -n 10 bash scripts/repro-crc128-overwrite.sh
       - name: Keep native transcripts
