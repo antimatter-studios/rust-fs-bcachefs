@@ -42,6 +42,30 @@ OUTCOME = re.compile(r"^test (.+) \.\.\. (ok|FAILED|ignored)(?:, .*)?$")
 # were found").
 STARTED = re.compile(r"^test (.+?) \.\.\.(?: |$)")
 VERDICT = re.compile(r"^(ok|FAILED|ignored)(?:, .*)?$")
+# Two tests can be split at once: each prints `test NAME ...` as it starts, and
+# their bare verdicts come later in the order they finish (bcachefs merge-queue
+# run 49267836615: "tests/fuzz_decoders.rs ran 8 tests but 6 outcomes were
+# found"). So every started test waits in a queue, and a bare verdict goes to
+# the oldest. That order is a guess when the verdicts differ, so libtest's
+# closing `failures:` list, which names each failed test, decides which of the
+# split tests failed; a list that disagrees with the bare verdicts is refused.
+FAILURES = "failures:"
+FAILED_NAME = re.compile(r"^    (\S.*)$")
+
+
+def settle(path, target, run, outcomes):
+    """Give the run's split tests the outcomes its failures list names."""
+    bare = [name for name in run["bare"] if outcomes[f"{target}::{name}"] in ("ok", "FAILED")]
+    said_failed = sum(1 for name in bare if outcomes[f"{target}::{name}"] == "FAILED")
+    named = [name for name in bare if name in run["failed"]]
+    if said_failed == 0 and not named:
+        return
+    if len(named) != said_failed:
+        raise SystemExit(
+            f"test-outcomes: {path}: {target} gave {said_failed} bare FAILED verdicts "
+            f"but its failures list names {len(named)} of its split tests")
+    for name in bare:
+        outcomes[f"{target}::{name}"] = "FAILED" if name in run["failed"] else "ok"
 
 
 def parse(path):
@@ -49,34 +73,46 @@ def parse(path):
     target = None
     # A target may run several times: the consolidated suite runs one module
     # per cargo invocation, and each run prints its own `Running` and count.
-    # Keep a (want, seen) pair per run and judge each on its own.
-    runs = {}
+    # Keep each run's count, outcomes, split tests and failures on their own.
+    runs = []
     run = None
-    pending = None
+    pending = []
+    in_failures = False
     with open(path, encoding="utf-8", errors="replace") as log:
         for raw in log:
             line = ANSI.sub("", raw.rstrip("\n"))
+            if in_failures:
+                m = FAILED_NAME.match(line)
+                if m and run is not None:
+                    run["failed"].add(m.group(1))
+                    continue
+                in_failures = False
             m = RUNNING.match(line) or DOCTESTS.match(line)
             if m:
                 target = m.group(1)
-                run = [None, 0]
-                runs.setdefault(target, []).append(run)
+                run = {"target": target, "want": None, "seen": 0, "bare": [], "failed": set()}
+                runs.append(run)
+                pending = []
                 continue
             m = COUNT.match(line)
-            if m and run is not None and run[0] is None:
-                run[0] = int(m.group(1))
+            if m and run is not None and run["want"] is None:
+                run["want"] = int(m.group(1))
+                continue
+            if line == FAILURES:
+                in_failures = True
                 continue
             m = OUTCOME.match(line)
             if m:
                 test, verdict = m.group(1), m.group(2)
-                pending = None
-            elif pending is not None and VERDICT.match(line):
-                test, verdict = pending, VERDICT.match(line).group(1)
-                pending = None
+                if test in pending:
+                    pending.remove(test)
+            elif pending and VERDICT.match(line):
+                test, verdict = pending.pop(0), VERDICT.match(line).group(1)
+                run["bare"].append(test)
             else:
                 m = STARTED.match(line)
                 if m:
-                    pending = m.group(1)
+                    pending.append(m.group(1))
                 continue
             if target is None:
                 raise SystemExit(f"test-outcomes: {path}: a test outcome before any target: {line}")
@@ -84,14 +120,15 @@ def parse(path):
             if name in outcomes:
                 raise SystemExit(f"test-outcomes: {path}: two outcomes for {name}")
             outcomes[name] = verdict
-            run[1] += 1
-    for target, held in runs.items():
-        for want, seen in held:
-            if want is None:
-                raise SystemExit(f"test-outcomes: {path}: {target} has no `running N tests` line")
-            if seen != want:
-                raise SystemExit(
-                    f"test-outcomes: {path}: {target} ran {want} tests but {seen} outcomes were found")
+            run["seen"] += 1
+    for run in runs:
+        target, want, seen = run["target"], run["want"], run["seen"]
+        if want is None:
+            raise SystemExit(f"test-outcomes: {path}: {target} has no `running N tests` line")
+        if seen != want:
+            raise SystemExit(
+                f"test-outcomes: {path}: {target} ran {want} tests but {seen} outcomes were found")
+        settle(path, target, run, outcomes)
     if not outcomes:
         raise SystemExit(f"test-outcomes: {path}: no test outcomes found")
     return outcomes
