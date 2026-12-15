@@ -10,6 +10,705 @@ pull request; a release gathers them into a section here.
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-15
+
+### Added
+
+- `fs.bcachefs TARGET export --recursive PATH DEST` copies a directory tree
+  through rust-fs-core's shared tree transfer, entering subvolumes and
+  snapshots as `ls --recursive` does. Every item is reported as completed,
+  skipped, refused or failed, and a partial tree exits 1. Existing
+  directories are merged into, `--max-depth` bounds the walk, and special
+  files are skipped. A file whose data cannot be read fails alone and is
+  never published. `--preserve=links` recreates symlinks without following
+  them and keeps hard links, a snapshot's files kept apart from the live
+  subvolume's. `--preserve=times` sets the stored access and modification
+  times. `--verify` reads each staged file back before publication, for
+  single files too. Checked against the reference formatter's tree 33
+  directories deep and the reference mount's own links and times (#342).
+
+- **`chore prove` runs every Linux task CI runs.** It runs them in order,
+  keeps going after a failure, and ends with a verdict naming each task and
+  its log. A script test fails when a Linux CI command has no task in it.
+
+- `fs.bcachefs TARGET import [--replace] [--verify] SOURCE PATH` streams a local file or stdin into the image through the shared import: the bytes go to a staged file beside PATH, every commit through the journal, and are published by one rename, which replaces an existing PATH in the same transaction when `--replace` is given. `--verify` reads the staged file back through a fresh open of the image before publishing, and a failed import removes the staged file and leaves PATH as it was.
+
+- `fs.bcachefs TARGET export --preserve=xattrs PATH DEST` carries each
+  file's and directory's extended attributes, name and value, to the host,
+  for a tree with `--recursive` and for a single file, through
+  rust-fs-core's shared attribute capability. An attribute the host cannot
+  hold, such as `trusted.*` without privilege, refuses its item by name
+  after the contents are published, and the export exits nonzero; nothing
+  is dropped. Attributes need a local DEST, so standard output is refused.
+  Checked against the attributes the reference mount set and listed on the
+  aged image (#442).
+
+- `fs.bcachefs TARGET write --atomic PATH` replaces a file so that a crash leaves either the old file or the new one, never a mix and never no file. It implies `--journal`: the new contents are staged under a temporary name beside PATH and one rename, one journal entry, puts them in place, keeping the old file's mode, owner and extended attributes. A temporary name a crash left is removed by the next `--atomic` write of PATH. Until the rename the temporary file is root's alone (mode 0600), and only a temporary file marked for PATH is ever removed. It refuses with exit 3, writing nothing, a file with several names, a file whose removal does not fit one journal entry or whose data is reflinked, a file with an extended attribute this tool cannot write or a data option of its own, and a temporary name taken by anything else. The new file's modification and change times are the time of the write, its access and creation times are new, and inode flags are not carried over. `write` without `--atomic` still rewrites the file in place, as before.
+
+- **The volume, primitive and file layers on rust-fs-core 0.5's shared
+  traits.** `volume::Volume` opens strictly for the file API or for salvage
+  alone, and implements `VolumeAPI`, `OpenVolume`, `PrimitiveAPI` and
+  `FileAPI`; `salvage::adapter::BcachefsSalvage` implements
+  `SalvageAdapter`, decoding compressed extents through `read_encoded`. They
+  pass rust-fs-core's conformance helpers on the reference formatter's
+  fixtures, every file rebuilt from its candidate's walk byte for byte, on a
+  damaged copy, and in the salvage conformance set over an image the kernel
+  module wrote and deleted files in. The existing `Filesystem`, `primitive`
+  and `salvage` APIs are unchanged.
+
+- An encrypted filesystem's journal entries are verified against their 128-bit MAC and decrypted when read, so the journal of an unclean encrypted image lists and replays as the reference lists it. An entry whose MAC does not verify is not read, and one carrying a plain checksum on an encrypted filesystem is refused.
+
+- Recursive imports with `--preserve=links,times` now retain hard links, symbolic-link targets, and representable access and modification times in bcachefs images.
+
+- `fs.bcachefs TARGET import --recursive SOURCE PATH` copies a local tree through the shared tree import: directories are made or merged, every regular file is staged and published as a single import is, and each item is reported completed, skipped, refused or failed. A name bcachefs cannot store, or that is not UTF-8, and an existing file without `--replace` are reported per item, their siblings still go in, and the import exits nonzero (#440).
+- `fs.bcachefs TARGET import --preserve=xattrs SOURCE PATH`, for one file or a tree, sets each host file's and directory's extended attributes, name and value, after its contents are published. A namespace other than `user.*` or `trusted.*`, or a value one key cannot hold, refuses its item by name with a nonzero exit; nothing is dropped (#443).
+
+- **Recursive listings have finite bounds.** `fs.bcachefs ls --recursive`
+  (`-R`), also spelled `tree`, walks in byte-sorted depth-first order with
+  default depth 64 and 100000 entries. Exact fits succeed; a stopped walk
+  retains its report and names the bound or unreadable path with exit 1.
+  Symlinks are never followed; subvolume and snapshot roots are marked and
+  entered, and repeated inode/snapshot identities are marked and not entered.
+
+- **A primitive layer that reports damage instead of refusing it
+  (`fs_bcachefs::primitive`).** It reads every superblock copy, any btree
+  node, every node on the device (older versions the live tree no longer
+  reaches included) and every journal entry, each with a verdict: valid, bad
+  magic, bad checksum, corrupt, unsupported or unreadable. A node with one
+  bad bset keeps every key that still decodes, and a torn journal entry is
+  listed and its bucket read on past it. Everything takes the source as
+  `&dyn BlockRead`, so nothing in it can write.
+
+- **An encrypted filesystem whose master key is stored unsealed is read
+  (#272).** Formatted with `--no_passphrase`, it now opens, and every file
+  reads: each data extent is authenticated with the 80-bit Poly1305 MAC in
+  its crc entry, then decrypted with ChaCha20 under the master key with a
+  nonce made from its key's version. An extent whose MAC does not verify is
+  refused as a bad checksum naming the MAC. Compressed and partly
+  overwritten encrypted extents are refused rather than read (#275), and a
+  filesystem whose key a passphrase seals is still refused (#273).
+
+- **Incompressible encrypted extents are read (#356).** On an encrypted
+  filesystem formatted with compression, data the writer found
+  incompressible is stored with the incompressible compression type; such
+  an extent is now authenticated and decrypted with the same nonce an
+  uncompressed extent uses, instead of being refused. Compressed (LZ4)
+  encrypted extents are still refused (#330).
+- **Partly overwritten encrypted extents whose checksum was narrowed are
+  read (#331).** When the reference shrinks such an extent's crc entry to
+  its live sectors, the entry records how many sectors in they start; the
+  keystream and the MAC are now taken from that point instead of the
+  extent being refused.
+
+- **An encrypted filesystem's btree nodes are verified and decrypted when
+  its master key is stored unsealed (#271).** Each node's records are
+  authenticated with their 128-bit Poly1305 MAC and decrypted with ChaCha20
+  under the master key from the superblock's crypt field, so every btree of
+  a filesystem formatted with `--no_passphrase` reads as the reference
+  lister lists it. A node whose MAC does not verify is refused as a bad
+  checksum naming the MAC. Opening such a filesystem to read files is still
+  refused: its data extents are #272's (#159).
+
+- **Salvage verbs on the primitive layer (`fs_bcachefs::salvage`).**
+  `Salvage::open` needs one valid superblock copy and nothing else: no
+  strict open, no readable root. It finds every inode in every btree node on
+  the device, live or superseded by an older node version; walks a
+  candidate's extents, reflinked data included; rebuilds the tree from every
+  directory entry found, naming orphans and conflicting parents; reports
+  damage; and materializes a file from a plan to a caller's writer, naming
+  where every byte came from and reporting what does not decode as missing.
+  Encrypted and multi-device volumes are refused by name.
+
+- `fs.bcachefs TARGET export PATH DEST [--replace]` copies a regular file through the shared bounded transfer, reporting its byte count and SHA-256. Local destinations appear only after a complete copy; existing names require `--replace`, and `DEST -` writes raw bytes to stdout. Failed reads preserve existing destinations and remove staging files.
+
+- **Encrypted extents with 128-bit MACs are read (#335).** A filesystem
+  formatted with `--wide_macs` now reads: each data extent's full 128-bit
+  Poly1305 MAC, the crc entry's low then high checksum word, is verified
+  before the extent is decrypted, and a mismatch in either half is refused
+  as a bad checksum naming the MAC.
+
+- **`Error::is_state_refusal`** tells the volume's state refusing a change
+  to its names (a name not there, a name already taken, a directory that is
+  not empty, a name that is not a directory where one is needed) from
+  damage and from this crate's limits (#394).
+
+- Read passphrase-sealed filesystems from the Rust API, the C ABI, and the command line.
+- Authenticate and decompress LZ4 extents in encrypted filesystems.
+
+- `Writer::largest_journalled_write` and `Writer::unlink_in_steps`.
+
+- `bcachefs.started` in `fs.bcachefs get`, false on a filesystem nothing has started. `Superblock::never_started` is public.
+
+- `fs.bcachefs get [KEY]` reports the shared properties as JSON, or text
+  with `--text`; dotted keys select filesystem-specific fields.
+- `set KEY VALUE` and `resize SIZE [--force]` answer unsupported operations
+  with exit 3 before opening the target, preserving its bytes.
+
+- **`fs.bcachefs read` streams regular files.** `read PATH` writes raw bytes
+  to stdout; `read PATH -o FILE` writes `FILE.partial` and renames it on
+  success. Existing partial files are refused, and failed extraction
+  preserves the destination.
+
+- **`fs.bcachefs write PATH` creates or replaces a regular file.** Input
+  comes from stdin or `--from FILE`; `--mode` and `--journal` retain the
+  experimental library writer's creation and commit options. `put` is an
+  identical alias, including its canonical `write` report.
+- Predictable capability, path and input refusals occur before the target
+  is opened for writing and use the shared error statuses on stderr.
+
+### Changed
+
+- rust-fs-core is pinned at 0.3.15, the release carrying the shared tree
+  transfer (#342).
+
+- **A write into part of an extent cuts it instead of rewriting it
+  (#447).** `Writer::write_at`, `append` and `truncate` read, freed and
+  wrote again every extent a write overlapped, whole: a 10-byte write into
+  a 64-sector extent rewrote all 64 sectors. An uncompressed, checksummed
+  extent is now cut as the reference cuts it: its parts outside the write
+  keep their data, pointer and checksum entry, with the entry's offset and
+  the key's size naming each part, and only the written blocks are stored
+  anew. A compressed, unchecksummed or encrypted extent is still rewritten
+  whole.
+
+- **An encrypted filesystem's refusal says whether a passphrase seals its
+  key (#270).** The superblock's crypt field is read, and opening an
+  encrypted filesystem is refused naming its master key as sealed by a
+  passphrase or stored unsealed (formatted without one). Encrypted
+  filesystems are still not read (#159).
+
+- **`fs.bcachefs stat` reports the shape every `fs.<fs> stat` shares.** The
+  shared keys come first, in order: `path`, `inode`, `type`, `mode`, `uid`,
+  `gid`, `nlink`, `size`, `allocated_bytes`, then the access, modification,
+  change and creation times as signed seconds since the epoch, each with
+  its nanoseconds. A symlink adds its `target` and is not followed; a
+  non-UTF-8 path is resolved as bytes and adds `path_hex`. The inode's
+  snapshot, sectors, named flags, generation and data checksum and
+  compression options are under `bcachefs`. The `ino`, `sectors` and
+  `atime_ns`/`mtime_ns`/`ctime_ns` keys are gone: `inode`,
+  `bcachefs.sectors` and the seconds plus nanoseconds replace them. Every
+  field is checked against the reference mount's own lstat and the
+  reference lister (#251).
+
+- **`fs.bcachefs`'s namespace verbs exit 4 when the volume's state refuses
+  them (#394).** `mkdir`, `rm`, `rmdir`, `mv` and `ln` return `refused`,
+  exit 4, with `"code": 4` in the JSON error, for those refusals. They
+  returned 1 before. Every other failure keeps its status, as the CLI
+  contract has it.
+- **Built on rust-fs-core 0.3.17**, for `CliError::refused_by_state`.
+
+- **`fs.bcachefs` reports a missing path with the `not_found` error kind
+  (#404).** `ls`, `ls -R`, `stat`, `read`, `export` and
+  `export --recursive` given a path that is not there, or one whose parent
+  is not there, still exit 1 and now carry `"kind": "not_found"` beside
+  `code` and `error` in the JSON error. A script can match that across
+  drivers, whatever the message says. The library's `Error::NotFound` is
+  that kind, as it is the C ABI's ENOENT. A structure missing at the open,
+  where no path is looked up, stays an ordinary failure.
+- **Built on rust-fs-core 0.4.2**, for `CliError::not_found`.
+
+- **rust-fs-core 0.5.0.** The family's scripts, workflows and the crate itself
+  move to rust-fs-core v0.5.0.
+
+- Data written in a journalled session leaves free, beyond the 32 buckets kept for btree nodes, the buckets a reclaim of the whole journal needs: 25 on 32 KiB journal buckets and 32 KiB nodes with 16 journal buckets.
+
+- **A partial write rewrites only the extents it overlaps (#366).**
+  `Writer::write_at`, `append` and `truncate` read the whole file into
+  memory, freed every extent and wrote all of it back, so a 10-byte write
+  into a large file cost the whole file in memory, I/O and fresh buckets.
+  They now read, free and rewrite only the extents the write overlaps, and
+  on a truncate down only those from the block the file now ends in;
+  every other extent keeps its key, pointer and bucket.
+- **A write or truncate past the device's size is written sparsely.** With
+  nothing held whole, a one-byte write at 1 TiB or a truncate to 1 TiB on a
+  small filesystem succeeds and leaves the range a hole, where it was
+  refused (#196).
+
+- `info [KEY]` is identical to `get`: the ordered shared envelope is `fs`,
+  `label`, `total_bytes`, `free_bytes`, `block_size`, `dirty`, `bcachefs`.
+  Previously top-level `uuid`, `version`, `btree_node_size`, `devices`,
+  `encrypted` and `clean` now live under `bcachefs`; an empty label is null.
+  Full reports read filesystem trees to count free bucket runs.
+
+- **`cat` is an identical alias of `read`.** Both refuse symlinks with an
+  error naming the target, rather than printing the target's text. Directories
+  and special files are refused too.
+
+### Fixed
+
+- The checker reports a journal entry whose declared length exceeds its bucket, including stale entries outside the replay window, instead of silently discarding it. This matches the reference checker's `jset_past_bucket_end` verdict for the pinned aged-unclean differential case.
+
+- A rename within one directory whose new name hashes into the run of names ending at the old one no longer leaves the renamed file unreachable: the old name's slot keeps a whiteout. This affected `mv` and the import's publish.
+
+- Recursive exports retain exit status 1 for partial trees when using the shared core 0.5 APIs, while preserving their complete item reports and successful export status.
+
+- The checker reports accounting counters whose merged totals are negative, including totals after journal replay.
+
+- The checker reports nonzero alloc_v4 `stripe_sectors` on supported single-device filesystems.
+
+- **The checker judges the freespace btree against the alloc keys (#163).**
+  A freespace run holding a bucket in use, a free bucket that no run holds
+  (with no alloc key, or with one of data type free), and a run on a device
+  the filesystem does not have were reported clean; the reference checker
+  reports each of them. They are now reported as
+  `bucket_incorrectly_set_in_freespace_btree`,
+  `hole_in_alloc_btree_missing_in_freespace_btree`,
+  `bucket_incorrectly_unset_in_freespace_btree` and
+  `freespace_entry_for_nonexistent_bucket`. A filesystem with a free bucket
+  at generation 16 or more is not judged: how a run's position records
+  such a generation has not been observed.
+- **The checker reports a backpointer in a bucket with no alloc key
+  (#163)**, as `backpointer_for_nonexistent_alloc_key`.
+
+- The checker reports allocation backpointers whose recorded length disagrees with the reachable btree node, including interior roots and leaf children.
+
+- **The checker reports a key on a device the filesystem does not have
+  (#163).** An alloc or bucket_gens key filed under another device of a
+  one-device filesystem was reported clean, while the reference checker
+  stops on it ("pointer to nonexistent device"). It is now reported as
+  `pointer_to_nonexistent_device`.
+
+- The checker reports a `set` key in reconcile_work or reconcile_work_phys that no extent waiting on background work stands behind.
+
+- The checker reports a btree's per-snapshot accounting counters when their key count or unpacked byte total disagrees with the keys that btree holds in that snapshot.
+
+- The checker reports `nr_inodes`, `replicas` and `dev_data_type` accounting keys the reference refuses on read, where it called the image clean: a nonzero position byte after the kind's fields (`accounting_key_junk_at_end`), a replicas entry with no devices, more copies required than devices or devices not in increasing order (`accounting_replicas_bad`), and a value of more than three counters, or of none for `nr_inodes` and `replicas` (`accounting_key_counters_bad`).
+
+- The checker reports a backpointer at a nonzero snapshot as `bkey_snapshot_nonzero`, and one whose level is above 4 as `backpointer_level_bad` (#219), where it called the image clean.
+
+- The checker reports `inode_v3` keys the reference refuses on read, where it called the image clean: a string hash type of 4 or more (`inode_str_hash_invalid`), and a fields_start below 6 or past the value's length in u64s (`inode_fields_start_bad`).
+
+- **The checker reports a key at a position, or with value lengths, its
+  btree does not allow (#219).** A subvolume not at `0:id` with an id above
+  0, a snapshot_tree at offset 0, an accounting key of the `btree` kind with
+  bits set below its btree id or at a snapshot, and an xattr whose name and
+  value lengths run past its value were reported clean; the reference
+  checker refuses each of them. They are now reported as `subvol_pos_bad`,
+  `snapshot_tree_pos_bad`, `accounting_key_junk_at_end` and
+  `xattr_val_size_too_small`.
+- **The checker reports an xattr key in the dirents btree (#219).** The
+  reference checker deletes it as an invalid key type for that btree; it is
+  now reported as `bkey_invalid_type_for_btree`.
+
+- **The checker reports a key with a size or a snapshot its btree does not
+  allow (#219).** An inode, dirent, subvolume, lru, backpointer,
+  bucket_gens, snapshot_tree, inode allocation cursor or accounting key
+  with a nonzero size, and a subvolume, snapshot, lru, need_discard or
+  freespace key at a nonzero snapshot, were reported clean; the reference
+  checker refuses each of them. They are now reported as
+  `bkey_size_nonzero` and `bkey_snapshot_nonzero`.
+
+- **The checker reports three more key fields the reference refuses
+  (#219).** A snapshot key or a subvolume_children key with a size is
+  reported as `bkey_size_nonzero`, and a snapshot_tree key at a snapshot
+  as `bkey_snapshot_nonzero`, where the image had been called clean.
+
+- The checker reports a snapshot whose subvol flag is set while it names no subvolume, or clear while it names one.
+
+- The checker reports a snapshot tree whose offset is past U32_MAX as `snapshot_tree_pos_bad`.
+
+- The checker reports a subvolume_children entry at `parent:child` whose child is no subvolume, or whose subvolume's `fs_parent` is another parent, as `subvol_children_entry_wrong` (#382), where it called the image clean.
+
+- **The differential run takes its fixtures from a run that produced them
+  (#221).** The automatic choice no longer assumes the newest green main run
+  carries fixtures; it walks the last 30 and takes the first with an unexpired
+  `fixtures` artifact, failing by name when none has one. An explicit
+  `fixture_run` still needs its digest and still fails on a mismatch.
+
+- **A torn btree node is refused (#222).** A node whose valid bsets end
+  before the sectors its parent's pointer counts as written -- a later bset
+  missing, cut short or carrying another node's sequence -- was read as the
+  surviving prefix and reported clean. The reader and the checker now refuse
+  it as corrupt, as the reference checker does.
+
+- **The three pinned differential disagreements are replayed and asserted
+  (#227).** A `replay` dispatch of the differential workflow judges the
+  recorded fixture run, keeps only the named cases the reference judged
+  without crashing (mutation patch, mutation and verdict, the reference's
+  whole output), uploads them, and fails unless each lands in its exact
+  class. No case is kept by default.
+
+- **The #230 missing-backpointer case has a pinned replay with the
+  reference's own listings.** `fuzz/differential-replay-230.tsv` pins fixture
+  run 38680345154 and case `default-55`; a `replay` dispatch with
+  `replay_file` set to it keeps the reference's backpointers and extents
+  listings and raw `fsck -n` output of the fixture unchanged and mutated, and
+  fails unless the case lands in its class and the fixture's unchanged control
+  is clean. Clean means exit 0 with nothing printed beyond a clean image's
+  lines, since the reference exits 0 under `-n` after a repair. Listings of
+  a crash, hang or internal fault are kept as a status only.
+- **A replayed missing-backpointer case is corroborated by the reference's
+  listings.** The replay, and the new `corroborate` command, fail unless the
+  reference's extents listing places the named extent's pointer where its
+  backpointers listing has the backpointer in the unchanged image and lacks
+  it in the mutated one. For `default-55` the reference lists the backpointer
+  moved to another offset, so the finding is not a lookup false positive.
+
+- **Oracle image copies no longer fill the disk (#235).** A test that
+  copied a fixture image left the copy behind in a PID-named temp directory.
+  Each mutable copy now retains its directory owner until the caller finishes,
+  and the test runner removes its private scratch root on success, failure,
+  abort or termination. The next run recovers marked roots of dead runs.
+
+- The checker reports `invalid_bkey` when a `logged_op_truncate` key appears in the freespace btree, matching the reference checker's measured verdict.
+
+- **The checker reports a snapshot tree whose master subvolume is in
+  another tree.** A snapshot tree naming a subvolume that exists but whose
+  snapshot belongs to a different tree is reported rather than passed as
+  clean.
+
+- **The checker reports a logged operation in the subvolume_children btree
+  (#266).** A logged_op_truncate or logged_op_finsert key there was called
+  clean, while the reference checker deletes it as an invalid key type. It
+  is now reported as `bkey_invalid_type_for_btree`.
+
+- **The checker reports an inode key in the backpointers btree (#268).** An
+  inode_v3 key there was called clean, while the reference checker deletes
+  it as an invalid key type. It is now reported as
+  `bkey_invalid_type_for_btree`.
+
+- The checker validates key types in all 29 documented btrees against reference-observed allowances, including hash whiteouts in xattrs and the common set and boundary-type controls.
+- Wrong-type keys use the common `invalid_bkey` finding code, including previously recognized pairs, and each offender is reported once.
+
+- The C ABI reports inode times before the filesystem time base as signed offsets.
+
+- **The checker reports an inode allocation cursor at a snapshot or off inode 1.** A `logged_ops` `inode_alloc_cursor` key with a snapshot is reported as `bkey_snapshot_nonzero`, and one at an inode other than 1 as `inode_alloc_cursor_inode_bad`, as the reference checker refused both in the nightly differential run.
+
+- **The checker reports a snapshot key in the backpointers btree (#378).** A
+  snapshot key there was called clean, while the reference checker refuses
+  it as an invalid key. It is now reported as `bkey_invalid_type_for_btree`,
+  as an inode key there is (#268).
+
+- The checker judges an inode's has_inode_opts flag by the reference's rule
+  (#379): `project`, `nocow` and `inodes_32bit` count as options, and
+  `casefold` counts on a directory only.
+
+- **The checker reports a logged_ops accounting key out of step with the
+  btree's nodes (#381).** The key holds the btree's node sectors, nodes and
+  interior nodes. The reference reports a mismatch as `accounting_mismatch`,
+  where this checker called the image clean. It now counts the logged_ops
+  nodes (`btree::node_counts`) and reports a mismatch on a cleanly shut down
+  filesystem.
+
+- **The checker reports a backpointer on a device the filesystem does not
+  have (#383).** A backpointer's position names its device. One moved to
+  another device was called clean, while the reference checker reports
+  "backpointer for missing device". It is now reported as
+  `backpointer_for_missing_device`.
+
+- **The checker names two more things the reference finds (#419, #426).** A
+  subvolume with a parent and no `subvolume_children` entry, and a backpointer
+  value shorter than 32 bytes.
+
+- **The checker compares two more generations (#427, #471).** A user-data
+  backpointer's generation against its pointer's, and an alloc key's generation
+  when no `bucket_gens` key covers its bucket, which then counts as 0.
+- **The writer records a data extent's generation in its backpointer (#427).**
+  It wrote 0 whatever the bucket's generation, so a file in a reused bucket
+  disagreed with its backpointer.
+
+- **The checker reports a backpointer its extent does not point at (#433).**
+  Where a bucket's backpointers do not add up to its dirty sectors, a backpointer
+  naming an extent with no pointer at its sector is `backpointer_to_missing_ptr`,
+  as the reference checker reports it.
+
+- **The checker names more keys the reference refuses (#462, #463, #464,
+  #470).** A nonzero snapshot on `bucket_gens`, `subvolume_children` and
+  `reflink_v` keys, a nonzero size on `need_discard` and `alloc_v4` keys, a
+  subvolume or snapshot at offset `U64_MAX`, a snapshot at offset 0, a
+  `reflink_v` key at a nonzero inode, a stray offset on `btree` and `snapshot`
+  accounting keys, and a `reflink_p` whose index is below its `front_pad`.
+
+- The checker reports a snapshot whose depth disagrees with its parents, whose subvolume does not name it back, or whose child does not exist or names another parent, as the reference checker does.
+
+- Read surviving sectors of partly overwritten incompressible encrypted extents after authenticating the stored data.
+
+- Read surviving sectors of partly overwritten incompressible encrypted extents after authenticating the stored data.
+
+- The checker reports a size on a `set` key in reconcile_work_phys, a snapshot on a compression or per-snapshot accounting key, and a value on a `set` key in accounting, as the reference checker does.
+- The checker no longer reports a key of type 50 in the accounting btree, which the reference checker accepts.
+
+- **A negative per-inode accounting total is no longer reported as an
+  underflow.** The checker reported `accounting_underflow` on an `inum`
+  accounting key whose total was below zero, which the reference checker
+  accepts. Other accounting totals are still judged.
+
+- The checker reports a superblock, journal or btree bucket whose alloc key names another data type, or that has no alloc key, as the reference checker does.
+
+- **The checker judges each compression type's accounting counter against the extents (#616).** A counter whose extents, sectors before or sectors after compression differ from what the extents stored with that type add up to was reported clean; the reference checker reports "accounting mismatch for compression", and this checker now reports it as `accounting_mismatch`. A filesystem with an extent of more than one pointer, or a compressed indirect extent, is not judged: how those count has not been observed.
+
+- The checker reports `accounting_mismatch` when a cleanly shut down filesystem's `nr_inodes` counter is not the number of inodes it holds.
+
+- The checker counts the indirect extents a reflink pointer's front and back padding reach when it checks each one's refcount, so it reports the wrong refcount the reference reports after a pad is set.
+
+- The checker reports a `cookie` key at a snapshot in reconcile_scan as `bkey_snapshot_nonzero`, as the reference checker does.
+
+- The structural checker judges an entry whose type is a subvolume as the
+  wrong back-reference for the inode that names it, unless the inode is
+  that subvolume's root. Before, a `DT_SUBVOL` entry was exempt, so an
+  inode whose `bi_dir`/`bi_dir_offset` named one was not judged at all:
+  the reference names `inode points to dirent that does not point back`,
+  and this checker called the image clean — the data-loss direction. A
+  valid entry naming a subvolume names the subvolume's id, never the
+  inode that names the entry.
+
+- The checker reports a backpointer moved within its extent's sector, a btree's own accounting key out of step with its nodes for btrees other than logged_ops, and data sectors counted for a snapshot whose keys hold none.
+
+- **A bit set past a btree node's checksum is reported.** A node's checksum field is 16 bytes, and crc32c fills four of them. The checker and the salvage evidence now refuse a node whose field has any other bit set, as the reference checker does (`btree node read error ... checksum error`), instead of calling the image clean.
+
+- The checker reports `inode_has_access_acl_flag_wrong` for an inode whose has-access-ACL flag (bi_flags bit 13) is set while it has no xattr that could be its ACL, as the reference checker does; it had called such an image clean (#772).
+
+- **An alloc key at a snapshot is reported.** The checker now reports an
+  `alloc_v4` key whose snapshot field is not zero as `bkey_snapshot_nonzero`,
+  as the reference checker does; it used to call such an image clean.
+
+- The checker reports a nonzero size on a `cookie` key in reconcile_scan as `bkey_size_nonzero`, as the reference checker does.
+
+- **The checker reports a `set` key with a value in the dirents btree
+  (#775).** A `set` key carries no value, and the reference checker deletes
+  one with a value in dirents as an incorrect value size; this checker called
+  the image clean. It is now reported as `bkey_val_size_nonzero`. A `set` key
+  with no value is judged as before.
+
+- The checker reports an inode whose back-reference names entry `bi_dir_offset` of directory 0 as pointing to a missing directory entry, as the reference checker does.
+
+- The checker reports a subvolume whose root inode names another subvolume in `bi_subvol`, as the reference checker's "subvol root has wrong bi_subvol field" does.
+
+- `rm`, `rmdir`, `mv`, and both forms of `ln` now name legacy SipHash
+  (`siphash_old`) when refusing to change a directory that uses it (#867).
+
+- The checker reports alloc keys whose dirty or cached sector counts disagree with the extents, btree nodes, journal and superblock copies their buckets hold.
+
+- The checker reports alloc_v4 keys whose value is shorter than its fixed fields or cannot hold the start and backpointer count encoded in its flags.
+
+- The checker no longer reports a data backpointer's generation in a bucket that has no backpointer at its pointer's generation. The reference checker passes such a bucket, which an earlier version of this crate's writer could leave. A generation beside a backpointer at the pointer's generation is still reported.
+
+- **The checker reports a btree-node backpointer displaced from every reachable node's physical address (#453).** The check requires a reachable target and preserves the reference-accepted header mutations at real node addresses. Missing backpointers are not inferred from this check.
+
+- The checker judges a subvolume root inode's back-reference, which it
+  used to call clean: an entry of type `subvol` that names another
+  subvolume, instead of the subvolume whose root the inode is, is
+  `inode_points_to_wrong_dirent` (#700).
+
+- The checker reports replicas accounting counters that disagree with allocated sectors on clean single-device filesystems.
+
+- The checker reports an `inode_v3` key in the `logged_ops` btree, matching the reference checker on the recorded kernel fixture mutation.
+
+- The checker reports `backpointer_to_missing_ptr` when a written data extent's backpointer value disagrees with its target inode and offset, physical length, btree, level or data type at an already-supported backpointer location.
+
+- **The checker reports damaged inode metadata.** A directory whose size
+  is not 0, an inode whose journal sequence is far past the newest the
+  journal wrote, and an inode whose sector count is not what its extents
+  add up to are reported rather than passed as clean.
+- **The checker reports a dirent away from its hash slot.** An entry that
+  a lookup from its name's hash slot cannot reach, because an empty slot
+  lies between, is reported as a hash table key at the wrong offset;
+  entries displaced past a collision or a whiteout stay valid.
+- **The checker reports a bucket_gens key with a size.** A bucket_gens
+  key whose size is not 0 is reported as `bkey_size_nonzero`, as the
+  reference checker refuses it.
+- **The checker reports an xattr key in the dirents btree.** Such a key
+  is reported as `invalid_bkey`, as the reference checker refuses it.
+
+- The checker reports `inode_pos_inode_nonzero` for an inode_v3 key in the inodes btree with a nonzero inode position, matching the reference checker's observed rejection.
+
+- The checker reports a snapshot whose reserved pad word is nonzero (`snapshot_pad_nonzero`) and a subvolume whose state is unset (`subvol_state_bad`).
+- A dirent's type is read from the low five bits of its type byte, so the checker no longer reports entries the reference accepts, and readers take bits 5 and 6 as the reference does.
+
+- **The checker reports a key of a type its btree does not hold.** A key of
+  a type the reference checker refuses in the `logged_ops`, `accounting` or
+  `reconcile_work_phys` btree is a finding, as the reference checker's
+  `invalid bkey` is, rather than passing unchecked.
+- **Accepted key types match the recorded reference verdicts.** The three
+  judged btrees accept `set` and unnamed type 40, and findings for
+  `reconcile_work_phys` identify the tree by name.
+
+- The checker reports an LRU key in the xattrs btree, matching the reference checker's observed rejection.
+
+- The checker judges non-live subvolumes against roots, dirents, live snapshots, snapshot-tree masters and subvolume-children entries, while accepting an unreferenced deleted subvolume (#507).
+
+- The checker reports a replicas accounting key holding sectors on a device the filesystem lacks (`insufficient_devices_to_start`, `accounting_to_invalid_device`), or not in the superblock's replicas when its data type must be (`accounting_replicas_not_marked`).
+- The checker reports a replicas accounting key holding sectors of an unknown data type (`accounting_mismatch`).
+- The checker reports a replicas accounting key requiring all of several devices (`accounting_replicas_bad`).
+
+- The checker names a snapshot value shorter than 24 bytes or a subvolume value shorter than 16 bytes as `bkey_val_size_too_small`, including its position and sizes.
+
+- The checker reports `snapshot_pos_bad` for a snapshot key with a nonzero inode position, matching the reference checker's observed rejection.
+
+- **The checker reports damaged snapshot links.** A snapshot tree whose
+  master subvolume is missing, a snapshot naming a tree that is missing or
+  whose root is not the root its parents lead to, a parent cycle, and a
+  skiplist entry naming neither the snapshot nor one of its ancestors are
+  reported rather than passed as clean.
+
+- The checker reports `snapshot_tree_pos_bad` for a snapshot-tree key with a nonzero inode position, matching the reference checker's observed rejection.
+
+- The checker reports a snapshot's state word and a subvolume's state and pad words as the reference does (`snapshot_state_bad`, `snapshot_state_bitflip`, `subvol_state_bad`, `subvol_state_bitflip`, `subvol_state_invalid`, `subvol_pad_nonzero`).
+- The checker reports a snapshot in a state at odds with its subvolume, its children or the keys accounted to it (`snapshot_deleted_but_subvol_live`, `snapshot_deleted_has_live_children`, `snapshot_deleted_but_has_data`).
+- The checker no longer reports an unset subvolume state below format version 1.39, where the reference has no finding for it.
+
+- **The superblock-copy check reads optional fields only from the copy it
+  selects.** The checker validates optional superblock fields only in the
+  checksum-valid copy chosen by sequence number, as the reference checker
+  does. Malformed fields in an unused copy no longer produce a false
+  superblock-copy finding, and malformed fields in the selected copy are
+  reported instead of falling back to an older copy. Unreadable headers and
+  bad checksums are still reported.
+
+- The checker reports `bkey_size_nonzero` for an xattr key in the xattrs btree whose size field is nonzero.
+
+- **Every `fs.bcachefs` verb uses the filesystem device offset.** Global
+  `--offset BYTES` selects the filesystem inside an image or device for reads,
+  experimental writes and read-only preflight checks. Malformed offsets
+  return the shared exit-2 error.
+
+- **This crate can be depended on by git revision.** `rust-fs-core` is taken
+  from crates.io by version (`0.5`) instead of a path to a sibling checkout,
+  which made a git dependency on this repository fail to resolve. Local
+  development against an unreleased `rust-fs-core` overrides it in an
+  untracked `.cargo/config.toml`.
+
+- **The last ChaCha20 counter block can be read (#318).** A valid request
+  ending in block `0xffff_ffff` no longer fails with an out-of-range error.
+  Requests extending beyond the 32-bit counter are still refused before
+  changing the input.
+
+- The checker reads the btree of a per-snapshot accounting counter as the 32-bit field it is, and reports `accounting_mismatch` for a counter whose btree id names no btree, as the reference does for "btree=(unknown btree 65536)". It used to read one byte of the field and compare the counter with another btree's keys.
+
+- The checker reports an extent whose data checksum type is not the one its `data_checksum` option asks for, and which records no reconcile work, as `extent_io_opts_not_set`, as the reference checker does.
+
+- Extent pointer flag values 2 and 6 no longer produce a cached-pointer refusal when the reference checker accepts them; combined unwritten flags still read as zeros. Cached pointers, stale generations and missing allocation keys remain refused.
+
+- **Unpacked keys' versions are read as the reference lister prints them.**
+  The 12 version bytes are read as version_lo (u64) then version_hi (u32);
+  they were read the other way round, so every unpacked extent key of an
+  encrypted, compressed image reported version 0 and its extent nonce was
+  wrong. Keys the writer makes keep the bytes they had.
+
+- Equal-sequence superblock copies are selected in read order, with the later valid copy winning, avoiding false fragmentation LRU findings after a primary-only bucket-size change (#247).
+
+- The checker reports a partly filled bucket's fragmentation LRU entry when it is stored under another LRU ID.
+
+- `fsck.bcachefs --help` names the allocation, accounting and backpointer checks it makes, and says what it leaves out, instead of saying none of them is checked.
+
+- The fuzz-decoder tests print their progress on the same stream libtest writes
+  its own lines to, so the CI runner cannot splice the two: `test … ...` goes to
+  stdout, and the progress line went to stderr, where the runner's merge of the
+  two streams produced `test every_inode_seed_round_trips_byte_for_byte ...
+  replaying oksuperblock` and `/test every_key_seed_decodes_as_its_kind ...
+  crc64ok` in run 49267836615. Two of the eight outcomes were unreadable, and
+  the unit tier refused the log with `ran 8 tests but 6 outcomes were found`.
+
+- The fuzz-decoder replay progress is written once, starting on a line of its
+  own. With `--nocapture` the progress and libtest's verdict share one stream,
+  and libtest writes ` ... ` and `ok` as separate calls, so a progress line
+  printed between them landed inside the verdict: run 49362596907 read `test
+  every_key_seed_decodes_as_its_kind ... okreplaying superblock/crc64`, the
+  tier no longer found that outcome at the end of its line, and the `unit (no
+  tools, no fixtures)` job refused the log with `tests/fuzz_decoders.rs ran 8
+  tests but 7 outcomes were found`.
+
+- A journal reclaim by a writer that did not take the buckets the journal's entries hold no longer writes a btree node over a file's data, and no longer fails with `bucket N is free and has an alloc key`.
+- A journal reclaim changes only free buckets until the one superblock write that ends it, so a reclaim that stops part way leaves the journal to replay, and its writer commits nothing more. It used to mark the filesystem clean with only some of the keys in their nodes, which lost the rest.
+- A journalled session reclaims its journal before its entries take the last quarter of the journal's buckets, at least two, because a replay needs journal space of its own.
+- `fs.bcachefs import` of a file larger than one journal entry holds succeeds: it commits in runs that fit one entry.
+- A failed `fs.bcachefs import` removes a staged file of any size, over as many commits as that needs.
+- Buckets freed by removing a large amount of data are made free over as many commits as they need, where one commit was refused as too large for a journal entry.
+
+- The checker reports an inline_data key in the extents btree whose size is greater than its offset, as the reference checker does.
+
+- The differential judge correlates the exact retained extent-checksum disagreement with independently captured reference FUSE reads. Physical image, patch, case, artifact and reference-version bindings are checked, with negative controls; other disagreements and the checksum validation remain unchanged.
+
+- The checker accepts inode_v3 values with bytes after the declared fields when the reference checker does (#435).
+
+- The job memory sampler's `start` removes the previous sampler's pid file
+  before it starts its own. The wait for the file to appear therefore waits
+  for the sampler it had just made; before, a start after another one returned
+  at once on the old file, and `report` then stopped the pid written there — a
+  dead process, or, once the kernel reused the number, one that was not the
+  sampler — while the sampler this job had started kept running. The family's
+  `rust-fs-xfs` run 48951861375 measured it as "the sampler N outlived the
+  report" ten seconds after the report, on a pull request that changed nothing
+  in the sampler. The check also reads the process state now: a killed process
+  answers `kill -0` until its parent reaps it, and a reused number answers for
+  a process that is not the sampler, so `ps` decides and `kill -0` stays the
+  fallback for a host with no `ps`.
+
+- Journal surveys report entries whose lengths overrun their bucket as corrupt and recover readable entries later in the same bucket.
+
+- Positioned writes retain unaffected file extents and write only the covered range; journalled replacements and removals that exceed one entry refuse before changing the visible file.
+- Journal reclaim records a btree root created during the current session, so repeated imports continue after the journal fills.
+
+- The checker rejects `logged_op_truncate` keys in `logged_ops` whose value is shorter than 24 bytes.
+
+- The checker recognises an image the reference formatter left to its first start, at a format version below the one it starts itself, and judges its superblock instead of reporting a `journal` problem. A superblock with damage the reference reports is reported under the reference's error names, and one that records a start is still read as a started filesystem.
+
+- The read tools say what an image is that the reference formatter left to its first start, in place of `not implemented: no journal_v2 field`. `get` reports its superblock, with the new `bcachefs.started` false and `free_bytes` null, since nothing records free space until a start. A verb that needs a directory, and a write verb, refuses with exit 4, saying the filesystem has not been started, and the C ABI's mount refuses with `ENOTSUP`, as the reference holds no directory on such an image until a start makes one.
+
+- The CI test outcome list counts parallel tests whose verdicts appear on
+  separate lines and uses libtest's failure summary to identify which tests failed.
+
+- A test whose own output starts on the line after its name is counted. libtest
+  prints `test NAME ...` and ends the line there when the output begins below
+  it, and the reader only recognised a pending test when a space followed the
+  dots, so one test was never pending and the count then refused the log: run
+  49255070937 failed the `unit (no tools, no fixtures)` job with
+  `tmp/logs/unit.log: unittests src/lib.rs ran 181 tests but 180 outcomes were
+  found`, the missing test being
+  `journal::encrypted_tests::an_encrypted_entry_without_a_key_is_refused`.
+
+- The checker reports a nonzero size on a `set` key in reconcile_work as `bkey_size_nonzero`, as the reference checker does.
+
+- The test scratch supervisor reports the child's own exit status when a forwarded signal interrupts its wait and the child exits before its liveness probe.
+
+- The checker reports a snapshot claimed by two subvolumes that are not deleted, as `snapshot_claimed_twice`, as the reference checker does.
+
+- The checker reports an extent key whose inode exists only in an ancestor snapshot.
+
+- **A sparse file keeps its holes when it is written inside or cut short
+  (#156).** `Writer::write_at` and `Writer::truncate` rewrite a file whole,
+  and they read its holes as zeros and stored those zeros back, so one write
+  anywhere in a sparse file allocated every hole it had. Now only the blocks
+  that held something, and the blocks a write covers, are rewritten; the
+  holes have no extent and still read as zeros.
+
+- **The checker reports a stale backpointer on a filesystem not shut down cleanly, and passes one in a bucket the reference checker passes (#563).** A backpointer that names an extent none of whose pointers land on its sector was judged only on a filesystem shut down cleanly, so an image last written through the reference's mount was called clean where the reference checker reports `backpointer_to_missing_ptr`. Such a backpointer is now judged either way. In both cases, and as the reference checker does, a bucket is passed when none of its backpointers is at its generation, and a journal or superblock bucket is passed.
+
+- The checker reports the superblock damage the reference refuses on a started filesystem, which it used to call clean: a bad `block_size`, `version` or minimum, `offset`, user UUID, `time_precision`, unknown feature bit, layout, member or option out of range. The problem is named under the reference's `invalid_sb_*` errors, and nothing past such a superblock is read.
+
+- The checker reports started superblocks that lack journal metadata or request more metadata replicas than the available devices.
+
+- **A write past a file's end leaves the gap a hole (#156).** `Writer::write_at`
+  stored the range between a file's old end and a write that starts a block or
+  more past it as allocated zeros, because the file was rewritten whole. Now
+  only the old data's blocks and the blocks the write covers are allocated,
+  and the gap reads as zeros because nothing is stored there, as after a
+  truncate up.
+
+- Write-study cleanup no longer waits again for an interrupted tool and bounds FUSE termination before unmounting. Its lifecycle guard shares progress-aware waits and signal reset helpers with the fixture guard, tolerates slow tools and inherited ignored signals, and diagnoses stalled or leaking supervisors by case.
+
+- `fs.bcachefs mkdir`, `rm`, `rmdir`, `mv`, `ln`, `chmod`, `chown`, `setfattr` and `rmfattr` carry examples in their `--help` and generated man pages, as every other subcommand does.
+
+- The writer refuses an inode allocation cursor at `u64::MAX` instead of overflowing while advancing it.
+
+- **Writes preserve the selected superblock copy (#250).** When a newer
+  backup is authoritative, or the primary is unreadable, the writer uses
+  that backup's bytes for root updates and every rewritten copy instead of
+  reverting to the primary's metadata.
+
+- **A snapshot tree whose root snapshot is missing or belongs to another
+  tree is reported (#267).** The checker accepted such a tree; the
+  reference refuses it as pointing to a missing or incorrect snapshot. It
+  is now named as `snapshot_tree_to_bad_root_snapshot`.
+
+- The checker no longer reports a missing need_discard key where the reference
+  checker accepts a whiteout, an error key or an unnamed type-40 key (#743). A
+  deleted key is still reported.
+
+- **A write refused for space is the volume's state refusing it.** The write
+  verbs and `import` exit 4 with the writer's own words when too few buckets
+  are free, not exit 3 with "not implemented".
+
 ## [0.4.2] — 2026-10-14
 
 ### Added
