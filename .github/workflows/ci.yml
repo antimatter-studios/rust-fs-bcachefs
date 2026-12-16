@@ -753,15 +753,16 @@ jobs:
       # `scripts/test-outcomes.py compare`. It reads the tier logs and runs
       # nothing, and it runs after a failing tier too, when the names of what
       # failed matter most. A missing or incomplete log fails the step. Every
-      # tiers that print one line per test are listed: the --quiet unit tiers
-      # print dots, and the guest's log interleaves a test's output with its
-      # outcome line (#752).
+      # tier that runs tests is listed, as in the unit job: the unit tiers
+      # stopped running --quiet with #845 (#752), and
+      # tests/scripts/every-test-tier-is-listed.sh holds each job to the
+      # tiers its chore tasks run (#707).
       - name: List every test's outcome
         if: ${{ !cancelled() }}
         run: |
           set -u
           status=0
-          for tier in oracle unit-key-type-parser; do
+          for tier in oracle unit unit-cli-export unit-cli-bin unit-key-type-parser; do
             python3 scripts/test-outcomes.py list "tmp/logs/$tier.log" "tmp/logs/$tier-outcomes.tsv" || status=1
           done
           exit "$status"
