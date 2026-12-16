@@ -470,7 +470,9 @@ tasks:
   test:vm:
     # The oracle tar is built on the host, by scripts/oracle/build.sh,
     # before the guest that only installs it is booted.
-    before: ['scripts/oracle/build.sh']
+    before:
+      - 'rm -f tmp/logs/vm-outcomes.tsv'
+      - 'scripts/oracle/build.sh'
     desc: 'The unit and oracle tiers compiled and run INSIDE the harness VM (how a Mac runs the Linux tests)'
     # scripts/guest-suite.sh, through the harness's [test] guest_command.
     # LOCAL, AND NOT A CI JOB. CI used to run this in its every full run, and
@@ -605,6 +607,7 @@ tasks:
       # #741 adds six cases: three unit and three oracle.
       # #743 adds one live-reference need_discard case.
       - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored vm 664'
+      - 'python3 scripts/test-outcomes.py list tmp/logs/vm.log tmp/logs/vm-outcomes.tsv'
 
   # The command-line tools as installed. MEASURED 2026-10-06 (macOS arm64,
   # the eight formatter-made sets): 11 lines / 510 bytes, 2498 checks;

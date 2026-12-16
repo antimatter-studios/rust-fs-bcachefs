@@ -102,6 +102,75 @@ else
     fail "a test whose output starts on the next line still counts"
 fi
 
+# TWO TESTS CAN BE SPLIT AT ONCE: each prints `test NAME ...` when it starts,
+# both run in parallel, and their verdicts come later, alone, in the order they
+# finish (bcachefs merge-queue run 49267836615: "tests/fuzz_decoders.rs ran 8
+# tests but 6 outcomes were found"). Holding one pending name loses the first.
+cat > "$work/split-two.log" <<'LOG'
+     Running tests/fuzz_decoders.rs (target/debug/deps/fuzz_decoders-0123456789abcdef)
+
+running 3 tests
+test every_inode_seed_round_trips ...
+test every_key_seed_decodes ...
+replaying superblock/crc64
+ok
+ok
+test quiet ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+LOG
+want=$(printf '%s\n' \
+    $'tests/fuzz_decoders.rs::every_inode_seed_round_trips\tok' \
+    $'tests/fuzz_decoders.rs::every_key_seed_decodes\tok' \
+    $'tests/fuzz_decoders.rs::quiet\tok')
+if got=$(python3 -I "$TOOL" list "$work/split-two.log") && [ "$got" = "$want" ]; then
+    ok "two tests split at once both count"
+else
+    fail "two tests split at once both count (got: ${got:-nothing})"
+fi
+
+# A bare verdict names no test, so when two split tests disagree the order they
+# finish in cannot say which failed. libtest's closing `failures:` list does:
+# the test it names is the FAILED one, whichever verdict came first.
+cat > "$work/split-two-failed.log" <<'LOG'
+     Running tests/fuzz_decoders.rs (target/debug/deps/fuzz_decoders-0123456789abcdef)
+
+running 2 tests
+test first_to_start ...
+test second_to_start ...
+ok
+FAILED
+
+failures:
+
+---- first_to_start stdout ----
+thread 'first_to_start' panicked at tests/fuzz_decoders.rs:1:1:
+boom
+
+failures:
+    first_to_start
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+LOG
+want=$(printf '%s\n' \
+    $'tests/fuzz_decoders.rs::first_to_start\tFAILED' \
+    $'tests/fuzz_decoders.rs::second_to_start\tok')
+if got=$(python3 -I "$TOOL" list "$work/split-two-failed.log") && [ "$got" = "$want" ]; then
+    ok "two split tests that disagree are told apart by libtest's failures list"
+else
+    fail "two split tests that disagree are told apart by libtest's failures list (got: ${got:-nothing})"
+fi
+
+# And the failures list must agree with the bare verdicts: one FAILED verdict
+# and two failing names is a log that does not account for itself.
+sed 's/^    first_to_start$/    first_to_start\n    second_to_start/' \
+    "$work/split-two-failed.log" > "$work/split-two-disagree.log"
+if python3 -I "$TOOL" list "$work/split-two-disagree.log" >/dev/null 2>&1; then
+    fail "a failures list that disagrees with the bare verdicts is refused"
+else
+    ok "a failures list that disagrees with the bare verdicts is refused"
+fi
+
 python3 -I "$TOOL" list "$work/a.log" "$work/a.tsv"
 if python3 -I "$TOOL" compare "$work/a.tsv" "$work/a.tsv" >/dev/null; then
     ok "a list matches itself"
