@@ -3898,3 +3898,29 @@ The checker now names `incorrect_lru_entry` for any lru `set` key for a
 partly filled user or btree bucket other than the bucket's fragmentation
 entry. Lru entries for buckets that are not partly filled, outside the
 fragmentation range, are not judged: no run has measured them.
+
+## A backpointer's reconcile_phys (#449)
+
+The reference prints a backpointer's `reconcile_phys` and refuses a value
+other than `none` when nothing waits on it: "backpointer reconcile phys
+should be none, is pending" (`default.img` seed 40, seed-0 run 49668891235),
+and "... is normal" (`lz4.img` seed 1660723, nightly 41447579088). In both,
+this checker called the image clean. The format notes had left a
+backpointer's value bytes 3..8 unnamed.
+
+The guest test `both_checkers_agree_on_a_backpointer_reconcile_phys_bit` set
+one bit at a time in bytes 3..8 of the first user-data backpointer
+(`0:390070272:0`) of `default` and of `lz4`, neither of which holds a key in
+any reconcile btree. Focused run 49765253434 (S3): bit 0 of byte 4 drew "...
+should be none, is hipri", and bit 1 drew "... is normal", each with exit 9
+and on both fixtures. All 76 other bits were clean to the reference and to
+this checker.
+
+So `reconcile_phys` is the low two bits of byte 4, with 1 printed `hipri`
+and 2 `normal`; the nightlies' `pending` is presumably 3, which no run has
+isolated. The checker names `backpointer_reconcile_phys_wrong` for a
+nonzero field when every reconcile btree (reconcile_work, reconcile_hipri,
+reconcile_pending, reconcile_scan, reconcile_work_phys and
+reconcile_hipri_phys) is empty. **Open question:** when work does wait,
+which values the reference accepts. No run has measured it, so such an image
+is not judged.
