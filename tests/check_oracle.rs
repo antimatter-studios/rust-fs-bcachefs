@@ -4426,7 +4426,10 @@ fn a_bucket_waiting_for_discard_needs_a_set_key_not_an_error_key() {
         panic!("the reference lists no alloc key at {alloc_pos}:\n{alloc_listing}")
     });
     assert!(
-        alloc_row.contains("need_discard") && alloc_row.contains("need_discard 1"),
+        alloc_row.contains("data_type need_discard")
+            && alloc_row
+                .lines()
+                .any(|l| { l.split_whitespace().collect::<Vec<_>>() == ["need_discard", "1"] }),
         "the reference does not list bucket {alloc_pos} as waiting for discard:\n{alloc_row}"
     );
     let discard_listing = list("need_discard");
