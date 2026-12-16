@@ -1284,7 +1284,7 @@ fn both_checkers_agree_on_a_stripe_refcount_for_each_data_type() {
             case.what,
             ours.problems.iter().map(|p| p.kind).collect::<Vec<_>>()
         );
-        if (status != 0) != !ours.clean() || reference_names != ours_names {
+        if (status != 0) == ours.clean() || reference_names != ours_names {
             disagreements.push(format!("{line}\n{text}\n{:?}", ours.problems));
         }
         verdicts.push(line);
