@@ -1230,6 +1230,153 @@ fn both_checkers_reject_a_metadata_bucket_with_a_wrong_or_missing_alloc_key() {
     assert!(disagreements.is_empty(), "{disagreements:#?}");
 }
 
+/// #428's backpointer changes, which this checker reports and the
+/// reference passes (SRC-16 and SRC-20 of #700), each judged twice: alone,
+/// and with the bucket's alloc key `dirty_sectors` raised by one. #574's
+/// rule says the reference compares a bucket's backpointers only when their
+/// total disagrees with `dirty_sectors`, so the second judgement was meant to
+/// make it look. It did not (focused run 49767880530): its allocation pass
+/// corrects `dirty_sectors` ("has wrong dirty_sectors: got 65, should be
+/// 64, fixing") before the backpointer passes, which then name nothing. This
+/// test records those verdicts as they stand: the reference names no
+/// backpointer either way, and this checker reports every change. It is a
+/// record of an unresolved disagreement, not evidence for either side
+/// (docs/clean-room.md, "Backpointer changes the reference does not look
+/// at").
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_verdicts_on_the_backpointer_changes_only_this_one_reports() {
+    use fs_bcachefs::bkey::{key_type, Bkey};
+    use fs_bcachefs::btree;
+    use fs_bcachefs::write::Writer;
+
+    const DIRTY: usize = 16;
+    let dir = ScratchDir::new("backpointer-blind-spot");
+    assert_seen_by_reference(&dir);
+    let backpointer_lines = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|l| l.contains("backpointer") && !l.contains("... done"))
+            .map(str::to_owned)
+            .collect()
+    };
+    let mut verdicts = Vec::new();
+    let mut failures = Vec::new();
+    for set in ["default", "block4k"] {
+        let source = fixture(&format!("{set}.img"));
+        let (extent, original) = backpointer::pair(&source);
+        let dev = FileDevice::open(&source).unwrap();
+        let sb = Superblock::read(&dev).unwrap();
+        let bucket_size = u64::from(sb.members().unwrap()[usize::from(sb.dev_idx)].bucket_size);
+        let bucket = (original.pos.offset >> 16) / bucket_size;
+        let alloc = btree::walk(&dev, &sb, btree_id::ALLOC)
+            .unwrap()
+            .into_iter()
+            .find(|k| {
+                k.key_type == key_type::ALLOC_V4
+                    && k.pos.inode == original.pos.inode
+                    && k.pos.offset == bucket
+            })
+            .unwrap_or_else(|| panic!("{set}: no alloc key for bucket {bucket}"));
+        drop(dev);
+        let mut unbalanced = alloc.clone();
+        let dirty = u32::from_le_bytes(alloc.value[DIRTY..DIRTY + 4].try_into().unwrap());
+        unbalanced.value[DIRTY..DIRTY + 4].copy_from_slice(&(dirty + 1).to_le_bytes());
+
+        type Change = (&'static str, Box<dyn Fn(&Bkey) -> Vec<Bkey>>);
+        let changes: [Change; 5] = [
+            ("none", Box::new(|_| Vec::new())),
+            (
+                "level 3",
+                Box::new(|k| {
+                    let mut c = k.clone();
+                    c.value[1] = 3;
+                    vec![c]
+                }),
+            ),
+            (
+                "level 4",
+                Box::new(|k| {
+                    let mut c = k.clone();
+                    c.value[1] = 4;
+                    vec![c]
+                }),
+            ),
+            (
+                "btree id 200",
+                Box::new(|k| {
+                    let mut c = k.clone();
+                    c.value[0] = 200;
+                    vec![c]
+                }),
+            ),
+            (
+                "position +1",
+                Box::new(|k| {
+                    let mut moved = k.clone();
+                    moved.pos.offset += 1;
+                    let gone = Bkey {
+                        key_type: key_type::DELETED,
+                        value: Vec::new(),
+                        ..k.clone()
+                    };
+                    vec![gone, moved]
+                }),
+            ),
+        ];
+        for (name, change) in &changes {
+            for scanned in [false, true] {
+                if *name == "none" && !scanned {
+                    continue;
+                }
+                let img = dir
+                    .path()
+                    .join(format!("{set}-{}-{scanned}.img", name.replace(' ', "-")));
+                common::copy_sparse(&source, &img);
+                let mut writer = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+                let keys = change(&original);
+                if !keys.is_empty() {
+                    writer.insert(backpointer::TREE, keys).unwrap();
+                }
+                if scanned {
+                    writer
+                        .insert(btree_id::ALLOC, vec![unbalanced.clone()])
+                        .unwrap();
+                }
+                drop(writer);
+                let (status, text) = reference_on_key_field(&img);
+                let named = backpointer_lines(&text);
+                let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+                let ours_bp: Vec<_> = ours
+                    .problems
+                    .iter()
+                    .filter(|p| p.kind.contains("backpointer"))
+                    .map(|p| p.kind)
+                    .collect();
+                let line = format!(
+                    "{set} bucket {bucket} {}, {name}, totals {}: reference exit {status} \
+                     {named:?}; ours {ours_bp:?}",
+                    extent.pos,
+                    if scanned { "disagree" } else { "balance" }
+                );
+                let corrected = text.contains("has wrong dirty_sectors: got ");
+                let as_recorded = named.is_empty()
+                    && status == if scanned { 9 } else { 0 }
+                    && corrected == scanned
+                    && ours_bp.is_empty() == (*name == "none");
+                if !as_recorded {
+                    failures.push(format!("{line}\n{text}"));
+                }
+                verdicts.push(line);
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "every verdict:\n{}\n\nnot as recorded: {failures:#?}",
+        verdicts.join("\n")
+    );
+}
+
 /// A file's `i_size` set near `u64::MAX`, its extents unchanged (#570,
 /// SRC-23 of #700). Nightly 41447579088 (`lz4.img` seed 1660730) and seed-0
 /// run 49668891235 (`kernel-written.img` seed 19) each left an inode with

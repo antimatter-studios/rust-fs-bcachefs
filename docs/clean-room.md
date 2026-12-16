@@ -3944,3 +3944,28 @@ adding 511 to the size in 64 bits wraps, so the size in sectors comes out as
 
 The checker now rounds the same way, `(i_size + 511) mod 2^64` divided by
 512, where it had rounded without wrapping. Below 2^64 - 511 the two agree.
+
+## Backpointer changes the reference does not look at (#428, #574)
+
+#428 recorded four changes to a user-data backpointer that this checker
+reports and the reference checker passes: level 3, level 4, btree id 200,
+and the key moved to a nonzero low 16 bits of its position. #574's
+black-box rule ("A backpointer's generation and its bucket's total") says the
+reference compares a bucket's backpointers only when their total disagrees
+with the alloc key's `dirty_sectors`.
+
+To make the reference look, the guest test
+`both_checkers_verdicts_on_the_backpointer_changes_only_this_one_reports`
+also raised that bucket's `dirty_sectors` by one, on `default` (bucket 325)
+and `block4k` (bucket 332). Focused run 49767880530 (S3): the reference
+exited 9 on each such image, and its only finding was "bucket 0:N gen 0 data
+type user has wrong dirty_sectors: got 65, should be 64, fixing", printed
+from its allocation pass. Its backpointer passes then named nothing, for
+every change and for the control that changed `dirty_sectors` alone. Without
+the raised count it exited 0. This checker reported every change both ways.
+
+So the allocation pass corrects the total before backpointers are compared,
+and this way of unbalancing a bucket does not reach them. The run is no
+evidence that the reference is wrong, and none that the changes are valid.
+**Open question:** which side is right for these four changes. The
+checker's rules are unchanged, and no baseline line is added.
