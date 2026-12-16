@@ -1476,6 +1476,88 @@ fn both_checkers_agree_on_an_extra_lru_entry_under_another_id() {
     );
 }
 
+/// A user-data backpointer's value bytes 3..8, the five the format notes
+/// leave unnamed, with one bit set at a time on `default` and `lz4` (#449,
+/// SRC-17 of #700). The reference prints a backpointer's `reconcile_phys`
+/// (`none`, `normal`, `pending ec stripe`) and refuses one that is not
+/// `none` when nothing waits on it: "backpointer reconcile phys should be
+/// none, is pending" (default.img seed 40, seed-0 run 49668891235) and "...
+/// is normal" (lz4.img seed 1660723, nightly 41447579088), where this
+/// checker called the image clean. Each bit's verdict pair is printed, so the
+/// run records which bits hold the field; wherever the reference prints that
+/// finding this checker must name `backpointer_reconcile_phys_wrong`, and
+/// nowhere else.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_agree_on_a_backpointer_reconcile_phys_bit() {
+    use fs_bcachefs::btree;
+    use fs_bcachefs::write::Writer;
+
+    const BACKPOINTERS: u8 = 13;
+    const KEY_BACKPOINTER: u8 = 28;
+    const DATA_USER: u8 = 4;
+    let dir = ScratchDir::new("backpointer-reconcile-phys");
+    assert_seen_by_reference(&dir);
+    let mut verdicts = Vec::new();
+    let mut disagreements = Vec::new();
+    let mut seen = 0;
+    for set in ["default", "lz4"] {
+        let control = dir.path().join(format!("{set}.img"));
+        common::copy_sparse(fixture(&format!("{set}.img")), &control);
+        let (status, text) = reference_on_key_field(&control);
+        assert!(
+            status == 0 && check(&FileDevice::open(&control).unwrap()).unwrap().clean(),
+            "unchanged {set}: reference exit {status}\n{text}"
+        );
+        let dev = FileDevice::open(&control).unwrap();
+        let sb = Superblock::read(&dev).unwrap();
+        let original = btree::walk(&dev, &sb, BACKPOINTERS)
+            .unwrap()
+            .into_iter()
+            .find(|k| k.key_type == KEY_BACKPOINTER && k.value.get(2) == Some(&DATA_USER))
+            .unwrap_or_else(|| panic!("{set} has no user-data backpointer"));
+        drop(dev);
+        for byte in 3..8 {
+            for bit in 0..8 {
+                let img = dir.path().join(format!("{set}-{byte}-{bit}.img"));
+                common::copy_sparse(fixture(&format!("{set}.img")), &img);
+                let mut changed = original.clone();
+                changed.value[byte] ^= 1 << bit;
+                let mut writer = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+                writer.insert(BACKPOINTERS, vec![changed]).unwrap();
+                drop(writer);
+                let (status, text) = reference_on_key_field(&img);
+                let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+                let printed = text
+                    .lines()
+                    .find(|l| l.contains("backpointer reconcile phys should be none"))
+                    .map(str::to_owned);
+                seen += usize::from(printed.is_some());
+                let named = ours
+                    .problems
+                    .iter()
+                    .any(|p| p.kind == "backpointer_reconcile_phys_wrong");
+                let line = format!(
+                    "{set} {} byte {byte} bit {bit}: reference exit {status} {printed:?}; ours \
+                     {:?}",
+                    original.pos,
+                    ours.problems.iter().map(|p| p.kind).collect::<Vec<_>>()
+                );
+                if printed.is_some() != named {
+                    disagreements.push(format!("{line}\n{text}\n{:?}", ours.problems));
+                }
+                verdicts.push(line);
+            }
+        }
+    }
+    assert!(
+        disagreements.is_empty() && seen > 0,
+        "the reference printed the reconcile_phys finding for {seen} bits\nevery verdict:\n{}\n\n\
+         disagreements: {disagreements:#?}",
+        verdicts.join("\n")
+    );
+}
+
 /// A node's backpointer must describe the node, not just an allocated bucket.
 #[cfg(feature = "write")]
 #[test]
