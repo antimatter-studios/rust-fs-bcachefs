@@ -150,6 +150,11 @@ python3 "$PY" replay --expect "$tmp/replay.tsv" --settings | grep -qx 'keep=tiny
 printf 'tiny-987654\tref-only\tnode\tanything\t#0\n' >>"$tmp/replay.tsv"
 python3 "$PY" replay "$tmp/out" --expect "$tmp/replay.tsv" >"$tmp/replay.txt" 2>&1 \
     && fail "the replay passed with a crashed case absent from its class"
+grep -q '1 pinned case(s) have no retained reference verdict' "$tmp/replay.txt" \
+    || fail "the replay omitted the unavailable verdict count"
+if grep -q 'tiny-987654' "$tmp/replay.txt"; then
+    fail "the replay named a case whose reference verdict was withheld"
+fi
 sed -i.bak 's/repair success/repair failure/' "$tmp/replay.tsv"
 grep -v '^tiny-987654' "$tmp/replay.tsv" >"$tmp/replay2.tsv"
 python3 "$PY" replay "$tmp/out" --expect "$tmp/replay2.tsv" >"$tmp/replay.txt" 2>&1 \
@@ -214,6 +219,17 @@ status=$?
 [ "$status" -eq 1 ] || fail "replay without a cases table exited $status"
 grep -q 'differential replay: FAILED: cases.tsv is missing; 0 of 1 pinned classes verified' "$tmp/replay.txt" \
     || fail "replay without a cases table omitted the verdict: $(cat "$tmp/replay.txt")"
+
+# Case emission precedes reference installation. A failed install must
+# report that judging never started even when the cases file is present.
+mkdir "$tmp/no-judge"
+cp "$tmp/out/cases.tsv" "$tmp/no-judge/cases.tsv"
+touch "$tmp/no-judge/reference-install.log"
+python3 "$PY" replay "$tmp/no-judge" --expect "$tmp/replay2.tsv" >"$tmp/replay.txt" 2>&1
+status=$?
+[ "$status" -eq 1 ] || fail "replay without a reference judge exited $status"
+grep -q 'differential replay: FAILED: reference judging did not start; 0 of 1 pinned classes verified' "$tmp/replay.txt" \
+    || fail "replay without a reference judge omitted the setup verdict: $(cat "$tmp/replay.txt")"
 
 # The #230 pin names default-55 in its class, its listings and a clean control.
 pin="$REPO/fuzz/differential-replay-230.tsv"
