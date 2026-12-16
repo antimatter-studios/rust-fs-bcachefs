@@ -112,8 +112,9 @@ find_own_files() {
 unlinked_kb() {
     local process pid fd target path own blocks unit total=0
     process="$(qemu_process "$identity" 2>/dev/null)" || { echo 0; return 0; }
-    pid="${process%% *}"
-    pid="${pid// /}"
+    # ps right-aligns the pid, so the line can start with spaces.
+    pid="$(printf '%s\n' "$process" | awk '{ print $1; exit }')"
+    [ -n "$pid" ] || { echo 0; return 0; }
     [ -d "/proc/$pid/fd" ] || { echo 0; return 0; }
     for fd in /proc/"$pid"/fd/*; do
         target="$(readlink "$fd" 2>/dev/null)" || continue
