@@ -147,6 +147,40 @@ jobs:
           end="$(date +%s)"
           printf 'status=%s\nseconds=%s\n' "$status" "$((end - start))" | tee tmp/logs/guest-run-time.txt
           exit "$status"
+      # WHERE THE GUEST'S WRITES WENT. guest-session.sh measures the files the
+      # harness names (machine, overlay directory, share). This lists them, and
+      # every file QEMU holds open with its allocated size, deleted ones too, and
+      # the guest's own view of its disks, so a disk figure can be checked
+      # against what was actually written. The shared guest stays up after the
+      # suite, so this reads it before anything takes it down.
+      - name: Where the guest's disk writes went
+        if: always()
+        run: |
+          set -u
+          mkdir -p tmp/logs
+          vm=../fs-linux-test-harness/scripts/vm.sh
+          state="${FLTH_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/fs-linux-test-harness}"
+          machine="$("$vm" config 2>/dev/null | sed -n 's/^machine=//p')"
+          share="$("$vm" config 2>/dev/null | sed -n 's/^share\.host=//p')"
+          {
+            echo "== du -sk of the files guest-session.sh measures"
+            du -sk "$machine" "$state/tmp" "$share" 2>&1
+            echo "== allocated sizes under the overlay directory and the machine"
+            find "$state/tmp" "$machine" -type f -size +1M -exec ls -ls {} + 2>&1 | sort -rn | head -n 20
+            echo "== files QEMU holds open (KiB allocated, size, path)"
+            for pid in $(pgrep -f qemu-system); do
+              for fd in /proc/"$pid"/fd/*; do
+                target="$(readlink "$fd" 2>/dev/null)" || continue
+                case "$target" in /*) ;; *) continue ;; esac
+                blocks="$(stat -L -c '%b %B %s' "$fd" 2>/dev/null)" || continue
+                set -- $blocks
+                [ "$3" -gt 1048576 ] || continue
+                echo "$pid $(( $1 * $2 / 1024 )) $3 $target"
+              done
+            done
+            echo "== the guest's own disks"
+            "$vm" exec 'df -h / /tmp /cache 2>/dev/null; lsblk 2>/dev/null' 2>&1 | head -n 30
+          } | tee tmp/logs/guest-disk-where.txt
       - name: Memory the job held
         # `always()`: a failed job is the reading worth having, so the report
         # runs after a failed step and not only after a passed one. The limit
