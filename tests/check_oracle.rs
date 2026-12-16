@@ -1282,7 +1282,8 @@ fn both_checkers_verdicts_on_the_backpointer_changes_only_this_one_reports() {
         let dirty = u32::from_le_bytes(alloc.value[DIRTY..DIRTY + 4].try_into().unwrap());
         unbalanced.value[DIRTY..DIRTY + 4].copy_from_slice(&(dirty + 1).to_le_bytes());
 
-        let changes: [(&str, Box<dyn Fn(&Bkey) -> Vec<Bkey>>); 5] = [
+        type Change = (&'static str, Box<dyn Fn(&Bkey) -> Vec<Bkey>>);
+        let changes: [Change; 5] = [
             ("none", Box::new(|_| Vec::new())),
             (
                 "level 3",
