@@ -1526,7 +1526,12 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
         };
         // In sectors: in bytes an extent starting 2^55 sectors in overflows
         // (#150), and a wrapped product would judge it inside its file.
-        if k.start_offset() >= i.size.div_ceil(512) {
+        // The size in sectors as the reference rounds it: with the 511 added
+        // in 64 bits, so an i_size of 2^64 - 511 or more wraps to under one
+        // sector and every extent is past the end (#570: reported from
+        // 2^64 - 511 up, clean at 2^64 - 512 and below; docs/clean-room.md,
+        // "An i_size whose rounding wraps").
+        if k.start_offset() >= i.size.wrapping_add(511) >> 9 {
             r.add(
                 "extent_past_end_of_inode",
                 format!("extent {} of inode {} (size {})", k.pos, i.ino, i.size),

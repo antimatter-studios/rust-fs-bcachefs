@@ -1229,6 +1229,7 @@ fn both_checkers_reject_a_metadata_bucket_with_a_wrong_or_missing_alloc_key() {
     }
     assert!(disagreements.is_empty(), "{disagreements:#?}");
 }
+
 /// A file's `i_size` set near `u64::MAX`, its extents unchanged (#570,
 /// SRC-23 of #700). Nightly 41447579088 (`lz4.img` seed 1660730) and seed-0
 /// run 49668891235 (`kernel-written.img` seed 19) each left an inode with
