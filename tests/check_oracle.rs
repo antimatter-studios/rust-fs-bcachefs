@@ -1229,23 +1229,23 @@ fn both_checkers_reject_a_metadata_bucket_with_a_wrong_or_missing_alloc_key() {
     }
     assert!(disagreements.is_empty(), "{disagreements:#?}");
 }
-/// Whether the reference passes #428's backpointer changes because they are
-/// valid, or because it does not look (SRC-16 and SRC-20 of #700). #574's
+
+/// #428's backpointer changes, which this checker reports and the
+/// reference passes (SRC-16 and SRC-20 of #700), each judged twice: alone,
+/// and with the bucket's alloc key `dirty_sectors` raised by one. #574's
 /// rule says the reference compares a bucket's backpointers only when their
-/// total disagrees with the alloc key's `dirty_sectors`. Each change to one
-/// user-data backpointer of `default` and `block4k` (level 3, level 4, btree
-/// id 200, a nonzero low 16 bits of its position) is judged twice: alone,
-/// and with the bucket's `dirty_sectors` raised by one so the totals
-/// disagree. A control raises `dirty_sectors` alone. Every reference
-/// verdict's backpointer lines are printed.
-///
-/// What this records: the reference names no backpointer on the control,
-/// and on each change with the totals made to disagree it names one, so the
-/// change is damage by its own rules and only the balanced bucket hides it.
-/// This checker reports each change either way.
+/// total disagrees with `dirty_sectors`, so the second judgement was meant to
+/// make it look. It did not (focused run 49767880530): its allocation pass
+/// corrects `dirty_sectors` ("has wrong dirty_sectors: got 65, should be
+/// 64, fixing") before the backpointer passes, which then name nothing. This
+/// test records those verdicts as they stand: the reference names no
+/// backpointer either way, and this checker reports every change. It is a
+/// record of an unresolved disagreement, not evidence for either side
+/// (docs/clean-room.md, "Backpointer changes the reference does not look
+/// at").
 #[cfg(feature = "write")]
 #[test]
-fn the_reference_names_a_damaged_backpointer_once_its_bucket_is_scanned() {
+fn both_checkers_verdicts_on_the_backpointer_changes_only_this_one_reports() {
     use fs_bcachefs::bkey::{key_type, Bkey};
     use fs_bcachefs::btree;
     use fs_bcachefs::write::Writer;
@@ -1357,9 +1357,12 @@ fn the_reference_names_a_damaged_backpointer_once_its_bucket_is_scanned() {
                     extent.pos,
                     if scanned { "disagree" } else { "balance" }
                 );
-                let expected_reference = *name != "none" && scanned;
-                if named.is_empty() == expected_reference || (*name != "none" && ours_bp.is_empty())
-                {
+                let corrected = text.contains("has wrong dirty_sectors: got ");
+                let as_recorded = named.is_empty()
+                    && status == if scanned { 9 } else { 0 }
+                    && corrected == scanned
+                    && ours_bp.is_empty() == (*name == "none");
+                if !as_recorded {
                     failures.push(format!("{line}\n{text}"));
                 }
                 verdicts.push(line);
