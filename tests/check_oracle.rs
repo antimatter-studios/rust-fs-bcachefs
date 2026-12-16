@@ -2988,7 +2988,8 @@ fn where_the_reference_finds_inode_damage_this_checker_names_it() {
 /// clean. Every verdict pair is printed with the reference's "currently at"
 /// sequence, so the run records where the reference's bound lies on each
 /// kind of image. Wherever this checker names the finding the reference
-/// must print "inode journal seq in future". The other direction, a far
+/// must print "inode journal seq in future", and neither checker may find
+/// anything else on the changed image. The other direction, a far
 /// future sequence on a clean image, is held by
 /// `where_the_reference_finds_inode_damage_this_checker_names_it`'s lz4
 /// case.
@@ -3059,7 +3060,15 @@ fn both_checkers_agree_on_an_inode_journal_seq_past_the_journal() {
                 base + distance,
                 ours.problems.iter().map(|p| p.kind).collect::<Vec<_>>()
             );
-            if named.is_some() && printed.is_none() {
+            // Nothing but the changed sequence may be found, by either
+            // checker: an image the write itself damaged records nothing
+            // about the bound (#893).
+            let only_this = ours
+                .problems
+                .iter()
+                .all(|p| p.kind == "inode_journal_seq_in_future")
+                && (status == 0) == printed.is_none();
+            if !only_this || (named.is_some() && printed.is_none()) {
                 disagreements.push(format!("{line}\n{text}"));
             }
             verdicts.push(line);
