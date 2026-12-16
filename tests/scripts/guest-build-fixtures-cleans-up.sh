@@ -100,6 +100,10 @@ elif name == 'bcachefs-ref':
         for p in mnt.iterdir():
             if p.is_dir(): shutil.rmtree(p)
             else: p.unlink()
+        # A mount of reconcile.img after its replay shows what the replay kept.
+        replayed = case / 'reconcile-replayed'
+        if img.name == 'reconcile.img' and replayed.is_dir():
+            for p in replayed.iterdir(): shutil.copyfile(p, mnt / p.name)
         if mode in ('mount-dead', 'mount-unrecorded-hold'):
             (case / 'mount-started').write_text(str(os.getpid()))
             deadline = time.monotonic() + bound
@@ -118,6 +122,16 @@ elif name == 'bcachefs-ref':
     elif op == 'fsck':
         if mode == 'check-fail': sys.exit(33)
         if '-y' in args and args[-1].endswith('/aged.img'): (case / 'replayed').touch()
+        written = case / 'reconcile-written'
+        if '-y' in args and args[-1].endswith('/reconcile.img') and written.is_dir():
+            import shutil
+            replayed = case / 'reconcile-replayed'
+            shutil.rmtree(replayed, ignore_errors=True)
+            replayed.mkdir()
+            for p in written.iterdir():
+                # The journal held no trace of /file3 in either December image.
+                if mode == 'reconcile-lost' and p.name == 'file3': continue
+                shutil.copyfile(p, replayed / p.name)
     elif op == 'list' and args[-1].endswith('/crc128-overwrite.img') and 'extents' in args:
         # The supervisor refuses a build with no crc128 entry at an offset (#577).
         print('  crc128: c_size 1024 size 1024 offset 16 nonce 0 csum crc32c 0:0  compress none')
@@ -217,6 +231,16 @@ elif name == 'python3':
         # The large, sparse and deep (#342) sets' generators: a source
         # directory the stand-in formatter can see.
         Path(args[1]).mkdir(parents=True)
+    elif 'a line that waits to be compressed' in code:
+        # The reconcile step's own code, run over the stand-in mount; the
+        # first run's files are what the stand-in replay has to work with.
+        sys.argv = args
+        exec(compile(code, '<reconcile staged files>', 'exec'))
+        written = case / 'reconcile-written'
+        mnt = Path(args[-1])
+        if not written.exists() and any(mnt.iterdir()):
+            import shutil
+            shutil.copytree(mnt, written)
     elif 'victim' in code and 'with open' in code:
         (Path(args[1]) / 'victim').write_text('victim')
         (Path(args[1]) / 'intact').write_text('intact')
@@ -473,11 +497,19 @@ with tempfile.TemporaryDirectory(prefix='guest-fixture-cleanup-test.') as tmp:
             # the supervisor's stderr lands in it unless it is kept apart.
             capture = (fixtures / 'default.inodes.txt').read_text()
             assert capture == 'stand-in reference output\n', ('native capture changed', capture)
+        if wanted('reconcile-lost'):
+            # The reference replay of reconcile.img kept /file0 to /file2 and
+            # lost /file3 (#872). The build must refuse that image by name.
+            proc, case = start('reconcile-lost', 'reconcile-lost')
+            finish(proc, case, 1)
+            log = (case / 'log').read_text()
+            assert '/file3' in log, ('the build did not name the lost file', log[-2000:])
+            assert not (outputs[case] / 'reconcile.img').exists(), 'a reconcile.img missing /file3 was published'
         if wanted('busy-unmount'):
             proc, case = start('busy-unmount', 'unmount-fail')
             finish(proc, case, 1, retained=True)
         if not selected:
-            assert ran == dict(status=11, signal=16, descendant=3), ('cases that ran', ran)
+            assert ran == dict(status=12, signal=16, descendant=3), ('cases that ran', ran)
         passed = True
     finally:
         for proc in processes:
