@@ -438,12 +438,15 @@ fixtures' key is asked by the `fixtures` job (`scripts/kept-fixtures.sh`), not
 by the change: a change to what the fixtures are made from is a code change,
 so the path answer above already runs everything it needs.
 
-CI does not run `chore test:vm` in any job. Every test it runs already runs
-in the jobs above, so a whole suite compiled and run inside the guest repeated
-them; a developer on a Mac runs it themselves. The `guest-smoke` job boots
-the guest and checks that its reference tools, its share, a loop device and a
-command's exit status answer, so the in-guest path is still noticed when it
-rots.
+The standard CI pipeline uses `guest-smoke` to check the guest's reference
+tools, share, loop device and exit status. For evidence that needs every test
+to run in the guest, dispatch the full `chore test:vm` tier explicitly:
+
+```sh
+gh workflow run check-oracle-focused.yml --ref <branch> -f test=full-guest-suite
+```
+
+The dispatch uses fixtures matching that tree and keeps the named outcomes.
 
 For an oracle-only regression, record the red full run on the same branch
 before pushing its fix, then cite that run's URL and SHA:
