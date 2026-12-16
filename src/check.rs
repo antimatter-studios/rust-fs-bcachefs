@@ -222,6 +222,10 @@ const LOGGED_OPS: u8 = 17;
 const RECONCILE_WORK: u8 = 18;
 const RECONCILE_WORK_PHYS: u8 = 24;
 const RECONCILE_SCAN: u8 = 23;
+/// Every reconcile btree, in the documented order: reconcile_work,
+/// reconcile_hipri, reconcile_pending, reconcile_scan, reconcile_work_phys and
+/// reconcile_hipri_phys (S1 11.3).
+const RECONCILE_TREES: [u8; 6] = [18, 21, 22, 23, 24, 25];
 const KEY_COOKIE: u8 = 3;
 /// Common type allowances from the complete, one-key-per-image reference
 /// matrix (#305, docs/clean-room.md). Deleted keys do not survive merging
@@ -1022,6 +1026,31 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
     });
     // What is judged against the allocation btrees' clean-image gate.
     let backpointers = all_backpointers.as_ref().filter(|_| judge_alloc);
+
+    // A backpointer's reconcile_phys, the low two bits of value byte 4,
+    // says reconcile work waits on its data (#449). Setting bit 0 or bit 1
+    // of a user-data backpointer on `default` and `lz4`, with every
+    // reconcile btree empty, drew "backpointer reconcile phys should be none,
+    // is hipri" and "... is normal"; every other bit of bytes 3..8 was clean
+    // to the reference (docs/clean-room.md, "A backpointer's
+    // reconcile_phys"). Where a reconcile btree holds a key, something may
+    // wait, which no run has measured, so the image is not judged.
+    let reconcile_waits = RECONCILE_TREES
+        .iter()
+        .any(|id| trees.get(id).is_some_and(|keys| !keys.is_empty()));
+    if let Some(bps) = backpointers.filter(|_| !reconcile_waits) {
+        for k in bps.values() {
+            if let Some(phys) = k.value.get(4).map(|b| b & 0b11).filter(|&p| p != 0) {
+                r.add(
+                    "backpointer_reconcile_phys_wrong",
+                    format!(
+                        "backpointer {}: reconcile_phys {phys}, and no reconcile work waits",
+                        k.pos
+                    ),
+                );
+            }
+        }
+    }
 
     // A node's existing allocation backpointer must describe its pointer
     // key, not just reside in an allocated bucket (#163). Recovery rebuilds
