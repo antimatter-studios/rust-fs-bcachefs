@@ -2585,6 +2585,7 @@ fn walk_checked(
     r: &mut Report,
 ) -> Option<Vec<Bkey>> {
     let name = journal::btree_name(id);
+    let recorded = replay.is_none().then(|| recorded_key_version(sb)).flatten();
     match btree::walk_replayed(dev, sb, id, replay) {
         Ok(keys) => {
             let mut last: Option<Bpos> = None;
@@ -2605,6 +2606,7 @@ fn walk_checked(
                 check_key_fields(id, k, r);
                 check_state_words(sb.version, id, k, r);
                 check_key_device(id, k, u64::from(sb.dev_idx), r);
+                check_key_version(id, k, recorded, r);
             }
             Some(keys)
         }
@@ -2612,6 +2614,55 @@ fn walk_checked(
             r.add("btree_node", format!("btree {name}: {e}"));
             None
         }
+    }
+}
+
+/// The largest key version a cleanly shut down filesystem recorded: the
+/// clean section's `usage` entry, journal entry type 5 ("Maximum key version
+/// for encryption nonce derivation", S1 11.2), one u64 behind an entry
+/// header whose third byte is 2 on every fixture (S4: 0 unencrypted, and at
+/// or above every extent's version on the three encrypted fixtures). `None`
+/// when there is no clean section or no such entry: after an unclean
+/// shutdown the maximum is in the journal, which no run has measured (#624).
+fn recorded_key_version(sb: &Superblock) -> Option<u64> {
+    let f = sb.field(FIELD_CLEAN)?;
+    let b = &f.body;
+    let mut p = 16;
+    while p + 8 <= b.len() {
+        let u64s = usize::from(u16::from_le_bytes([b[p], b[p + 1]]));
+        let end = p + 8 + u64s * 8;
+        if end > b.len() {
+            return None;
+        }
+        if b[p + 4] == 5 && b[p + 2] == 2 && u64s == 1 {
+            return Some(le64(b, p + 8));
+        }
+        p = end;
+    }
+    None
+}
+
+/// A key whose version is past the recorded maximum (#624): the reference
+/// refused one at version 1 and at 2^46 in extents, inodes, dirents and
+/// alloc, "key version number higher than recorded 0"
+/// (`bkey_version_in_future`), and accepted any version on an accounting
+/// key, whose versions come from journal positions (S1 9.2.5;
+/// docs/clean-room.md, "A key version past the recorded maximum").
+fn check_key_version(id: u8, k: &Bkey, recorded: Option<u64>, r: &mut Report) {
+    let Some(max) = recorded else { return };
+    if id == ACCOUNTING {
+        return;
+    }
+    let version = (u128::from(k.version_hi) << 64) | u128::from(k.version_lo);
+    if version > u128::from(max) {
+        r.add(
+            "bkey_version_in_future",
+            format!(
+                "btree {}: {} at version {version}, past the recorded maximum {max}",
+                journal::btree_name(id),
+                k.pos
+            ),
+        );
     }
 }
 
@@ -6089,6 +6140,31 @@ mod tests {
                     .any(|p| p.kind == "alloc_key_data_type_bad"),
                 refused,
                 "data type {data_type}, refcount {refcount}: {report:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_version_past_the_recorded_maximum_is_named_outside_accounting() {
+        for (id, version_hi, version_lo, recorded, refused) in [
+            (btree_id::EXTENTS, 0u32, 1u64, Some(0u64), true),
+            (btree_id::INODES, 0, 1 << 46, Some(0), true),
+            (btree_id::ALLOC, 0, 0, Some(0), false),
+            (btree_id::EXTENTS, 0, 541, Some(541), false),
+            (btree_id::EXTENTS, 0, 542, Some(541), true),
+            (btree_id::EXTENTS, 1, 0, Some(u64::MAX), true),
+            (ACCOUNTING, 0, 201_863_463_475, Some(0), false),
+            (btree_id::EXTENTS, 0, 1, None, false),
+        ] {
+            let mut k = key(key_type::EXTENT, 93, Vec::new());
+            k.version_hi = version_hi;
+            k.version_lo = version_lo;
+            let mut report = Report::default();
+            check_key_version(id, &k, recorded, &mut report);
+            assert_eq!(
+                !report.clean(),
+                refused,
+                "btree {id}, version {version_hi}:{version_lo}, recorded {recorded:?}"
             );
         }
     }

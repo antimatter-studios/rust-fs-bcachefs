@@ -3842,3 +3842,35 @@ The checker therefore names `alloc_key_data_type_bad` for a nonzero stripe
 refcount on those five data types. **Open question:** the reference's own
 words name 7 as the required type, but no run has set a refcount on a key of
 any other data type, or a zero refcount on a type-7 key. Neither is judged.
+
+## A key version past the recorded maximum (#624)
+
+Nightly run 42819634457 left an inline_data key of `kernel-written.img` at
+version 2^46. The reference printed "key version number higher than recorded
+0" (`bkey_version_in_future`, exit 12), and this checker called the image
+clean.
+
+**Where the maximum is recorded.** S1 11.2 lists journal entry type `usage`,
+fifth in its list and so type 5 by the list's order, as "Maximum key version
+for encryption nonce derivation". S1 9.2.5 says accounting versions derive
+from journal position. S4: every fixture's clean section carries one type-5
+entry. Its header's third byte is 2, and its body is one u64. It is 0 on
+`default`, `aged`, `kernel`, `kernel-written` and `zstd`. It is 541 on
+`encrypted`, whose largest extent version is 541; 131114 on
+`encrypted-compressed` (largest 65578); and 66109 on `encrypted-wide-macs`
+(largest 573). Accounting keys carry nonzero versions on every fixture, and
+no other btree's keys do.
+
+**What the reference does.** The guest test
+`both_checkers_agree_on_a_key_version_past_the_recorded_maximum` raised one
+key's version by 1 and by 2^46 in extents, inodes, dirents and alloc
+(neither fixture has an xattrs key), and in accounting, on `default` and
+`kernel-written`. Focused run 49766378968 (S3): every non-accounting change
+drew "check_allocations...key version number higher than recorded 0" and
+exit 12, sixteen of sixteen. Both accounting changes were clean.
+
+**What the checker does.** On a cleanly shut down image it names
+`bkey_version_in_future` for a key outside accounting whose 96-bit version
+exceeds the clean section's recorded maximum. **Open question:** after an
+unclean shutdown the maximum is in the journal. No run has measured that,
+so such an image is not judged.

@@ -1296,6 +1296,109 @@ fn both_checkers_agree_on_a_stripe_refcount_for_each_data_type() {
     );
 }
 
+/// A key's version raised past the maximum the filesystem recorded (#624,
+/// SRC-13 of #700). Nightly 42819634457 re-stamped a node of
+/// `kernel-written.img` (seed 1661433) and left an inline_data key at
+/// version 2^46, and the reference printed "key version number higher than
+/// recorded 0" (`bkey_version_in_future`) where this checker called the
+/// image clean. The recorded maximum is the clean section's `usage` entry
+/// (journal entry type 5, S1 11.2 "Maximum key version"): 0 on every
+/// unencrypted fixture, and at or above every extent's version on the
+/// encrypted ones (S4). Accounting keys carry versions on every fixture
+/// (S1 9.2.5: derived from journal position), so their row is a control.
+/// One key of each btree gets version 1 and 2^46; each verdict pair is
+/// printed, and wherever the reference prints that finding this checker
+/// must name `bkey_version_in_future`, and nowhere else.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_agree_on_a_key_version_past_the_recorded_maximum() {
+    use fs_bcachefs::btree;
+    use fs_bcachefs::write::Writer;
+
+    let trees = [
+        btree_id::EXTENTS,
+        btree_id::INODES,
+        btree_id::DIRENTS,
+        btree_id::XATTRS,
+        btree_id::ALLOC,
+        ACCOUNTING_BTREE,
+    ];
+    let dir = ScratchDir::new("key-version");
+    assert_seen_by_reference(&dir);
+    let mut verdicts = Vec::new();
+    let mut disagreements = Vec::new();
+    let mut printed_count = 0;
+    for set in ["default", "kernel-written"] {
+        let control = dir.path().join(format!("{set}.img"));
+        common::copy_sparse(fixture(&format!("{set}.img")), &control);
+        let (status, text) = reference_on_key_field(&control);
+        assert!(
+            status == 0 && check(&FileDevice::open(&control).unwrap()).unwrap().clean(),
+            "unchanged {set}: reference exit {status}\n{text}"
+        );
+        let dev = FileDevice::open(&control).unwrap();
+        let sb = Superblock::read(&dev).unwrap();
+        let originals: Vec<_> = trees
+            .iter()
+            .filter_map(|&id| {
+                let key = btree::walk(&dev, &sb, id).unwrap().into_iter().next()?;
+                Some((id, key))
+            })
+            .collect();
+        drop(dev);
+        assert!(originals.len() >= 5, "{set}: too few btrees hold a key");
+        for (id, original) in &originals {
+            for version in [1u64, 1 << 46] {
+                let img = dir.path().join(format!("{set}-{id}-{version}.img"));
+                common::copy_sparse(fixture(&format!("{set}.img")), &img);
+                let mut key = original.clone();
+                key.version_hi = 0;
+                key.version_lo = original.version_lo + version;
+                let mut writer = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+                writer.insert(*id, vec![key.clone()]).unwrap();
+                drop(writer);
+                let dev = FileDevice::open(&img).unwrap();
+                let sb = Superblock::read(&dev).unwrap();
+                assert!(
+                    btree::walk(&dev, &sb, *id).unwrap().contains(&key),
+                    "{set} btree {id}: the key at version {} is not stored as written",
+                    key.version_lo
+                );
+                drop(dev);
+                let (status, text) = reference_on_key_field(&img);
+                let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+                let printed = text
+                    .lines()
+                    .find(|l| l.contains("key version number higher than recorded"))
+                    .map(str::to_owned);
+                printed_count += usize::from(printed.is_some());
+                let named = ours
+                    .problems
+                    .iter()
+                    .any(|p| p.kind == "bkey_version_in_future");
+                let line = format!(
+                    "{set} btree {id} key {} type {} at version {}: reference exit {status} \
+                     {printed:?}; ours {:?}",
+                    key.pos,
+                    key.key_type,
+                    key.version_lo,
+                    ours.problems.iter().map(|p| p.kind).collect::<Vec<_>>()
+                );
+                if printed.is_some() != named {
+                    disagreements.push(format!("{line}\n{text}\n{:?}", ours.problems));
+                }
+                verdicts.push(line);
+            }
+        }
+    }
+    assert!(
+        disagreements.is_empty() && printed_count > 0,
+        "the reference printed the finding {printed_count} times\nevery verdict:\n{}\n\n\
+         disagreements: {disagreements:#?}",
+        verdicts.join("\n")
+    );
+}
+
 /// A node's backpointer must describe the node, not just an allocated bucket.
 #[cfg(feature = "write")]
 #[test]
