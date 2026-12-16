@@ -3975,3 +3975,22 @@ and this way of unbalancing a bucket does not reach them. The run is no
 evidence that the reference is wrong, and none that the changes are valid.
 **Open question:** which side is right for these four changes. The
 checker's rules are unchanged, and no baseline line is added.
+## The reference formatter 1.40.2 aborts on lz4 compression (#897)
+
+Observed in the fixtures job of CI run 49810279916 (job 153466350110) on #875
+at 38251f6: the reference formatter 1.40.2, run as
+`format -q --compression=lz4 --source=<tree> <image>` on a fresh 64 MiB image,
+printed the following and exited 134 (S3, black box; no GPL source was read):
+
+    compression opt lz4 set but not marked in superblock, fixing
+
+    thread 'events_unbound/0' (17571) panicked at fs/data/compress.rs:546:57:
+    bcachefs_kernel::util::mempool::Mempool<bcachefs_kernel::data::compress::Compress> used before it was made
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+    bcachefs: fatal SIGABRT
+
+The same abort was seen for `--background_compression=lz4`, under 1.40.1 and
+1.40.2 (#874). The reference formatter 1.39.7 formatted both sets cleanly.
+The `lz4` and `bgcompress` fixture sets stay as they are; neither is skipped
+or dropped. The abort is an open question for the owner (issue #897).
