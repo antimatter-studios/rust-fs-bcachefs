@@ -54,7 +54,7 @@ FILES=(
     # the reference module's container installs the pinned packages.
     scripts/oracle/build.sh
     scripts/oracle/Dockerfile.bcachefs
-    scripts/oracle/bcachefs.pin
+    scripts/oracle/reference-version.sh
     scripts/oracle/install-reference-debs.sh
     # This crate's writer, and what it is compiled with.
     Cargo.toml

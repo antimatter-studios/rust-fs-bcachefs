@@ -115,7 +115,7 @@ PIN_DIGEST="${PIN_DIGEST:?PIN_DIGEST names the pinned fixtures artifact digest}"
 # claim this case rests on, and fails the run.
 EXPECT_CONTROL_STATUS="${EXPECT_CONTROL_STATUS:-0}"
 EXPECT_MUTATED_STATUS="${EXPECT_MUTATED_STATUS:-0}"
-REF_VERSION=1.39.7
+REF_VERSION="$(bash "$here/scripts/oracle/reference-version.sh")"
 fixtures="$here/.vm-share/fixtures"
 out="$here/tmp/default74-reference"
 
