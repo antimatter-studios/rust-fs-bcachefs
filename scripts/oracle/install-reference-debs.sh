@@ -56,6 +56,37 @@ if [ "$version" = latest ]; then
 fi
 printf 'install-reference-debs: reference bcachefs-tools %s (%s)\n' "$version" "$arch" >&3
 
+# A package can depend on another package of the same release at exactly its
+# version, which Debian does not carry: from 1.40.2 the tools need
+# `bcachefs-archive-keyring (= 1:1.40.2)`, and apt refused the install with
+# "none of the choices are installable" (#874). Every such dependency is taken
+# from this index too, downloaded and verified like the packages named.
+pkgs=("$@")
+for pkg in "$@"; do
+    while read -r dep; do
+        [ -n "$dep" ] || continue
+        case " ${pkgs[*]} " in *" $dep "*) ;; *) pkgs+=("$dep") ;; esac
+    done < <(awk -v p="$pkg" -v v="$version" '
+        /^Package:/ { pkg = $2; ver = ""; deps = "" }
+        /^Version:/ { ver = $2; sub(/^[0-9]+:/, "", ver) }
+        /^Depends:/ { deps = substr($0, 10) }
+        /^$/ {
+            if (pkg == p && ver == v) {
+                n = split(deps, alts, /[,|]/)
+                for (i = 1; i <= n; i++) {
+                    d = alts[i]
+                    if (match(d, /^ *[a-z0-9.+-]+ \(= ([0-9]+:)?/)) {
+                        name = d; sub(/^ */, "", name); sub(/ .*/, "", name)
+                        want = d; sub(/^[^=]*= /, "", want); sub(/\).*/, "", want); sub(/^[0-9]+:/, "", want)
+                        if (want == v) print name
+                    }
+                }
+                exit
+            }
+        }' "$index")
+done
+set -- "${pkgs[@]}"
+
 debs=()
 for pkg in "$@"; do
     # The record for PACKAGE at VERSION: its pool path and SHA-256.
