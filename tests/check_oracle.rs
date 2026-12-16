@@ -4313,6 +4313,171 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
     );
 }
 
+/// #857: a bucket still waiting for discard needs a `set` key at its
+/// need_discard position, and an error key there is not one. On identical
+/// bytes the reference checker exits 0 in some runs and 9 in others for an
+/// error key, and every exit 9 names the bucket as unset in the need_discard
+/// btree (`need_discard_key_wrong`). The verdict this test holds is the one
+/// it can observe every time: the reference lister reads the same stored
+/// state on every run, the bucket's alloc key still `need_discard` with its
+/// flag set and the key at its position an error key, which is the state the
+/// reference's allocation check names as wrong whenever it reports. This
+/// checker judges the stored state, so it reports the bucket every time. The
+/// unchanged control is clean to both, and every reference run on the error
+/// image is recorded: an exit 9 that names anything else fails, and so do
+/// repeats that all exit 0, since that would be a disagreement, not noise.
+#[cfg(feature = "write")]
+#[test]
+fn a_bucket_waiting_for_discard_needs_a_set_key_not_an_error_key() {
+    use fs_bcachefs::bkey::{key_type, Bkey, Bpos};
+    use fs_bcachefs::btree;
+    use fs_bcachefs::write::Writer;
+
+    const NEED_DISCARD: u8 = 12;
+    const DATA_NEED_DISCARD: u8 = 9;
+    const NEED_DISCARD_FLAG: u16 = 0x80;
+    const KEY_SET: u8 = 25;
+    // Twelve, as the guest batch on #857 that saw both exits on these bytes.
+    const REPEATS: usize = 12;
+    assert!(
+        Path::new("/usr/local/bin/bcachefs-ref").exists(),
+        "the reference checker is not here: run `chore test:vm`"
+    );
+    // The reference lister's record for the key at `pos`: its line and any
+    // continuation lines up to the next key.
+    fn listed(text: &str, kind: &str, pos: &str) -> Option<String> {
+        let head = format!("type {kind} {pos}");
+        let mut lines = text.lines().skip_while(|l| !l.contains(&head));
+        let first = lines.next()?;
+        let rest: Vec<&str> = lines
+            .take_while(|l| !l.trim_start().starts_with("u64s"))
+            .collect();
+        Some(
+            std::iter::once(first)
+                .chain(rest)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    }
+    let dir = ScratchDir::new("check-need-discard-error");
+    assert_seen_by_reference(&dir);
+    let img = dir.into_image("default-error.img");
+    common::copy_sparse(fixture("default.img"), &img);
+    let dev = FileDevice::open(&img).unwrap();
+    let sb = Superblock::read(&dev).unwrap();
+    let alloc = btree::walk(&dev, &sb, btree_id::ALLOC)
+        .unwrap()
+        .into_iter()
+        .find(|k| {
+            k.key_type == key_type::ALLOC_V4
+                && k.value[14] == DATA_NEED_DISCARD
+                && u16::from_le_bytes([k.value[32], k.value[33]]) & NEED_DISCARD_FLAG != 0
+        })
+        .expect("default.img has a bucket waiting for discard");
+    let at = Bpos {
+        inode: u64::from_le_bytes(alloc.value[48..56].try_into().unwrap()),
+        offset: alloc.pos.offset,
+        snapshot: 0,
+    };
+    let alloc_pos = format!("{}:{}:0", alloc.pos.inode, alloc.pos.offset);
+    let key_pos = format!("{}:{}:0", at.inode, at.offset);
+    assert!(
+        btree::walk(&dev, &sb, NEED_DISCARD)
+            .unwrap()
+            .iter()
+            .any(|k| k.key_type == KEY_SET && k.pos == at),
+        "the reference left no need_discard key at {key_pos}"
+    );
+    drop(dev);
+    let (status, text) = reference_checks(&img);
+    assert_eq!(status, Some(0), "the unchanged control:\n{text}");
+    assert!(check(&FileDevice::open(&img).unwrap()).unwrap().clean());
+
+    let mut writer = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    writer
+        .insert(
+            NEED_DISCARD,
+            vec![Bkey {
+                key_type: key_type::ERROR,
+                size: 0,
+                version_hi: 0,
+                version_lo: 0,
+                pos: at,
+                value: Vec::new(),
+            }],
+        )
+        .unwrap();
+    drop(writer);
+    let bytes = image_digest(&img);
+
+    // The stored state, as the reference reads it: the same on every run.
+    let list = |btree: &str| {
+        let out = common::reference_runs::output(&["list", "-b", btree], &img);
+        let text = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success(),
+            "the reference lister on {btree}:\n{text}"
+        );
+        text
+    };
+    let alloc_listing = list("alloc");
+    let alloc_row = listed(&alloc_listing, "alloc_v4", &alloc_pos).unwrap_or_else(|| {
+        panic!("the reference lists no alloc key at {alloc_pos}:\n{alloc_listing}")
+    });
+    assert!(
+        alloc_row.contains("need_discard") && alloc_row.contains("need_discard 1"),
+        "the reference does not list bucket {alloc_pos} as waiting for discard:\n{alloc_row}"
+    );
+    let discard_listing = list("need_discard");
+    let discard_row = listed(&discard_listing, "error", &key_pos).unwrap_or_else(|| {
+        panic!("the reference lists no error key at {key_pos}:\n{discard_listing}")
+    });
+
+    // This checker judges those stored bytes.
+    let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+    let bucket = format!("bucket {}", at.offset);
+    let reported = ours.problems.iter().any(|p| {
+        (p.kind == "missing_need_discard_entry" || p.kind == "incorrect_need_discard_entry")
+            && p.detail.contains(&bucket)
+    });
+
+    // Every reference run on the same bytes, recorded.
+    let runs: Vec<(Option<i32>, String)> = (0..REPEATS).map(|_| reference_checks(&img)).collect();
+    assert_eq!(bytes, image_digest(&img), "the reference changed the image");
+    let exits: Vec<Option<i32>> = runs.iter().map(|r| r.0).collect();
+    eprintln!(
+        "need_discard error key: image {bytes:016x}, bucket {alloc_pos}, key {key_pos}, \
+         reference exits {exits:?}, this checker {:?}\nlisted: {alloc_row}\nlisted: {discard_row}",
+        ours.problems
+    );
+    for (i, (exit, run)) in runs.iter().enumerate() {
+        assert!(
+            matches!(exit, Some(0 | 9)),
+            "reference run {}: exit {exit:?}:\n{run}",
+            i + 1
+        );
+        if *exit == Some(9) {
+            assert!(
+                run.contains("need_discard_key_wrong") && run.contains(&alloc_pos),
+                "reference run {}: exit 9 for something other than this bucket's key:\n{run}",
+                i + 1
+            );
+        }
+    }
+    assert!(
+        reported,
+        "the bucket waiting for discard with an error key was not reported: {:?}",
+        ours.problems
+    );
+    assert!(
+        exits.contains(&Some(9)),
+        "the reference accepted the error key in all {REPEATS} runs, where this checker reports \
+         it: a disagreement, not instability\n{}",
+        runs[0].1
+    );
+}
+
 /// A bucket_gens key has no extent size: kernel.img seed 1 in differential
 /// run 38749903964 stored one with a nonzero size, which the reference
 /// rejected (`bkey_size_nonzero`) and this checker called clean.
