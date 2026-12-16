@@ -1342,7 +1342,6 @@ layout's last copy moved); #576 tracks that. On a filesystem that was not
 shut down cleanly nothing here is judged, as for the other allocation checks. No
 reference source was read.
 
-
 ## Open questions
 
 Facts this reader needs that neither documentation nor black-box observation
@@ -3924,3 +3923,24 @@ reconcile_pending, reconcile_scan, reconcile_work_phys and
 reconcile_hipri_phys) is empty. **Open question:** when work does wait,
 which values the reference accepts. No run has measured it, so such an image
 is not judged.
+
+## An i_size whose rounding wraps (#570)
+
+Two differential cases left an inode with `i_size` 2^64 - 1 and an extent at
+its start. In each, the reference printed "extent type past end of inode ...,
+i_size 18446744073709551615", and this checker called the image clean:
+`lz4.img` seed 1660730 (nightly 41447579088) and `kernel-written.img` seed 19
+(seed-0 run 49668891235).
+
+The guest test `both_checkers_agree_on_an_extent_under_an_i_size_near_the_top`
+set the `i_size` of the first extent's inode on `default` and
+`kernel-written` (a 64-sector extent at its file's start in both) to 2^64
+minus 1, 2, 511, 512, 513, 4096 and 4097, and to 2^63 and 2^62. Focused run
+49767446516 (S3): the reference printed the finding with exit 9 for 2^64
+minus 1, 2 and 511, and called every smaller size clean. On both fixtures the
+boundary falls between 2^64 - 511 and 2^64 - 512. That is exactly where
+adding 511 to the size in 64 bits wraps, so the size in sectors comes out as
+0.
+
+The checker now rounds the same way, `(i_size + 511) mod 2^64` divided by
+512, where it had rounded without wrapping. Below 2^64 - 511 the two agree.

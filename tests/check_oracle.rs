@@ -1230,6 +1230,108 @@ fn both_checkers_reject_a_metadata_bucket_with_a_wrong_or_missing_alloc_key() {
     assert!(disagreements.is_empty(), "{disagreements:#?}");
 }
 
+/// A file's `i_size` set near `u64::MAX`, its extents unchanged (#570,
+/// SRC-23 of #700). Nightly 41447579088 (`lz4.img` seed 1660730) and seed-0
+/// run 49668891235 (`kernel-written.img` seed 19) each left an inode with
+/// `i_size` 18446744073709551615 and an extent at its start; the reference
+/// printed "extent type past end of inode ..., i_size 18446744073709551615"
+/// and this checker called the image clean. Each size's verdict pair is
+/// printed, so the run records where the reference's bound turns; wherever
+/// the reference prints that finding this checker must name
+/// `extent_past_end_of_inode`, and nowhere else.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_agree_on_an_extent_under_an_i_size_near_the_top() {
+    use fs_bcachefs::bkey::key_type;
+    use fs_bcachefs::btree;
+    use fs_bcachefs::inode::InodeV3Raw;
+    use fs_bcachefs::write::Writer;
+
+    const SIZES: &[u64] = &[
+        u64::MAX,
+        u64::MAX - 1,
+        u64::MAX - 510,
+        u64::MAX - 511,
+        u64::MAX - 512,
+        u64::MAX - 4095,
+        u64::MAX - 4096,
+        1 << 63,
+        1 << 62,
+    ];
+    let dir = ScratchDir::new("extent-i-size-top");
+    assert_seen_by_reference(&dir);
+    let mut verdicts = Vec::new();
+    let mut disagreements = Vec::new();
+    let mut printed_count = 0;
+    for set in ["default", "kernel-written"] {
+        let control = dir.path().join(format!("{set}.img"));
+        common::copy_sparse(fixture(&format!("{set}.img")), &control);
+        let (status, text) = reference_on_key_field(&control);
+        assert!(
+            status == 0 && check(&FileDevice::open(&control).unwrap()).unwrap().clean(),
+            "unchanged {set}: reference exit {status}\n{text}"
+        );
+        let dev = FileDevice::open(&control).unwrap();
+        let sb = Superblock::read(&dev).unwrap();
+        let extent = btree::walk(&dev, &sb, btree_id::EXTENTS)
+            .unwrap()
+            .into_iter()
+            .find(|k| k.key_type == key_type::EXTENT)
+            .unwrap_or_else(|| panic!("{set} has no extent"));
+        let inode = btree::walk(&dev, &sb, btree_id::INODES)
+            .unwrap()
+            .into_iter()
+            .find(|k| {
+                k.key_type == key_type::INODE_V3
+                    && k.pos.inode == 0
+                    && k.pos.offset == extent.pos.inode
+                    && k.pos.snapshot == extent.pos.snapshot
+            })
+            .unwrap_or_else(|| panic!("{set}: no inode_v3 key for extent {}", extent.pos));
+        drop(dev);
+        for &size in SIZES {
+            let img = dir.path().join(format!("{set}-{size:x}.img"));
+            common::copy_sparse(fixture(&format!("{set}.img")), &img);
+            let mut key = inode.clone();
+            let mut raw = InodeV3Raw::parse(&key.value).unwrap();
+            raw.size = size;
+            key.value = raw.encode();
+            let mut writer = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+            writer.insert(btree_id::INODES, vec![key]).unwrap();
+            drop(writer);
+            let (status, text) = reference_on_key_field(&img);
+            let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+            let printed = text
+                .lines()
+                .find(|l| l.contains("extent type past end of inode"))
+                .map(str::to_owned);
+            printed_count += usize::from(printed.is_some());
+            let named = ours
+                .problems
+                .iter()
+                .any(|p| p.kind == "extent_past_end_of_inode");
+            let line = format!(
+                "{set} inode {} extent {} (size {}) at i_size {size}: reference exit {status} \
+                 {printed:?}; ours {:?}",
+                inode.pos,
+                extent.pos,
+                extent.size,
+                ours.problems.iter().map(|p| p.kind).collect::<Vec<_>>()
+            );
+            if printed.is_some() != named {
+                disagreements.push(format!("{line}\n{text}\n{:?}", ours.problems));
+            }
+            verdicts.push(line);
+        }
+    }
+    assert!(
+        disagreements.is_empty() && printed_count > 0,
+        "the reference printed the finding {printed_count} times\nevery verdict:\n{}\n\n\
+         disagreements: {disagreements:#?}",
+        verdicts.join("\n")
+    );
+}
+
 /// An alloc_v4 key's stripe refcount changed and nothing else (#880), on one
 /// bucket of each data type `default`, `kernel` and `aged` hold: nightly
 /// 49685366845 met it on a need_discard bucket of `kernel.img` (0:90:0),
