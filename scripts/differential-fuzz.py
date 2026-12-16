@@ -925,7 +925,14 @@ def replay(args):
         print("listings=" + settings.get("listings", ""))
         return 0
     out = args.out
-    cases = {c["id"]: c for c in read_cases(out)}
+    try:
+        cases = {c["id"]: c for c in read_cases(out)}
+    except FileNotFoundError:
+        print(
+            "differential replay: FAILED: cases.tsv is missing; "
+            f"0 of {len(expect)} pinned classes verified"
+        )
+        return 1
     normal = controls(out, list(cases.values()))
     failed = []
     # Clean is exit 0 *and* nothing printed beyond a clean image's lines:
