@@ -18,12 +18,15 @@ name: guest suite measured
 # sets a budget, a floor or a limit of its own. A number over a bound is
 # reported, and what to do about it is the owner's decision.
 #
-# It runs when this file changes on a push (so a branch can produce the
-# evidence before it lands) and on dispatch. It never gates a pull request.
+# It runs on a push that changes this file or the two scripts that do the
+# measuring and the running (so a branch can produce the evidence before it
+# lands), and on dispatch. It never gates a pull request.
 on:
   push:
     paths:
       - .github/workflows/guest-suite-measured.yml
+      - scripts/guest-session.sh
+      - scripts/guest-suite.sh
   workflow_dispatch:
 
 permissions:
