@@ -16,7 +16,8 @@
 # old for current releases of the tool (the tool's own install notes say
 # so), and the distribution has no current package of it. A Debian 13
 # chroot made with debootstrap has every build dependency at a version
-# that works, and the Rust compiler it ships meets the tool's minimum.
+# that works; the Rust compiler comes from rustup, because the tool's minimum
+# moves with each release (scripts/oracle/Dockerfile.bcachefs, #874).
 #
 # WHY NO KERNEL MODULE. The formatter populates an image from a directory
 # tree itself (`format --source`), and every reading of an image is done by
