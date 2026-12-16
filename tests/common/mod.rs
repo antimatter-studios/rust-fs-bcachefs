@@ -29,6 +29,8 @@ pub mod reference_runs;
 pub mod replicas_accounting;
 pub mod started_superblock;
 #[cfg(feature = "write")]
+pub mod stripe_refcount;
+#[cfg(feature = "write")]
 pub mod subvolume_states;
 pub mod superblock_copy;
 pub mod superblock_field;
