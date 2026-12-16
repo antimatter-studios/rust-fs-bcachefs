@@ -551,9 +551,13 @@ says "guest-session: FAILED: this run used 14648 MB of the host's disk, over its
 says "14 GB"
 tail -n 1 "$state/order" | grep -qx "torn down" || fail "$name: the guest was not torn down last"
 
-# A failed test stays what it was: its status is the one to read.
+# A failed test stays what it was: its status is the one to read. It still says
+# what it used: a whole suite with a failing test is a run whose disk is worth
+# knowing, and run 49762186872 (#702) ended with no number at all.
 scenario over-budget-and-failed 1 alive answers "a line" "VM status: running" "I/O status: ok"
 status_is 1
+says "this run used 14648 MB of the host's disk"
+silent "guest-session: FAILED"
 
 # A stopped guest stays what it was too, and says how much it had used.
 scenario over-budget-and-lost 255 gone refused "an ordinary line" x x
@@ -598,6 +602,8 @@ tail -n 1 "$state/order" | grep -qx "torn down" || fail "$name: the guest was no
 scenario peak-over-budget-and-failed 1 alive answers "a line" "VM status: running" "I/O status: ok"
 status_is 1
 silent "guest-session: FAILED"
+says "this run used 14648 MB of the host's disk"
+says "held 976 MB"
 
 scenario peak-over-budget-and-lost 255 gone refused "an ordinary line" x x
 lost
