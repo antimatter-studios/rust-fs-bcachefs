@@ -10,8 +10,8 @@
 # handoff comment). So the kernel is booted that way, in a VM of its own.
 #
 # HOW. A Debian 13 container installs the backports kernel, builds the
-# reference module for it with DKMS (apt.bcachefs.org, pinned to the tools'
-# version; its source is built in the container and never leaves it, S10 in
+# reference module for it with DKMS (pinned to the tools' version; its source
+# is built in the container and never leaves it, S10 in
 # docs/clean-room.md), and formats the image with the packaged reference
 # formatter inside the guest. The kernel, the module and what it needs, a static busybox, the
 # deterministic tree (scripts/fixture-tree.py) and kernel-oracle-init.sh go
@@ -158,12 +158,11 @@ build_step build-run "$BUILD_LIMIT" - \
         "linux-image-$arch" "linux-headers-$arch" >/dev/null
     # The module is built from its source by DKMS, whose compiler output
     # can quote it: stderr stays in the container, and a failure reports
-    # only its status (#153, docs/clean-room.md). The pinned packages come
-    # from the pool of the repository by digest: its index names only the newest
-    # release (#825).
+    # only its status (#153, docs/clean-room.md). Descriptor 3 carries the
+    # download and source-build stage diagnostics produced by the installer.
     bash /work/install-reference-debs.sh "$REF_VERSION" bcachefs-kernel-dkms bcachefs-tools \
-        >/dev/null 2>/tmp/dkms-install.err || {
-        echo "kernel-oracle: the reference module did not install (apt-get exited $?); its output stays in the container, unprinted" >&2
+        3>&2 >/dev/null 2>/tmp/dkms-install.err || {
+        echo "kernel-oracle: the reference installer exited $?; its build output stays in the container" >&2
         exit 1
     }
     kver="$(ls /lib/modules | sort -V | tail -n 1)"
