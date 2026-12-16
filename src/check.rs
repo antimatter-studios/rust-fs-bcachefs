@@ -1147,6 +1147,25 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
                 );
             }
         }
+        // An entry under any other lru id for a partly filled bucket, beside
+        // the bucket's own: the reference refused one under each of eleven
+        // ids, reading it as a read lru entry where none is due ("lru read,
+        // expected id 0 time 0") or, under id 0xffff, as a misplaced
+        // fragmentation entry (#451; docs/clean-room.md, "An lru entry under
+        // another id").
+        let partly_filled: std::collections::BTreeSet<u64> =
+            want.keys().map(|&(_, bucket)| bucket).collect();
+        for &(at, bucket) in lru_entries.iter().filter(|&&(inode, bucket)| {
+            inode >> 61 != LRU_FRAGMENTATION && partly_filled.contains(&bucket)
+        }) {
+            r.add(
+                "incorrect_lru_entry",
+                format!(
+                    "lru entry {at}:{bucket}: bucket {bucket} is partly filled, and its only lru \
+                     entry is its fragmentation entry"
+                ),
+            );
+        }
     }
 
     // A bucket waits for discard when its alloc key's data type names it and
