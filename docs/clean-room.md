@@ -3821,3 +3821,24 @@ runs 45837218401 and 46013685297 (reference 1.39.7, S3):
   "got 2 112 4654105073906763887 should be 2 112 0" (seed 1662646). This
   crate wants 0 only where every counted key is inline_data or dirent. What
   the other key types count is an open question.
+
+## A stripe refcount names a stripe bucket (#880)
+
+Nightly run 49685366845 changed one word of `kernel.img`'s alloc key at
+`0:90:0`, a need_discard bucket, and the reference lister printed its
+`stripe_refcount` as 1356005818. The reference checker refused the key as
+`alloc_key_data_type_bad`, and this checker called the image clean.
+
+The guest test `both_checkers_agree_on_a_stripe_refcount_for_each_data_type`
+changed only value bytes 40..44 (word 5's low half, the stripe refcount the
+lister names) to 1. It did this on the first alloc_v4 key of each data type
+in `default`, `kernel` and `aged`; no fixture holds a key of data type 0.
+The unchanged copies are clean to both checkers. Focused run 49764380864
+(S3): all fifteen changed keys were refused with exit 9 and
+`alloc_key_data_type_bad`, each printing "invalid data type (got D should be
+7)" for D = 1 (sb), 2 (journal), 3 (btree), 4 (user) and 9 (need_discard).
+
+The checker therefore names `alloc_key_data_type_bad` for a nonzero stripe
+refcount on those five data types. **Open question:** the reference's own
+words name 7 as the required type, but no run has set a refcount on a key of
+any other data type, or a zero refcount on a type-7 key. Neither is judged.

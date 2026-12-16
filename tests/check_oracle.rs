@@ -24,6 +24,8 @@ use crate::common::nr_inodes;
 #[cfg(feature = "write")]
 use crate::common::replicas_accounting;
 #[cfg(feature = "write")]
+use crate::common::stripe_refcount;
+#[cfg(feature = "write")]
 use crate::common::subvolume_states;
 use crate::common::superblock_copy;
 use crate::common::superblock_field;
@@ -1226,6 +1228,72 @@ fn both_checkers_reject_a_metadata_bucket_with_a_wrong_or_missing_alloc_key() {
         }
     }
     assert!(disagreements.is_empty(), "{disagreements:#?}");
+}
+
+/// An alloc_v4 key's stripe refcount changed and nothing else (#880), on one
+/// bucket of each data type `default`, `kernel` and `aged` hold: nightly
+/// 49685366845 met it on a need_discard bucket of `kernel.img` (0:90:0),
+/// where the reference printed `alloc_key_data_type_bad` and this checker
+/// called the image clean. Each verdict pair is printed, so the run records
+/// which data types the reference refuses a stripe refcount on. Wherever the
+/// reference refuses one this checker must too, naming the same error, and
+/// wherever it accepts one this checker must also.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_agree_on_a_stripe_refcount_for_each_data_type() {
+    let dir = ScratchDir::new("stripe-refcount-control");
+    assert_seen_by_reference(&dir);
+    let sets = ["default", "kernel", "aged"];
+    let mut disagreements = Vec::new();
+    let mut verdicts = Vec::new();
+    for set in sets {
+        let control = dir.path().join(format!("{set}.img"));
+        common::copy_sparse(common::fixture(&format!("{set}.img")), &control);
+        let (status, text) = reference_on_key_field(&control);
+        let ours = check(&FileDevice::open(&control).unwrap()).unwrap();
+        assert!(
+            status == 0 && ours.clean(),
+            "unchanged {set}: reference exit {status}, ours {:?}\n{text}",
+            ours.problems
+        );
+    }
+    let mut planted = Vec::new();
+    for set in sets {
+        planted.extend(stripe_refcount::plant_all(set, 1));
+    }
+    let covered = |name: &str| {
+        planted
+            .iter()
+            .any(|p| p.what.contains(&format!(" {name} ")))
+    };
+    for &(_, name) in &stripe_refcount::DATA_TYPES[1..] {
+        assert!(
+            covered(name),
+            "no fixture has an alloc_v4 key of data type {name}"
+        );
+    }
+    for case in &planted {
+        let (status, text) = reference_on_key_field(&case.image);
+        let ours = check(&FileDevice::open(&*case.image).unwrap()).unwrap();
+        let reference_names = text.contains("alloc_key_data_type_bad");
+        let ours_names = ours.problems.iter().any(|p| {
+            p.kind == "alloc_key_data_type_bad" && p.detail.contains(&case.bucket.to_string())
+        });
+        let line = format!(
+            "{}: reference exit {status} names alloc_key_data_type_bad {reference_names}; ours {:?}",
+            case.what,
+            ours.problems.iter().map(|p| p.kind).collect::<Vec<_>>()
+        );
+        if (status != 0) == ours.clean() || reference_names != ours_names {
+            disagreements.push(format!("{line}\n{text}\n{:?}", ours.problems));
+        }
+        verdicts.push(line);
+    }
+    assert!(
+        disagreements.is_empty(),
+        "every verdict:\n{}\n\ndisagreements: {disagreements:#?}",
+        verdicts.join("\n")
+    );
 }
 
 /// A node's backpointer must describe the node, not just an allocated bucket.

@@ -145,6 +145,14 @@ const ALLOC_DIRTY_SECTORS: usize = 16;
 const ALLOC_FLAGS: usize = 32;
 const NEED_DISCARD_FLAG: u16 = 0x80;
 const ALLOC_STRIPE_SECTORS: usize = 56;
+/// alloc_v4's stripe refcount, the low half of word 5 (docs/clean-room.md),
+/// and the data type of a stripe's bucket, the only one a nonzero refcount
+/// is accepted on (#880).
+const ALLOC_STRIPE_REFCOUNT: usize = 40;
+const DATA_STRIPE: u8 = 7;
+/// The data types the reference was seen to refuse a stripe refcount on:
+/// sb, journal, btree, user and need_discard (#880).
+const STRIPE_REFCOUNT_REFUSED_ON: [u8; 5] = [1, 2, 3, 4, 9];
 const DATA_SUPERBLOCK: u8 = 1;
 const DATA_JOURNAL: u8 = 2;
 const DATA_BTREE: u8 = 3;
@@ -3262,6 +3270,29 @@ fn check_alloc_v4_value(name: &str, k: &Bkey, r: &mut Report) {
         let backpointers = (flags >> 8) & 0x3f;
         ((start + 4 * backpointers) * 8) as usize
     };
+    // A stripe refcount is only for a stripe's bucket (#880): with any
+    // other data type the reference refuses the key as
+    // `alloc_key_data_type_bad`, "invalid data type (got D should be 7)",
+    // observed for D = 1, 2, 3, 4 and 9 (docs/clean-room.md, "A stripe
+    // refcount names a stripe bucket"). Other data types are not judged:
+    // no run has measured them.
+    if let (Some(&data_type), Some(refcount)) = (
+        k.value.get(ALLOC_DATA_TYPE),
+        k.value
+            .get(ALLOC_STRIPE_REFCOUNT..ALLOC_STRIPE_REFCOUNT + 4),
+    ) {
+        let refcount = u32::from_le_bytes(refcount.try_into().unwrap());
+        if refcount != 0 && STRIPE_REFCOUNT_REFUSED_ON.contains(&data_type) {
+            r.add(
+                "alloc_key_data_type_bad",
+                format!(
+                    "btree {name}: alloc_v4 {}: stripe refcount {refcount} with data type \
+                     {data_type}, not {DATA_STRIPE} (stripe)",
+                    k.pos
+                ),
+            );
+        }
+    }
     if bytes < required {
         r.add(
             "alloc_v4_val_size_bad",
@@ -6027,6 +6058,37 @@ mod tests {
                     .any(|problem| problem.kind == "alloc_v4_val_size_bad"),
                 rejected,
                 "start {start}, backpointers {backpointers}, bytes {bytes}: {report:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_stripe_refcount_off_a_stripe_bucket_is_named() {
+        for (data_type, refcount, refused) in [
+            (1u8, 1u32, true),
+            (2, 1, true),
+            (3, 1, true),
+            (4, 1, true),
+            (9, 1_356_005_818, true),
+            (4, 0, false),
+            (9, 0, false),
+            (DATA_STRIPE, 1, false),
+        ] {
+            let mut value = vec![0; 64];
+            value[8..12].copy_from_slice(&(8u32 << 2).to_le_bytes());
+            value[ALLOC_DATA_TYPE] = data_type;
+            value[ALLOC_STRIPE_REFCOUNT..ALLOC_STRIPE_REFCOUNT + 4]
+                .copy_from_slice(&refcount.to_le_bytes());
+            let alloc = key(key_type::ALLOC_V4, 90, value);
+            let mut report = Report::default();
+            check_key_fields(btree_id::ALLOC, &alloc, &mut report);
+            assert_eq!(
+                report
+                    .problems
+                    .iter()
+                    .any(|p| p.kind == "alloc_key_data_type_bad"),
+                refused,
+                "data type {data_type}, refcount {refcount}: {report:?}"
             );
         }
     }
