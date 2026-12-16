@@ -109,7 +109,9 @@ cat >"$stubs/ps" <<'STUB'
 #!/usr/bin/env bash
 case " $* " in *" lstart= "*) exec "$GS_REAL_PS" "$@" ;; esac
 case "$GS_QEMU" in
-    alive) echo "${GS_QEMU_PID:-4242} /usr/bin/qemu-system-x86_64 -chardev socket,id=mon0,path=$GS_STATE/monitor,server=on,wait=off -drive file=$GS_STATE/machine/disk.img"
+    # Right-aligned and wider than any pid, as `ps -eo pid=,args=` pads it: run
+    # 49785492666 read an empty pid from the real one and counted no overlay.
+    alive) printf '%10s %s\n' "${GS_QEMU_PID:-4242}" "/usr/bin/qemu-system-x86_64 -chardev socket,id=mon0,path=$GS_STATE/monitor,server=on,wait=off -drive file=$GS_STATE/machine/disk.img"
         # More than a pipe holds, after the match: a reader that stops at its
         # first match fails the writer under pipefail, and reads as no QEMU.
         for n in $(seq 1 3000); do
