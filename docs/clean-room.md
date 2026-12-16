@@ -1565,6 +1565,22 @@ has settled yet. Each needs a fixture that exercises it, not a guess.
     four colliding names take that slot and the three after it, in the
     order set (`xattr::slot`, tests/oracle_xattr_slots.rs). Still open:
     crc64's number and inputs.
+
+    The legacy SipHash fixture (`tests/data/legacy-siphash-867.bin`, #867)
+    comes from the reference formatter 1.39.7 in a Debian
+    `6.12.118+deb13-amd64` guest. The fixture builder verified it with the
+    reference checker and a read-only kernel mount. The exported 256 MiB
+    image's SHA-256 is
+    `69fd32ecd2980ec1bdc27581883512529da96d67986ff76297c4b2303e4b03e8`.
+    The committed raw deflate stream contains only its nonzero 4 KiB runs,
+    each preceded by the offset and length as little-endian u64s. Expanding
+    these runs into a zero-filled image reproduces the original digest.
+    The reference lister calls the root's hash `siphash_old`. The root's
+    stored hash type is 2. Lookups scan those directory entries, and the
+    writer refuses to calculate their slots, naming `siphash_old` in the
+    diagnostic. The [guest test](https://github.com/antimatter-studios/rust-fs-bcachefs/actions/runs/49669657990) exercises all five CLI refusal paths.
+    Fixture provenance is recorded in the [kernel verification notes](https://github.com/antimatter-studios/diskjockey/blob/53bbc8af59ea00190ea2ac8b1f0e22b0e02ead5e/docs/constellation/cli-capability-checker.md#kernel-verification-from-2026-12-15).
+
 18. **Casefolded directories.** SETTLED for what the reader needs (see
     Inodes and dirents above). The reference mount refuses `chattr +F` and
     `set-file-option --casefold` on a directory (`probe.txt`), but the
