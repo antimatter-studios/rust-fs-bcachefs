@@ -401,5 +401,14 @@ elif [ "$status" -eq 0 ]; then
     else
         say "this run used $used_mb MB of the host's disk; its budget is $DISK_BUDGET_MB MB. It held $held_mb MB when it ended."
     fi
+else
+    # A failed test is the run's verdict and stays its status. What it used is
+    # still worth reading: a whole suite with one failing case used the disk a
+    # passing one would, and run 49762186872 (#702) ended with no number at all.
+    if [ -n "$used_mb" ]; then
+        say "this run used $used_mb MB of the host's disk; its budget is $DISK_BUDGET_MB MB. It held $held_mb MB when it ended."
+    else
+        say "this run's use of the host's disk could not be judged: $not_judged."
+    fi
 fi
 exit "$status"
