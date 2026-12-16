@@ -3874,3 +3874,27 @@ exit 12, sixteen of sixteen. Both accounting changes were clean.
 exceeds the clean section's recorded maximum. **Open question:** after an
 unclean shutdown the maximum is in the journal. No run has measured that,
 so such an image is not judged.
+
+## An lru entry under another id (#451)
+
+Seed-0 run 49668891235 still met `check_lrus...incorrect lru entry: lru
+fragmentation, expected id # time #` three times. The differential generator
+inserts its changed key without deleting the original, so `default.img` seed
+9 held bucket 346's fragmentation entry *and* a copy at `U64_MAX:346:0`. The
+reference refused the image, and this checker called it clean.
+
+The guest test `both_checkers_agree_on_an_extra_lru_entry_under_another_id`
+added that copy at the same time, under ids 0, 1, 2, 3, 0x1fff, 0x2001,
+0x4000, 0x6000, 0x8000, 0xe000 and 0xffff (an lru key's id is its inode
+field's top 16 bits and its time the low 48; fragmentation is id 8192). It
+did this beside the first fragmentation entry of `default` (bucket 345) and
+`aged` (bucket 108). Focused run 49764993579 (S3): the reference exited 9 on
+all 22 images. Under every id but 0xffff it printed "incorrect lru entry: lru
+read, expected id 0 time 0". Under 0xffff it printed "lru fragmentation,
+expected id 8192 time T", with the bucket's own entry's time. This checker
+had named only the 0x2001 copy, the one inside the fragmentation id's range.
+
+The checker now names `incorrect_lru_entry` for any lru `set` key for a
+partly filled user or btree bucket other than the bucket's fragmentation
+entry. Lru entries for buckets that are not partly filled, outside the
+fragmentation range, are not judged: no run has measured them.

@@ -1399,6 +1399,83 @@ fn both_checkers_agree_on_a_key_version_past_the_recorded_maximum() {
     );
 }
 
+/// A second lru `set` key for a partly filled bucket, at its fragmentation
+/// entry's time under another lru id, with the right entry left in place
+/// (#451, SRC-14 of #700). Seed-0 run 49668891235 met it three times: on
+/// `default.img` seed 9 an extra key at `U64_MAX:346:0` drew the reference's
+/// "incorrect lru entry: lru fragmentation, expected id 8192 time ..." and
+/// this checker called the image clean. The id is the inode field's top 16
+/// bits and the time its low 48 (8192 is `1 << 61`'s id). Every verdict pair
+/// is printed, so the run records which ids the reference judges; this
+/// checker must agree on each, and name `incorrect_lru_entry` for the bucket
+/// wherever the reference prints "incorrect lru entry".
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_agree_on_an_extra_lru_entry_under_another_id() {
+    use fs_bcachefs::btree;
+    use fs_bcachefs::write::Writer;
+
+    const LRU: u8 = 10;
+    const KEY_SET: u8 = 25;
+    const TIME: u64 = (1 << 48) - 1;
+    const IDS: &[u64] = &[
+        0, 1, 2, 3, 0x1fff, 0x2001, 0x4000, 0x6000, 0x8000, 0xe000, 0xffff,
+    ];
+    let dir = ScratchDir::new("lru-extra-id");
+    assert_seen_by_reference(&dir);
+    let mut verdicts = Vec::new();
+    let mut disagreements = Vec::new();
+    for set in ["default", "aged"] {
+        let control = dir.path().join(format!("{set}.img"));
+        common::copy_sparse(fixture(&format!("{set}.img")), &control);
+        let (status, text) = reference_on_key_field(&control);
+        assert!(
+            status == 0 && check(&FileDevice::open(&control).unwrap()).unwrap().clean(),
+            "unchanged {set}: reference exit {status}\n{text}"
+        );
+        let dev = FileDevice::open(&control).unwrap();
+        let sb = Superblock::read(&dev).unwrap();
+        let entry = btree::walk(&dev, &sb, LRU)
+            .unwrap()
+            .into_iter()
+            .find(|k| k.key_type == KEY_SET && k.pos.inode >> 48 == 0x2000)
+            .unwrap_or_else(|| panic!("{set} has no fragmentation lru entry"));
+        drop(dev);
+        let bucket = entry.pos.offset;
+        for &id in IDS {
+            let img = dir.path().join(format!("{set}-{id:x}.img"));
+            common::copy_sparse(fixture(&format!("{set}.img")), &img);
+            let mut extra = entry.clone();
+            extra.pos.inode = (id << 48) | (entry.pos.inode & TIME);
+            let mut writer = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+            writer.insert(LRU, vec![extra.clone()]).unwrap();
+            drop(writer);
+            let (status, text) = reference_on_key_field(&img);
+            let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+            let reference_names = text.contains("incorrect lru entry");
+            let ours_names = ours.problems.iter().any(|p| {
+                p.kind == "incorrect_lru_entry" && p.detail.contains(&format!(":{bucket}"))
+            });
+            let line = format!(
+                "{set} bucket {bucket}: extra entry {} (id {id:#x}) beside {}: reference exit \
+                 {status} prints incorrect lru entry {reference_names}; ours {:?}",
+                extra.pos,
+                entry.pos,
+                ours.problems.iter().map(|p| p.kind).collect::<Vec<_>>()
+            );
+            if (status != 0) == ours.clean() || reference_names != ours_names {
+                disagreements.push(format!("{line}\n{text}\n{:?}", ours.problems));
+            }
+            verdicts.push(line);
+        }
+    }
+    assert!(
+        disagreements.is_empty(),
+        "every verdict:\n{}\n\ndisagreements: {disagreements:#?}",
+        verdicts.join("\n")
+    );
+}
+
 /// A node's backpointer must describe the node, not just an allocated bucket.
 #[cfg(feature = "write")]
 #[test]
