@@ -401,18 +401,27 @@ jobs:
           done <"$RUNNER_TEMP/replay.env" >>"$GITHUB_ENV"
 
       - name: Fetch the fixtures
+        id: fetch-fixtures
         env:
           GH_TOKEN: ${{ github.token }}
-          KEPT: ${{ github.event_name == 'pull_request' || inputs.fixture_run == 'kept' }}
+          KEPT: ${{ github.event_name == 'pull_request' }}
           FIXTURE_RUN: ${{ inputs.replay && env.FIXTURE_RUN || inputs.fixture_run || '' }}
           FIXTURE_DIGEST: ${{ inputs.replay && env.FIXTURE_DIGEST || inputs.fixture_digest || '' }}
         run: |
+          if [ "$FIXTURE_RUN" = kept ]; then
+            if [ -n "$FIXTURE_DIGEST" ] && [ "${FIXTURE_DIGEST#sha256:}" != "$KEPT_TARBALL" ]; then
+              echo "requested fixture digest $FIXTURE_DIGEST does not match $KEPT_TAG (sha256:$KEPT_TARBALL)" >&2
+              exit 1
+            fi
+            export KEPT=true
+          fi
           from="$(bash scripts/fetch-nightly-fixtures.sh)"
           echo "DIFFERENTIAL_FIXTURES_FROM=$from" >> "$GITHUB_ENV"
 
       # Seed 0 unless asked otherwise; a scheduled night starts where the
       # day's number puts it, so no two nights judge the same cases.
       - name: chore fuzz:differential
+        id: judge
         env:
           DIFFERENTIAL_READ_EVIDENCE: ${{ needs.pinned-default74.result == 'success' && format('{0}/native-read-proof', runner.temp) || '' }}
           CASES: ${{ inputs.replay && env.CASES || inputs.cases || '80' }}
@@ -437,7 +446,21 @@ jobs:
       # its class is the failure this exists to report.
       - name: The pinned replay's classes were observed
         if: always() && inputs.replay
-        run: python3 scripts/differential-fuzz.py replay tmp/differential --expect "$REPLAY_FILE"
+        env:
+          FETCH_OUTCOME: ${{ steps.fetch-fixtures.outcome }}
+          JUDGE_OUTCOME: ${{ steps.judge.outcome }}
+        run: |
+          set -o pipefail
+          verdict="$(mktemp)"
+          status=0
+          python3 scripts/differential-fuzz.py replay tmp/differential --expect "$REPLAY_FILE" | tee "$verdict" || status=$?
+          {
+            printf '### Pinned replay verdict\n\nFixture fetch: %s. Differential run: %s. Verifier exit status: %s.\n\n' \
+              "${FETCH_OUTCOME:-unavailable}" "${JUDGE_OUTCOME:-unavailable}" "$status"
+            sed 's/^/    /' "$verdict"
+          } >> "$GITHUB_STEP_SUMMARY"
+          rm -f "$verdict"
+          exit "$status"
 
       # Only the replay's (or the keep input's) named cases, each judged
       # without a crash; a crash or hang never reaches tmp/differential/kept,
