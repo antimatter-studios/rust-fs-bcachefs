@@ -136,6 +136,23 @@ cp() { run_owned cp "$@"; }
 python3() { run_owned python3 "$@"; }
 timeout() { run_owned timeout "$@"; }
 
+# run_logged LOG COMMAND...: run COMMAND with its output in LOG, and when it
+# fails name it and print what it wrote. A reference tool's stderr is in that
+# file (the step redirected it there), so an abort that only wrote to the file
+# is named and printed in the job's log. The command's exit status is returned
+# unchanged; nothing a step checks changes.
+run_logged() { # LOG COMMAND...
+    local log="$1" status=0
+    shift
+    run_owned "$@" >"$log" 2>&1 || status=$?
+    if [ "$status" != 0 ]; then
+        echo "guest-build-fixtures: command failed with status $status: $*" >&2
+        echo "guest-build-fixtures: the tail of $log:" >&2
+        tail -n 60 -- "$log" >&2
+    fi
+    return "$status"
+}
+
 # Both host and chroot see this invocation's files, without binding or
 # sweeping shared paths. Published fixtures are deliberately outside it.
 mkdir -p "$out" "$ROOT/var/tmp"
@@ -253,11 +270,11 @@ for entry in "${sets[@]}"; do
     step "$name ($opts)"
     truncate -s 64M "$img"
     # shellcheck disable=SC2086
-    bcachefs-ref format -q $opts --source="${src#"$ROOT"}" "$img" > "$out/$name.format.txt" 2>&1
+    run_logged "$out/$name.format.txt" bcachefs-ref format -q $opts --source="${src#"$ROOT"}" "$img"
     manifest "$src" "$out/$name.json"
-    bcachefs-ref show-super "$img" > "$out/$name.super.txt" 2>&1
+    run_logged "$out/$name.super.txt" bcachefs-ref show-super "$img"
     for b in inodes dirents extents freespace; do
-        bcachefs-ref list -b "$b" "$img" > "$out/$name.$b.txt" 2>&1
+        run_logged "$out/$name.$b.txt" bcachefs-ref list -b "$b" "$img"
     done
     if ! bcachefs-ref fsck -n "$img" > "$out/$name.fsck.txt" 2>&1; then
         echo "the reference checker did not pass $name:" >&2
