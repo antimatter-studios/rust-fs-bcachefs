@@ -12,7 +12,9 @@
 # the guest still installs is the runtime chroot, and that is what the guest
 # used to debootstrap and then ruin with a compiler.
 
-ARG REF_VERSION=1.39.7
+# REF_VERSION has no default: scripts/oracle/build.sh passes the newest
+# upstream release (scripts/oracle/reference-version.sh, #874).
+ARG REF_VERSION
 
 # ---------------------------------------------------------------- build
 FROM debian:trixie AS build

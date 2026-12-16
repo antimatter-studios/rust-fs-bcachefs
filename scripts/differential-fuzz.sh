@@ -39,7 +39,8 @@ FIRST_SEED="${2:-0}"
 # The reference tools' version: the same as scripts/vm-setup.sh's and
 # scripts/kernel-oracle.sh's (tests/scripts/differential-fuzz-classifies.sh
 # holds the three together).
-REF_VERSION="$(cat "$REPO/scripts/oracle/bcachefs.pin")"
+# The newest upstream release, never a pin (#874).
+REF_VERSION="$(bash "$REPO/scripts/oracle/reference-version.sh")"
 JOBS="${DIFFERENTIAL_JOBS:-1}"
 fixtures="${BCACHEFS_FIXTURES:-$here/.vm-share/fixtures}"
 out="$here/tmp/differential"

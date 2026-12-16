@@ -33,9 +33,18 @@ export DEBIAN_FRONTEND=noninteractive
 # THE REPOSITORY'S OWN PATH IN THE GUEST, where the harness mounts this
 # checkout. The pin is read from it, so there is one declaration of it.
 REPO=/repo
-# The pinned release of the reference tools. Bump deliberately: the
-# fixtures record which version made them.
-REF_VERSION="$(cat "$REPO/scripts/oracle/bcachefs.pin")"
+# The reference tools follow upstream's newest release, never a pin (#874).
+# The host resolved it when it built the oracle tar (scripts/oracle/build.sh)
+# and recorded it beside the tar; read that, so the guest unpacks the very
+# build the host made. Without it, resolve it the same way.
+if [ -n "${FLTH_ORACLE_TAR:-}" ] && [ -f "$(dirname "$FLTH_ORACLE_TAR")/reference-version" ]; then
+    REF_VERSION="$(cat "$(dirname "$FLTH_ORACLE_TAR")/reference-version")"
+elif [ -f "$REPO/.oracle/reference-version" ]; then
+    REF_VERSION="$(cat "$REPO/.oracle/reference-version")"
+else
+    REF_VERSION="$(bash "$REPO/scripts/oracle/reference-version.sh")"
+fi
+echo "vm-setup: reference bcachefs-tools $REF_VERSION"
 # What the build marker records: the version and the build options.
 REF_BUILD="$REF_VERSION fuse"
 ROOT=/srv/ref-trixie

@@ -21,10 +21,11 @@ ctr="rust-fs-bcachefs-snapshot-tree-subvolume-$$"
 cleanup() { docker rm -f "$ctr" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 docker run -d --security-opt seccomp=unconfined --name "$ctr" --memory 2g -v "$out:/work" debian:trixie sleep infinity >/dev/null
-# The shared install takes the pinned package from the pool by digest (#825).
-bash scripts/differential-reference-install.sh "$ctr" 1.39.7 "$out/reference-install.log"
+# The newest upstream reference, checked against the release index (#874).
+ref_version="$(bash scripts/oracle/reference-version.sh)"
+bash scripts/differential-reference-install.sh "$ctr" "$ref_version" "$out/reference-install.log"
 python3 scripts/differential-fuzz.py judge "$out" "$fixtures" --container "$ctr" \
-    --jobs 1 --timeout 60 --version 1.39.7 --keep kernel-control --keep kernel-1659511
+    --jobs 1 --timeout 60 --version "$ref_version" --keep kernel-control --keep kernel-1659511
 
 python3 - "$out" <<'PY'
 import importlib.util
