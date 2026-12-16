@@ -2499,7 +2499,9 @@ fn both_checkers_reject_a_compression_counter_out_of_step() {
     );
     let dir = ScratchDir::new("check-compression-accounting");
     assert_seen_by_reference(&dir);
-    let src = fixture("lz4.img");
+    // The guest reference can read the scratch root from its chroot.
+    let src = dir.join("clean.img");
+    common::copy_sparse(fixture("lz4.img"), &src);
     let (bad, text) = reference_finds_a_problem(&src);
     assert!(!bad, "the unchanged fixture must be clean:\n{text}");
     assert!(check(&FileDevice::open(&src).unwrap()).unwrap().clean());
