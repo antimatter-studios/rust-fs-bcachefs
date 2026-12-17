@@ -53,7 +53,12 @@ require(len(cases) == 648, "expected 648 executed cases, including eight control
 require({(c["fixture"], c["seed"]) for c in cases} == expected, "the replay's fixtures or seeds changed")
 normal = differential.controls(out, cases)
 needle = "snapshot tree points to subvolume that does not point to snapshot in this tree"
-claim = "snapshot 4294967295 is claimed by subvolume 1, which it backrefs, and also by 2"
+# The reference's own 1.40.2 verdict on kernel-1659511 (#895): the same
+# duplicate claim is reported in check_snapshots as the subvolume pointing at
+# the snapshot the other subvolume backrefs, with both error classes, and the
+# checker exits 5.
+claim = "subvolume points to snapshot 4294967295, which doesn't point back - this one does, repointing it"
+errors = ("snapshot_subvol_backref_wrong", "snapshot_tree_to_wrong_subvol")
 observed = False
 crashes = 0
 for case in cases:
@@ -77,7 +82,9 @@ for case in cases:
         require(matches, "the reference did not report the snapshot-tree corruption")
         require(any(claim in line for line in ref["lines"]),
                 "the reference did not report the duplicate snapshot claim")
-        require(ref["status"] == 1, "the reference did not reject the mutation")
+        require(all(any(kind in line for line in ref["lines"]) for kind in errors),
+                "the reference did not report both corrupted snapshot-tree error classes")
+        require(ref["status"] == 5, "the reference did not reject the mutation")
         observed = True
 require(observed, "the exact non-crashing reference rejection was not observed")
 message = f"snapshot-tree-subvolume: 648 cases, eight clean controls; #265 resolved; {crashes} reference crashes (counts only)"
