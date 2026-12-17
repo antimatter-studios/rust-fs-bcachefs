@@ -923,6 +923,56 @@ fn cli_stat_reports_what_the_reference_mount_reports() {
     });
 }
 
+/// The reference mount distinguishes two names with the same lossy display.
+#[test]
+fn shared_file_api_keeps_distinct_opaque_names_from_the_reference_mount() {
+    use fs_bcachefs::volume::Volume;
+    use fs_core::layers::file::FileAPI;
+    use fs_core::layers::volume::OpenVolume;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let img = scratch("kernel.img", "opaque-names");
+    let cases: [(&[u8], &[u8]); 2] = [
+        (b"opaque-\xfe", b"first file"),
+        (b"opaque-\xff", b"second file"),
+    ];
+    let mut writer = Writer::open(FileDevice::open_rw(&*img).unwrap()).unwrap();
+    for (name, data) in cases {
+        writer.create_file(4096, name, data, 0o644).unwrap();
+    }
+    drop(writer);
+
+    let reference = with_reference_mount(&img, |mount| {
+        let listing = std::fs::read_dir(mount)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<Vec<_>>();
+        cases.map(|(name, expected)| {
+            let name = OsStr::from_bytes(name);
+            let name = listing.iter().find(|entry| *entry == name).unwrap();
+            let bytes = std::fs::read(mount.join(name)).unwrap();
+            assert_eq!(bytes, expected);
+            (name.as_bytes().to_vec(), bytes)
+        })
+    });
+
+    let volume = Volume::open(FileDevice::open(&*img).unwrap()).unwrap();
+    let listing = FileAPI::read_dir(&volume, &FileAPI::root(&volume).unwrap()).unwrap();
+    for (name, bytes) in reference {
+        let entry = listing.iter().find(|entry| entry.bytes == name).unwrap();
+        assert!(entry.lossy);
+        assert_eq!(entry.name, String::from_utf8_lossy(&name));
+
+        let mut got = vec![0; bytes.len()];
+        assert_eq!(
+            FileAPI::read_at(&volume, &entry.node, 0, &mut got).unwrap(),
+            bytes.len()
+        );
+        assert_eq!(got, bytes);
+    }
+}
+
 /// Recursive CLI output is judged by FUSE's find and the reference lister.
 #[cfg(feature = "cli")]
 #[test]

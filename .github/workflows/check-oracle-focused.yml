@@ -1,8 +1,8 @@
 name: check oracle focused
 
 # One named tests/check_oracle.rs test against the reference checker, in the
-# harness guest (#700, CHK-05). No CI job runs the whole guest suite, and the
-# reference checker exists only in there. This does not replace any full gate.
+# harness guest (#700, CHK-05), or the complete guest tier on explicit dispatch.
+# The standard CI pipeline uses guest smoke for its in-guest check.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       test:
-        description: The tests/check_oracle.rs test to run
+        description: A tests/check_oracle.rs test name, or full-guest-suite
         default: both_checkers_agree_on_a_need_discard_key_gone_or_changed_type
 
 permissions:
@@ -33,6 +33,7 @@ env:
   FLTH_RESOURCE_PROFILE: low
   KEPT_TAG: differential-fixtures-1
   KEPT_TARBALL: 6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7
+  FULL_GUEST_SUITE: ${{ github.event_name == 'workflow_dispatch' && inputs.test == 'full-guest-suite' }}
   CHECK_ORACLE_TEST: ${{ inputs.test || 'both_checkers_agree_on_a_need_discard_key_gone_or_changed_type' }}
 
 jobs:
@@ -69,7 +70,8 @@ jobs:
           if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
             bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
           fi
-      - name: Fetch the kept fixtures
+      - name: Fetch the focused kept fixtures
+        if: env.FULL_GUEST_SUITE != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -93,6 +95,7 @@ jobs:
       - name: Build the reference tools
         run: scripts/oracle/build.sh
       - name: The named check_oracle test, both checkers' verdicts printed
+        if: env.FULL_GUEST_SUITE != 'true'
         run: |
           set -euo pipefail
           vm=../fs-linux-test-harness/scripts/vm.sh
@@ -100,9 +103,46 @@ jobs:
           bash ../rust-fs-core/scripts/stage-siblings.sh "$share" rust-fs-core -- \
             "$vm" guest-test check-oracle-focused "$CHECK_ORACLE_TEST"
       - name: Keep the focused log
-        if: always()
+        if: always() && env.FULL_GUEST_SUITE != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: check-oracle-focused
           path: .vm-share/logs/check-oracle-focused.log
           if-no-files-found: error
+
+      - name: Select fixtures for the dispatched tree
+        if: env.FULL_GUEST_SUITE == 'true'
+        id: fixture-source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/kept-fixtures.sh select >> "$GITHUB_OUTPUT"
+      - name: Unpack verified fixtures matching the dispatched tree
+        if: env.FULL_GUEST_SUITE == 'true' && steps.fixture-source.outputs.kept == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.fixture-source.outputs.tag }}
+          SHA256: ${{ steps.fixture-source.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          bash scripts/kept-fixtures.sh fetch "$TAG" "$SHA256" "$RUNNER_TEMP/fixtures"
+          mkdir -p .vm-share
+          tar -xzf "$RUNNER_TEMP/fixtures/fixtures.tar.gz" -C .vm-share
+      - name: Build fixtures for a new key
+        if: env.FULL_GUEST_SUITE == 'true' && steps.fixture-source.outputs.kept == 'false'
+        run: chore fixtures
+      - name: Run the complete guest tier
+        if: env.FULL_GUEST_SUITE == 'true'
+        run: chore test:vm
+      - name: List every guest test's outcome
+        if: ${{ !cancelled() && env.FULL_GUEST_SUITE == 'true' }}
+        run: python3 scripts/test-outcomes.py list tmp/logs/vm.log tmp/logs/vm-outcomes.tsv
+      - name: Keep the full-depth guest test outcomes
+        if: ${{ !cancelled() && env.FULL_GUEST_SUITE == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-guest-suite-outcomes
+          path: tmp/logs/vm-outcomes.tsv
+          if-no-files-found: error
+      - name: Stop the full-suite guest
+        if: always() && env.FULL_GUEST_SUITE == 'true'
+        run: chore vm:down
