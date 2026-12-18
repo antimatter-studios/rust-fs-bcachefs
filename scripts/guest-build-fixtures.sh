@@ -692,26 +692,73 @@ cp --sparse=always "$ROOT$img" "$out/poison.img"
 # files are written through the mount and while the checker replays the
 # journal, so the work is never done. A build whose image still holds no key
 # in either btree fails here, by name.
+#
+# The daemon is killed, so only what reached the image survives. A sync before
+# the kill did not make the writes durable: every kept image lost /file3, and
+# /file2's last block survived in some builds and not others (#872, #858). So
+# each file and the directory are fsynced through the mount, and after the
+# replay a read-only reference mount must show all four files, whole, or the
+# build fails naming the file.
 step "reconcile (background compression, written with reconcile off)"
+reconcile_staged="$(cat <<'PY'
+import os, sys
+names = ["file%d" % i for i in range(4)]
+data = b"".join(b"%08d a line that waits to be compressed\n" % j for j in range(4000))
+mode, m = sys.argv[1], sys.argv[2]
+if mode == "write":
+    for n in names:
+        with open(os.path.join(m, n), "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+    d = os.open(m, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(d)
+    finally:
+        os.close(d)
+else:
+    bad = []
+    for n in names:
+        p = os.path.join(m, n)
+        if not os.path.isfile(p):
+            bad.append("/%s: missing" % n)
+            continue
+        with open(p, "rb") as f:
+            got = f.read()
+        if len(got) != len(data):
+            bad.append("/%s: %d bytes, staged %d" % (n, len(got), len(data)))
+        elif got != data:
+            at = next(i for i in range(len(data)) if got[i] != data[i])
+            bad.append("/%s: differs from the staged bytes at offset %d" % (n, at))
+    for n in sorted(os.listdir(m)):
+        if n not in names and n != "lost+found":
+            bad.append("/%s: not staged" % n)
+    for b in bad:
+        print(b, file=sys.stderr)
+    sys.exit(1 if bad else 0)
+PY
+)"
 img="$age_dir/reconcile.img"
 rm -f "$ROOT$img"
 truncate -s 64M "$ROOT$img"
 bcachefs-ref format -q --background_compression=lz4 "$img" >"$out/reconcile.format.txt" 2>&1
 fuse_mount "$img" rw,noatime,reconcile_enabled=0 "$work/fuse-reconcile.log"
-python3 - "$ROOT$mnt" <<'PY'
-import os, sys
-m = sys.argv[1]
-for i in range(4):
-    with open(os.path.join(m, "file%d" % i), "wb") as f:
-        f.write(b"".join(b"%08d a line that waits to be compressed\n" % j for j in range(4000)))
-PY
-sync
+python3 - write "$ROOT$mnt" <<<"$reconcile_staged"
 fuse_kill
 bcachefs-ref fsck -y -o reconcile_enabled=0 "$img" >"$out/reconcile.replay.txt" 2>&1 || {
     echo "the reference checker could not replay reconcile:" >&2
     tail -n 30 "$out/reconcile.replay.txt" >&2
     exit 1
 }
+fuse_mount "$img" ro,noatime,reconcile_enabled=0 "$work/fuse-reconcile-read.log"
+staged=0
+python3 - verify "$ROOT$mnt" <<<"$reconcile_staged" 2>"$work/reconcile.staged.txt" || staged=$?
+fuse_unmount
+if [ "$staged" -ne 0 ]; then
+    echo "reconcile: the reference mount does not hold the four staged files after the replay:" >&2
+    cat "$work/reconcile.staged.txt" >&2
+    exit 1
+fi
 for b in extents reconcile_work reconcile_work_phys; do
     bcachefs-ref list -b "$b" "$img" >"$out/reconcile.$b.txt" 2>&1
 done
