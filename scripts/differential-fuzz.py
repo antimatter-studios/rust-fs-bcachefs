@@ -70,6 +70,7 @@ NORMAL = [
         r"^Using encoding defined by superblock: \S+$",
         r"^starting version \S+ \(\d+\.\d+\)$",
         r"^\s*with options: \S*$",
+        r"^\s*Doing compatible version upgrade from \S+ \(\d+\.\d+\) to \S+ \(\d+\.\d+\)$",
         r"^recovering from clean shutdown, journal seq \d+$",
         r"^Journal keys: \d+ read, \d+ after sorting and compacting$",
         r"^going read-write$",

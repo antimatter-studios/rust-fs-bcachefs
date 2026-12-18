@@ -333,9 +333,17 @@ spec = importlib.util.spec_from_file_location("differential", sys.argv[1])
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
 bad = 0
-for line in ("check_allocations...Running userspace offline fsck",):
+for line in (
+    "check_allocations...Running userspace offline fsck",
+):
     if d.findings(line):
         print(f"a pass's progress broken by the reference's header is a finding: {line!r}")
+        bad += 1
+for line in (
+    "  Doing compatible version upgrade from per_dev_fragmentation_lru (1.39) to inline_data_csum (1.40)",
+):
+    if d.findings(line):
+        print(f"a clean image's compatible version upgrade is a finding: {line!r}")
         bad += 1
 for line in (
     "check_btree_backpointers...backpointer for nonexistent alloc key: 0:4398046511103:0",
