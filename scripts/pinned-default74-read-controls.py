@@ -132,6 +132,11 @@ def main():
             "default-206 0x1, default-control 0x25134e43",
         ),
         (
+            "wrong reference version",
+            "reference bcachefs-tools 1.39.7: 1.39.7",
+            "reference bcachefs-tools 1.39.8: 1.39.8",
+        ),
+        (
             "wrong fixture pin",
             "6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7",
             "0" * 64,
@@ -153,7 +158,14 @@ def main():
             for relative, value in edits.items():
                 (case / relative).write_text(value)
             returncode, stdout = bounded_run(
-                ["bash", str(grader), "--grade-read-evidence", str(case), "2147483653"],
+                [
+                    "bash",
+                    str(grader),
+                    "--grade-read-evidence",
+                    str(case),
+                    "2147483653",
+                    "1.39.7",
+                ],
                 20,
             )
             if (returncode == 0) != accepted:

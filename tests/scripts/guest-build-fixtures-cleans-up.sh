@@ -71,7 +71,9 @@ elif name == 'bcachefs-ref':
             if a.startswith('--source='):
                 src = image(a.split('=', 1)[1])
                 assert src.is_dir(), 'formatter source is not visible inside chroot'
-        if mode == 'format-fail': sys.exit(31)
+        if mode == 'format-fail':
+            print('the stand-in reference formatter aborted', file=sys.stderr)
+            sys.exit(31)
         if mode == 'format-descendant-hold':
             # A child of the tool that ignores TERM and is not the supervisor's
             # to name: only the tool's session's process group can reach it.
@@ -402,6 +404,11 @@ with tempfile.TemporaryDirectory(prefix='guest-fixture-cleanup-test.') as tmp:
             if not wanted(mode): continue
             proc, case = start(mode, mode)
             finish(proc, case, status)
+            if mode == 'format-fail':
+                log = (case / 'log').read_text()
+                assert 'guest-build-fixtures: command failed with status 31: bcachefs-ref format' in log, log
+                assert 'the stand-in reference formatter aborted' in log, log
+                assert 'the tail of ' in log and 'format.txt' in log, log
         for mode, native_status in [('mount-refuse', 42), ('mount-dead', 43)]:
             if not wanted(mode): continue
             proc, case = start(mode, mode)

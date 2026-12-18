@@ -25,8 +25,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 attempt=1
 while :; do
     echo "== attempt $attempt of $attempts" >>"$log"
-    # The pinned package comes from the repository's pool by digest: its
-    # index names only the newest release (#825).
+    # The package comes from the path the release index names, checked
+    # against the SHA-256 that index records (#874).
     { cat "$here/oracle/install-reference-debs.sh"; echo 'bcachefs version'; } |
         docker exec -i "$ctr" bash -s -- "$version" bcachefs-tools >>"$log" 2>&1
     status=$?

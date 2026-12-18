@@ -11,9 +11,14 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
-PIN="$(cat "$REPO/scripts/oracle/bcachefs.pin")"
+# The newest upstream release, never a pin (#874). The guest reads back the
+# version recorded beside the tar, so host and guest never disagree.
+PIN="$(bash "$REPO/scripts/oracle/reference-version.sh")"
 OUT="${FLTH_ORACLE_DIR:-$REPO/.oracle}"
 TAR="$OUT/bcachefs-$PIN.tar"
+mkdir -p "$OUT"
+printf '%s\n' "$PIN" >"$OUT/reference-version"
+echo "oracle: reference bcachefs-tools $PIN"
 
 if [ -f "$TAR" ] && [ "${1:-}" != --force ]; then
     echo "oracle: $TAR is already built (--force rebuilds it)"

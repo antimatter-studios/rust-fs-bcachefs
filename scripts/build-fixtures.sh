@@ -7,6 +7,16 @@
 # that guest after the session, before the separate kernel oracle starts.
 set -euo pipefail
 
+# A failing command names itself, so a guest step that aborts (exit 134) says
+# which host command saw it fail. Nothing here changes a command or its status.
+report_failure() {
+    local status=$?
+    trap - ERR
+    echo "build-fixtures: command failed with status $status: $BASH_COMMAND" >&2
+    exit "$status"
+}
+trap report_failure ERR
+
 export FLTH_ENGINE="${FLTH_ENGINE:-qemu}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 harness="$here/../fs-linux-test-harness"
