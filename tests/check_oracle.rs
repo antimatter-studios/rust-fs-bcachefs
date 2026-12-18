@@ -1483,10 +1483,12 @@ fn both_checkers_agree_on_an_extent_under_an_i_size_near_the_top() {
 /// bucket of each data type `default`, `kernel` and `aged` hold: nightly
 /// 49685366845 met it on a need_discard bucket of `kernel.img` (0:90:0),
 /// where the reference printed `alloc_key_data_type_bad` and this checker
-/// called the image clean. Each verdict pair is printed, so the run records
-/// which data types the reference refuses a stripe refcount on. Wherever the
-/// reference refuses one this checker must too, naming the same error, and
-/// wherever it accepts one this checker must also.
+/// called the image clean. `aged` holds a free bucket (0:101:0, #901), so
+/// every data type is covered, free included. Each verdict pair is printed,
+/// so the run records which data types the reference refuses a stripe
+/// refcount on. Wherever the reference refuses one this checker must too,
+/// naming the same error, and wherever it accepts one this checker must
+/// also.
 #[cfg(feature = "write")]
 #[test]
 fn both_checkers_agree_on_a_stripe_refcount_for_each_data_type() {
@@ -1515,7 +1517,7 @@ fn both_checkers_agree_on_a_stripe_refcount_for_each_data_type() {
             .iter()
             .any(|p| p.what.contains(&format!(" {name} ")))
     };
-    for &(_, name) in &stripe_refcount::DATA_TYPES[1..] {
+    for &(_, name) in stripe_refcount::DATA_TYPES {
         assert!(
             covered(name),
             "no fixture has an alloc_v4 key of data type {name}"

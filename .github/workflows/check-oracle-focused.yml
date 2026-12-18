@@ -31,8 +31,6 @@ env:
   # self-hosted runners to select `low`.
   FLTH_ENGINE: qemu
   FLTH_RESOURCE_PROFILE: low
-  KEPT_TAG: differential-fixtures-1
-  KEPT_TARBALL: 6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7
   CHECK_ORACLE_TEST: ${{ inputs.test || 'both_checkers_agree_on_a_need_discard_key_gone_or_changed_type' }}
 
 jobs:
@@ -69,12 +67,23 @@ jobs:
           if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
             bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
           fi
+      - name: Select this tree's kept fixtures
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/kept-fixtures.sh select >> "$GITHUB_OUTPUT"
       - name: Fetch the kept fixtures
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.source.outputs.tag }}
+          SHA256: ${{ steps.source.outputs.sha256 }}
         run: |
           set -euo pipefail
-          bash scripts/kept-fixtures.sh fetch "$KEPT_TAG" "$KEPT_TARBALL" "$RUNNER_TEMP/fixtures"
+          [ "${{ steps.source.outputs.kept }}" = true ] || {
+            echo "no kept fixtures exist for this tree's fixture key; fixtures-fresh.yml keeps one" >&2
+            exit 1
+          }
+          bash scripts/kept-fixtures.sh fetch "$TAG" "$SHA256" "$RUNNER_TEMP/fixtures"
           mkdir -p .vm-share
           tar -xzf "$RUNNER_TEMP/fixtures/fixtures.tar.gz" -C .vm-share
           ls -l .vm-share/fixtures/default.img .vm-share/fixtures/aged.img

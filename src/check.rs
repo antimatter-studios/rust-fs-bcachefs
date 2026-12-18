@@ -151,8 +151,8 @@ const ALLOC_STRIPE_SECTORS: usize = 56;
 const ALLOC_STRIPE_REFCOUNT: usize = 40;
 const DATA_STRIPE: u8 = 7;
 /// The data types the reference was seen to refuse a stripe refcount on:
-/// sb, journal, btree, user and need_discard (#880).
-const STRIPE_REFCOUNT_REFUSED_ON: [u8; 5] = [1, 2, 3, 4, 9];
+/// sb, journal, btree, user and need_discard (#880), and free (#901).
+const STRIPE_REFCOUNT_REFUSED_ON: [u8; 6] = [0, 1, 2, 3, 4, 9];
 const DATA_SUPERBLOCK: u8 = 1;
 const DATA_JOURNAL: u8 = 2;
 const DATA_BTREE: u8 = 3;
@@ -3377,7 +3377,7 @@ fn check_alloc_v4_value(name: &str, k: &Bkey, r: &mut Report) {
     // A stripe refcount is only for a stripe's bucket (#880): with any
     // other data type the reference refuses the key as
     // `alloc_key_data_type_bad`, "invalid data type (got D should be 7)",
-    // observed for D = 1, 2, 3, 4 and 9 (docs/clean-room.md, "A stripe
+    // observed for D = 0, 1, 2, 3, 4 and 9 (docs/clean-room.md, "A stripe
     // refcount names a stripe bucket"). Other data types are not judged:
     // no run has measured them.
     if let (Some(&data_type), Some(refcount)) = (
@@ -6169,7 +6169,9 @@ mod tests {
     #[test]
     fn a_stripe_refcount_off_a_stripe_bucket_is_named() {
         for (data_type, refcount, refused) in [
-            (1u8, 1u32, true),
+            (0u8, 1u32, true),
+            (0, 0, false),
+            (1, 1, true),
             (2, 1, true),
             (3, 1, true),
             (4, 1, true),

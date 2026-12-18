@@ -3831,16 +3831,22 @@ Nightly run 49685366845 changed one word of `kernel.img`'s alloc key at
 The guest test `both_checkers_agree_on_a_stripe_refcount_for_each_data_type`
 changed only value bytes 40..44 (word 5's low half, the stripe refcount the
 lister names) to 1. It did this on the first alloc_v4 key of each data type
-in `default`, `kernel` and `aged`; no fixture holds a key of data type 0.
-The unchanged copies are clean to both checkers. Focused run 49764380864
+in `default`, `kernel` and `aged`. The unchanged copies are clean to both
+checkers. Focused run 49764380864
 (S3): all fifteen changed keys were refused with exit 9 and
 `alloc_key_data_type_bad`, each printing "invalid data type (got D should be
 7)" for D = 1 (sb), 2 (journal), 3 (btree), 4 (user) and 9 (need_discard).
 
+A later fixture set gave `aged` a free bucket (data type 0). The whole
+guest run 49939799208 (#901) set its stripe refcount (`0:101:0`) to 1, and
+the reference refused it with exit 9 and `alloc_key_data_type_bad`, printing
+"invalid data type (got 0 should be 7)"; this checker reported nothing.
+
 The checker therefore names `alloc_key_data_type_bad` for a nonzero stripe
-refcount on those five data types. **Open question:** the reference's own
-words name 7 as the required type, but no run has set a refcount on a key of
-any other data type, or a zero refcount on a type-7 key. Neither is judged.
+refcount on those six data types: 0 (free), 1, 2, 3, 4 and 9. **Open
+question:** the reference's own words name 7 as the required type, but no
+run has set a refcount on a key of any other data type, or a zero refcount
+on a type-7 key. Neither is judged.
 
 ## A key version past the recorded maximum (#624)
 
