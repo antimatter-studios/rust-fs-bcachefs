@@ -518,11 +518,24 @@ jobs:
           du -sh .vm-share/fixtures
           tar --sparse -czf "$RUNNER_TEMP/fixtures.tar.gz" -C .vm-share fixtures
           ls -lh "$RUNNER_TEMP/fixtures.tar.gz"
+      # A transfer that truncates the artifact is refused by this digest rather
+      # than surfacing as tar's unexpected EOF (#898).
+      - name: Record the fixtures digest
+        run: |
+          set -euo pipefail
+          tarball="$RUNNER_TEMP/fixtures.tar.gz"
+          if command -v sha256sum >/dev/null 2>&1; then
+            digest="$(sha256sum "$tarball" | cut -d' ' -f1)"
+          else
+            digest="$(shasum -a 256 "$tarball" | cut -d' ' -f1)"
+          fi
+          printf '%s  fixtures.tar.gz\n' "$digest" > "$RUNNER_TEMP/fixtures.tar.gz.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: fixtures
           path: |
             ${{ runner.temp }}/fixtures.tar.gz
+            ${{ runner.temp }}/fixtures.tar.gz.sha256
             ${{ runner.temp }}/fixture-harness-sha
           if-no-files-found: error
           retention-days: 7
@@ -621,8 +634,7 @@ jobs:
       - name: Unpack the fixtures
         run: |
           set -euo pipefail
-          mkdir -p .vm-share
-          tar -xzf "$RUNNER_TEMP/fixtures.tar.gz" -C .vm-share
+          bash scripts/unpack-fixtures.sh
           ls -l .vm-share/fixtures
       - name: chore test:oracle
         run: chore test:oracle
@@ -725,8 +737,7 @@ jobs:
       - name: Unpack the fixtures
         run: |
           set -euo pipefail
-          mkdir -p .vm-share
-          tar -xzf "$RUNNER_TEMP/fixtures.tar.gz" -C .vm-share
+          bash scripts/unpack-fixtures.sh
           ls -1 .vm-share/fixtures | wc -l | xargs echo "fixture files:"
       # The licence gate (scripts/licenses.sh) needs cargo-deny; a prebuilt
       # binary, not a 5-minute `cargo install`.
@@ -913,8 +924,7 @@ jobs:
       - name: Unpack the fixtures
         run: |
           set -euo pipefail
-          mkdir -p .vm-share
-          tar -xzf "$RUNNER_TEMP/fixtures.tar.gz" -C .vm-share
+          bash scripts/unpack-fixtures.sh
           ls -1 .vm-share/fixtures | wc -l | xargs echo "fixture files:"
       - name: chore cli:install
         run: chore cli:install
@@ -1081,8 +1091,7 @@ jobs:
       - name: Unpack the fixtures
         run: |
           set -euo pipefail
-          mkdir -p .vm-share
-          tar -xzf "$RUNNER_TEMP/fixtures.tar.gz" -C .vm-share
+          bash scripts/unpack-fixtures.sh
       - name: chore coverage
         id: tier
         run: chore coverage
