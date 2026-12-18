@@ -51,13 +51,14 @@ fi
 # point deliberately shares the live job's grader; it does not run a tool,
 # mount a filesystem or manufacture an independent reference observation.
 grade_read_evidence() (
-    python3 -I - "$1" "$2" <<'PYGRADE' | tee -a "$1/evidence.txt"
+    python3 -I - "$1" "$2" "${3:-}" <<'PYGRADE' | tee -a "$1/evidence.txt"
 from pathlib import Path
 import re
 import sys
 
 out = Path(sys.argv[1])
 inode = sys.argv[2]
+reference = sys.argv[3]
 
 def require(condition, reason):
     if not condition:
@@ -69,10 +70,11 @@ def read(relative):
     return path.read_text()
 
 require(inode == "2147483653", "the observed extent belongs to inode 2147483653")
+require(bool(reference), "the strict native read proof names no reference version")
 evidence = read("evidence.txt").splitlines()
 for expected in [
     "fixtures sha256:6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7",
-    "reference bcachefs-tools 1.39.7: 1.39.7",
+    f"reference bcachefs-tools {reference}: {reference}",
     "default.img sha256:8491aab7096a1986c6d69e5809a279aece9892875aeac394e716bc08f81ba83e",
     "default-206 mutation.patch sha256:d36889e4a694b6299c55b729b8a2a2b340179e16007f40b5f625016fc97da0eb",
     "default-control reference fsck -n status 0 (expected 0)",
@@ -104,8 +106,8 @@ PYGRADE
 )
 
 if [ "${1:-}" = --grade-read-evidence ]; then
-    [ "$#" = 3 ] || fail "--grade-read-evidence needs an evidence directory and inode"
-    grade_read_evidence "$2" "$3"
+    [ "$#" = 4 ] || fail "--grade-read-evidence needs an evidence directory, inode and reference version"
+    grade_read_evidence "$2" "$3" "$4"
     exit "$?"
 fi
 
@@ -338,7 +340,9 @@ for cid in default-control default-206; do
     s=$?
     [ "$s" = 0 ] || fail "the reference read operation failed before grading (status $s)"
 done
-grade_read_evidence "$out" "$inum" || fail "the strict native read proof failed"
+grade_read_evidence "$out" "$inum" "$REF_VERSION" || fail "the strict native read proof failed"
 python3 -I scripts/differential-fuzz.py export-read-proof "$out" \
-    "$out/scratch/default-control.img" "$out/scratch/default-206.img" || fail "the native read manifest was not exported"
-python3 scripts/differential-read-classification-controls.py "$out" || fail "the bound-read classification controls failed"
+    "$out/scratch/default-control.img" "$out/scratch/default-206.img" \
+    --version "$REF_VERSION" || fail "the native read manifest was not exported"
+python3 scripts/differential-read-classification-controls.py "$out" "$REF_VERSION" ||
+    fail "the bound-read classification controls failed"
