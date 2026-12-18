@@ -8,9 +8,12 @@
 # on its own -- one with no needs:, or one whose condition overrides the
 # implicit success() so a skipped dependency does not stop it -- must be false
 # for a draft. The guard is true on every other event, so push, merge_group
-# and workflow_dispatch runs, and the ci-ok they report, are unchanged. A
-# workflow that runs only when a pull request closes takes no runner while it
-# is a draft, so it is left alone.
+# and workflow_dispatch runs, and the ci-ok they report, are unchanged. The
+# one exception is ci.yml's ci-ok required verdict: a skipped required check
+# reads as satisfied, so ci-ok must run on a draft without taking the gate's
+# runner and fail there, so no head without a non-skipped success can read
+# CLEAN (#896). A workflow that runs only when a pull request closes takes no
+# runner while it is a draft, so it is left alone.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 python3 - "$ROOT" <<'PY'
@@ -45,6 +48,12 @@ for path in sorted((Path(sys.argv[1]) / ".github/workflows").glob("*.y*ml")):
         needs = job.get("needs") or []
         condition = str(job.get("if", "")).strip()
         compact = "".join(condition.split())
+        if path.name == "ci.yml" and name == "ci-ok":
+            if condition != "always()":
+                failures.append(
+                    "ci.yml: jobs.ci-ok must run on a draft and fail, without the draft guard"
+                )
+            continue
         if (not needs or any(f in compact for f in OVERRIDES)) \
                 and condition != READY_PR and not condition.startswith(f"({READY_PR}) && "):
             failures.append(f"{path.name}: jobs.{name} needs a draft guard")

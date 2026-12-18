@@ -31,9 +31,13 @@ def with_gates(names):
 ALL = with_gates(BASE)
 
 
-def verdict(needs, event, reproducer, code, title=""):
+def verdict(needs, event, reproducer, code, title="", draft=""):
     if set(needs) != ALL:
         return ["dependency set differs from the declared CI contract"]
+    if event == "pull_request" and draft == "true":
+        return ["a draft pull request runs no pipeline; ci-ok fails until it is ready"]
+    if event == "pull_request" and draft not in {"", "false"}:
+        return ["the pull request's draft flag must be true or false"]
     if event == "workflow_dispatch" and reproducer != "full":
         selected = {
             "write-study-lifecycle": "guest-write-study",
@@ -107,6 +111,13 @@ def check_contract():
     ]:
         if not verdict(needs, event, reproducer, code):
             raise AssertionError((event, reproducer, code, "invalid mode accepted"))
+    skipped = {name: {"result": "skipped"} for name in ALL}
+    if not verdict(skipped, "pull_request", "", "", draft="true"):
+        raise AssertionError("a draft pull request was accepted")
+    if not verdict({name: {"result": "success" if name in with_gates(QUICK | FULL) else "skipped"} for name in ALL}, "pull_request", "", "true", draft="unknown"):
+        raise AssertionError("an unknown draft flag was accepted")
+    if verdict({name: {"result": "success" if name in with_gates(QUICK | FULL) else "skipped"} for name in ALL}, "pull_request", "", "true", draft="false"):
+        raise AssertionError("a ready pull request was refused")
     print(f"ci-verdict: 8 valid paths and {checked} altered-result controls passed")
 
 
@@ -125,6 +136,7 @@ def main():
         os.environ["REPRODUCER"],
         os.environ["CODE"],
         os.environ["TITLE"],
+        os.environ.get("DRAFT", ""),
     )
     for error in errors:
         print(f"::error::{error}")

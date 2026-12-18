@@ -46,9 +46,14 @@ on:
 # after the title loses "red:", cannot cancel it either. Keyed by the commit
 # because GitHub keeps one pending run per group even with cancelling off: a
 # second push sharing the group would replace the red run while it waits.
-# tests/scripts/test-red-runs-uncancelled.sh fails if that stops being so.
+# A ready_for_review run gets a group of its own too: a push and a promotion
+# in the same second share the pull request's group, and the surviving run
+# carried the draft push's payload, skipping every job (#896). Its own group
+# keeps the promoted run's payload, so its full verdict runs.
+# tests/scripts/test-red-runs-uncancelled.sh and tests/scripts/ci-depth.sh
+# fail if that stops being so.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}${{ startsWith(github.event.pull_request.title, 'red:') && format('-red-{0}', github.event.pull_request.head.sha) || '' }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}${{ startsWith(github.event.pull_request.title, 'red:') && format('-red-{0}', github.event.pull_request.head.sha) || '' }}${{ github.event.action == 'ready_for_review' && format('-ready-{0}', github.event.pull_request.head.sha) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && !startsWith(github.event.pull_request.title, 'red:') }}
 
 permissions:
@@ -1137,8 +1142,13 @@ jobs:
       - id: pick
         run: runner-gate pick linux-x64
 
+  # The required verdict does not carry the draft guard: a skipped required
+  # check reads as satisfied, so a draft's head would read CLEAN with no
+  # non-skipped ci-ok ever reported (#896). ci-ok runs on the hosted
+  # fallback while ci-ok-gate skips, and refuses the draft without running
+  # any pipeline job.
   ci-ok:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
+    if: always()
     name: ci-ok
     needs: [changes-gate, changes, unit-gate, unit, lint-gate, lint, fixtures-gate, fixtures, oracle-gate, oracle, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, coverage-gate, coverage, guest-write-study-gate, guest-write-study, crc128-native, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
@@ -1155,6 +1165,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           REPRODUCER: ${{ inputs.reproducer }}
           TITLE: ${{ github.event.pull_request.title }}
+          DRAFT: ${{ github.event.pull_request.draft }}
           # Retained as an independently checked declaration for ci-depth.
           FULL_JOBS: '["fixtures", "fixtures-gate", "oracle", "oracle-gate", "test-arm64", "test-arm64-gate", "guest-smoke", "guest-smoke-gate", "cli", "cli-gate", "coverage", "coverage-gate"]'
         run: python3 scripts/ci-verdict.py
