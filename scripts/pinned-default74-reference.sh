@@ -324,10 +324,19 @@ for cid in default-control default-206; do
     [ "$(sha256sum "$out/scratch/read-$cid.img" | cut -d' ' -f1)" = "$(sha256sum "$out/scratch/$cid.img" | cut -d' ' -f1)" ] || fail "the read copy differs from the listed physical image"
     docker exec -e cid="$cid" -e inum="$inum" "$rctr" timeout -k 5 300 bash -uc '
         m="/mnt/$cid"; mkdir -p "$m"
-        bcachefs fusemount "/work/scratch/read-$cid.img" "$m" >"/work/read/$cid.mount.txt" 2>&1
-        echo "$?" >"/work/read/$cid.mount.status"
+        # The daemonised fusemount of 1.40.2 exits without a reason in
+        # the container; the foreground mount serves and unmounts cleanly.
+        setsid -- bcachefs fusemount -f "/work/scratch/read-$cid.img" "$m" >"/work/read/$cid.mount.txt" 2>&1 &
+        mount_pid=$!
         for _ in $(seq 60); do mountpoint -q "$m" && break; sleep 1; done
-        mountpoint -q "$m" || { echo "not mounted" >>"/work/read/$cid.mount.txt"; exit 0; }
+        if ! mountpoint -q "$m"; then
+            echo "not mounted" >>"/work/read/$cid.mount.txt"
+            kill "$mount_pid" 2>/dev/null || true
+            wait "$mount_pid" 2>/dev/null
+            echo "$?" >"/work/read/$cid.mount.status"
+            exit 0
+        fi
+        echo 0 >"/work/read/$cid.mount.status"
         find "$m" -xdev -inum "$inum" >"/work/read/$cid.path.txt" 2>&1
         p="$(head -n 1 "/work/read/$cid.path.txt")"
         if [ -n "$p" ]; then
@@ -336,6 +345,7 @@ for cid in default-control default-206; do
             echo "$?" >"/work/read/$cid.read.status"
         fi
         fusermount3 -u "$m" || umount "$m" || true
+        wait "$mount_pid" 2>/dev/null || true
     '
     s=$?
     [ "$s" = 0 ] || fail "the reference read operation failed before grading (status $s)"
