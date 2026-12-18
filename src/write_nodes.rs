@@ -161,9 +161,11 @@ impl<D: BlockDevice> Writer<D> {
         t: &mut Txn,
     ) -> Result<Vec<Bkey>> {
         let ptr = NodePtr::from_key(ptr_key)?;
-        let node = btree::read_node(&self.dev, &self.sb, &ptr)?;
+        let replay = self.session.as_ref().map(|s| &s.replay);
+        let (node, node_keys) =
+            btree::read_node_replayed(&self.dev, &self.sb, id, level, &ptr, replay)?;
         let mut live: std::collections::BTreeMap<Bpos, Bkey> =
-            node.keys.into_iter().map(|k| (k.pos, k)).collect();
+            node_keys.into_iter().map(|k| (k.pos, k)).collect();
         for k in extra {
             if k.key_type == key_type::DELETED || k.key_type == key_type::WHITEOUT {
                 live.remove(&k.pos);
