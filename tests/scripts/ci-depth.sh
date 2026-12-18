@@ -15,6 +15,7 @@ python3 - "$repo/.github/workflows/ci.yml" <<'PY'
 import copy
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -42,6 +43,17 @@ def without_guard(condition):
     if condition.startswith(prefix) and condition.endswith(")"):
         return condition[len(prefix):-1]
     return condition
+# ci-ok is the required verdict, and a skipped required check reads as
+# satisfied. It must therefore run on a draft too, without the draft guard, and
+# refuse the skipped draft run; every other job keeps the guard.
+assert jobs["ci-ok"].get("if") == "always()", (
+    "ci-ok must run on a draft and refuse it, not skip as a satisfied check"
+)
+for name, job in jobs.items():
+    if name != "ci-ok":
+        assert DRAFT_GUARD in str(job.get("if", "")), (
+            f"{name} must carry the draft guard"
+        )
 planner = next(s for s in jobs["changes"]["steps"] if s.get("id") == "c")["run"]
 aggregate = next(s for s in jobs["ci-ok"]["steps"] if "NEEDS" in s.get("env", {}))
 full = set(json.loads(aggregate["env"]["FULL_JOBS"]))
@@ -204,15 +216,18 @@ with tempfile.TemporaryDirectory() as tmp:
             PR_HEAD=docs,
         ) == ["code=" + decision], title
 
-def verdict(code, results, event=None, reproducer=None, title=""):
+def verdict(code, results, event=None, reproducer=None, title="", draft="false"):
     event = event or ("workflow_dispatch" if code == "true" else "pull_request")
     if reproducer is None:
         reproducer = "full" if event == "workflow_dispatch" else ""
     env = dict(os.environ, CODE=code, NEEDS=json.dumps(results), FULL_JOBS=json.dumps(sorted(full)),
-               EVENT=event, REPRODUCER=reproducer, TITLE=title)
+               EVENT=event, REPRODUCER=reproducer, TITLE=title, DRAFT=draft)
     return subprocess.run(["bash", "-c", aggregate["run"]], env=env,
                           cwd=Path(sys.argv[1]).resolve().parents[2], capture_output=True, text=True)
 
+assert aggregate["env"].get("DRAFT") == "${{ github.event.pull_request.draft }}", (
+    "ci-ok must be told whether its pull request run is a draft"
+)
 success = {n: {"result": "skipped" if n in focused else "success"} for n in jobs["ci-ok"]["needs"]}
 quick = {n: {"result": "skipped" if n in full | focused else "success"} for n in success}
 for code, results in [("true", success), ("false", quick)]:
@@ -252,5 +267,61 @@ for results, code in [(success, "true"), (quick, "false")]:
             bad = dict(results)
             bad[name] = {"result": state}
             assert verdict(code, bad).returncode != 0, (code, name, state)
+
+# The draft-then-ready sequence: every job but ci-ok skips a draft's push, so
+# ci-ok runs there with nothing passed and refuses it. Without that failure a
+# skipped required ci-ok would let the head read CLEAN. The promotion
+# (ready_for_review) starts a full run whose record passes.
+draft_skipped = {n: {"result": "skipped"} for n in jobs["ci-ok"]["needs"]}
+draft_run = verdict("", draft_skipped, "pull_request", title="fix: the checker reads",
+                    draft="true")
+assert draft_run.returncode != 0, "a draft run passed ci-ok"
+assert "draft" in (draft_run.stdout + draft_run.stderr), (
+    "a draft run did not name the draft verdict", draft_run.stdout, draft_run.stderr
+)
+ready_run = verdict("true", success, "pull_request", title="fix: the checker reads",
+                    draft="false")
+assert ready_run.returncode == 0, ready_run.stdout + ready_run.stderr
+
+# The promotion must get its own concurrency group, so a pending draft run
+# cannot replace the ready_for_review run. Evaluate the expression as GitHub
+# does (startsWith ignores case; && and || return an operand; null reads '').
+conc = doc["concurrency"]
+assert isinstance(conc, dict) and "group" in conc
+def lookup(ctx, path):
+    for key in path.split("."):
+        ctx = ctx.get(key) if isinstance(ctx, dict) else None
+    return ctx
+def starts_with(value, prefix):
+    return str("" if value is None else value).lower().startswith(str(prefix).lower())
+def fill(template, *args):
+    return re.sub(r"\{(\d+)\}", lambda m: text_value(args[int(m.group(1))]), template)
+def text_value(value):
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+def evaluate(expr, ctx):
+    py = re.sub(r"\bstartsWith\(", "_sw(", expr)
+    py = re.sub(r"\bformat\(", "_fmt(", py)
+    py = py.replace("&&", " and ").replace("||", " or ")
+    py = re.sub(r"!(?!=)", " not ", py)
+    py = re.sub(r"\bgithub((?:\.[A-Za-z_]+)+)", lambda m: "_g(%r)" % m.group(1)[1:], py)
+    return eval(py, {"__builtins__": {}}, {"_sw": starts_with, "_fmt": fill, "_g": lambda p: lookup(ctx, p)})
+def group_for(action, draft, title="fix: the checker reads", head="a" * 40):
+    ctx = {"workflow": "CI", "event_name": "pull_request", "sha": head[::-1],
+           "ref": "refs/pull/7/merge", "ref_name": "7/merge", "head_ref": "ci/896",
+           "event": {"action": action, "pull_request": {
+               "number": 7, "draft": draft, "title": title,
+               "head": {"sha": head}}}}
+    template = str(conc["group"])
+    return re.sub(r"\$\{\{(.*?)\}\}", lambda m: text_value(evaluate(m.group(1), ctx)), template)
+draft_group = group_for("synchronize", True)
+ready_group = group_for("ready_for_review", False)
+assert ready_group != draft_group, (
+    "a ready_for_review run shares group %r with the pending draft run, "
+    "so the draft run replaces the full verdict" % ready_group
+)
 print("ci-depth: all checks passed")
 PY
