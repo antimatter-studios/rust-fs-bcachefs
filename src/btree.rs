@@ -829,7 +829,7 @@ fn clean_roots_read(
 /// the reference lister lists such a btree as empty, without an error (S3:
 /// every formatter-made fixture, and `write-study/base.xattrs.txt`). The
 /// journal's roots are taken the same way, by analogy (INFERRED).
-fn root_of(
+pub(crate) fn root_of(
     sb: &Superblock,
     id: u8,
     replay: Option<&crate::journal::Replay>,

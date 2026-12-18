@@ -6210,3 +6210,97 @@ fn both_checkers_reject_a_subvolume_root_whose_entry_names_another_subvolume() {
         ours.problems
     );
 }
+
+/// Nightly differential run 42819634457, `aged.img` seed 1661423 (#622): the
+/// need_discard root the superblock's clean field records was given a
+/// pointer past the device's last bucket. The reference refuses that key
+/// ("invalid bkey in superblock ... pointer past last bucket") and exits 9;
+/// this checker read the root again from the journal and called the image
+/// clean. The root's pointer is moved to bucket `2 * nbuckets` in every
+/// superblock copy, each re-stamped; the unchanged control is clean to both.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_reject_a_superblock_root_pointing_past_the_last_bucket() {
+    use fs_bcachefs::superblock::{FIELD_CLEAN, SB_HEADER_BYTES};
+    use fs_core::BlockRead;
+    use std::io::{Seek, SeekFrom, Write};
+
+    const NEED_DISCARD: u8 = 12;
+    let dir = ScratchDir::new("check-root-past-last-bucket");
+    assert_seen_by_reference(&dir);
+    let img = dir.into_image("aged-root-past-last-bucket.img");
+    common::copy_sparse(fixture("aged.img"), &img);
+    let (status, text) = reference_on_key_field(&img);
+    assert_eq!(status, 0, "the unchanged control:\n{text}");
+    assert!(check(&FileDevice::open(&img).unwrap()).unwrap().clean());
+
+    let dev = FileDevice::open(&img).unwrap();
+    let sb = Superblock::read(&dev).unwrap();
+    assert!(sb.is_clean(), "aged.img is shut down cleanly");
+    let member = sb.members().unwrap()[usize::from(sb.dev_idx)].clone();
+    let past = 2 * member.nbuckets;
+    let sector = past * u64::from(member.bucket_size);
+    let mut copies = Vec::new();
+    for &at in &sb.layout.sb_offsets {
+        let mut b = vec![0u8; SB_HEADER_BYTES + sb.u64s as usize * 8];
+        dev.read_at(at * 512, &mut b).unwrap();
+        copies.push((at, b));
+    }
+    drop(dev);
+    for (_, b) in &mut copies {
+        // Fields: u32 u64s, u32 type; the clean field's body is 16 bytes of
+        // flags, clocks and sequence, then entries of u16 u64s, u8 btree id,
+        // u8 level, u8 type (1 a btree root), 3 bytes pad, the root's bkey_i:
+        // a 40-byte key, then btree_ptr_v2's 40 bytes, then its pointers.
+        let mut p = SB_HEADER_BYTES;
+        let mut moved = 0;
+        while p + 8 <= b.len() {
+            let u64s = u32::from_le_bytes(b[p..p + 4].try_into().unwrap()) as usize;
+            let ty = u32::from_le_bytes(b[p + 4..p + 8].try_into().unwrap());
+            let end = p + u64s * 8;
+            if u64s == 0 || end > b.len() {
+                break;
+            }
+            if ty == FIELD_CLEAN {
+                let mut e = p + 8 + 16;
+                while e + 8 <= end {
+                    let n = usize::from(u16::from_le_bytes([b[e], b[e + 1]]));
+                    if b[e + 4] == 1 && b[e + 2] == NEED_DISCARD && n > 0 {
+                        // The first pointer: entry type bit 0, offset bits 4..48.
+                        let w = e + 8 + 80;
+                        let word = u64::from_le_bytes(b[w..w + 8].try_into().unwrap());
+                        assert_eq!(word & 1, 1, "the root's first entry is a pointer");
+                        let mask = ((1u64 << 44) - 1) << 4;
+                        let word = (word & !mask) | (sector << 4);
+                        b[w..w + 8].copy_from_slice(&word.to_le_bytes());
+                        moved += 1;
+                    }
+                    e += 8 + n * 8;
+                }
+            }
+            p = end;
+        }
+        assert_eq!(moved, 1, "one clean-field root entry for need_discard");
+        common::plant::restamp_superblock(b);
+    }
+    let mut f = std::fs::OpenOptions::new().write(true).open(&img).unwrap();
+    for (at, b) in &copies {
+        f.seek(SeekFrom::Start(at * 512)).unwrap();
+        f.write_all(b).unwrap();
+    }
+    drop(f);
+
+    let (status, text) = reference_on_key_field(&img);
+    assert!(
+        status != 0 && text.contains("pointer past last bucket"),
+        "the reference did not refuse the root (exit {status}):\n{text}"
+    );
+    let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+    assert!(
+        ours.problems.iter().any(|p| {
+            p.kind == "btree_root_ptr_past_last_bucket" && p.detail.contains(&past.to_string())
+        }),
+        "this checker did not report the root past bucket {past}: {:?}\n{text}",
+        ours.problems
+    );
+}
