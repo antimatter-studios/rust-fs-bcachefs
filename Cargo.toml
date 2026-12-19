@@ -43,6 +43,11 @@ cli = ["dep:clap", "rust-fs-core/cli", "write"]
 # differential workflow's pinned job enables it, after checking the artifact's
 # digest; the ordinary tiers build fresh fixtures and never compile them.
 pinned-fixtures = ["write"]
+# The C ABI: src/capi.rs, src/capi_write.rs and rust-fs-core's `ffi`
+# module beneath them. Off by default, so a Rust crate depending on this one
+# never compiles a second copy of core's `#[no_mangle]` symbols
+# (rust-fs-core#639, #641). `chore staticlib` and the test tiers ask for it.
+ffi = ["rust-fs-core/ffi", "dep:libc"]
 
 [dependencies]
 # Block-device trait surface shared with the sister fs-* drivers, with the
@@ -50,7 +55,9 @@ pinned-fixtures = ["write"]
 # never by path, so another repository can pin this crate by git revision.
 # Local development against an unreleased rust-fs-core overrides it in an
 # untracked .cargo/config.toml (README, "Building").
-rust-fs-core = { version = "0.5", features = ["layers"] }
+# The C API uses fs_core::ffi, which core 0.7 makes opt-in. This crate's
+# own `ffi` feature turns it on, never this line (#641).
+rust-fs-core = { version = "=0.7.1", features = ["layers"] }
 # The shared layers' evidence types are plain serde data, and so is this
 # driver's candidate detail. MIT OR Apache-2.0.
 serde = { version = "1", features = ["derive"] }
@@ -77,7 +84,8 @@ scrypt = { version = "0.11", default-features = false }
 # The platform's errno numbers, which the C ABI reports failures with: a C
 # caller compares them with its own constants, and Linux's and macOS's
 # differ (ENOTEMPTY is 39 on one, 66 on the other). MIT OR Apache-2.0.
-libc = "0.2"
+# The platform errno constants and calls the C ABI reports with, behind `ffi`.
+libc = { version = "0.2", optional = true }
 # The command-line tools' argument parser, behind `cli`. MIT OR Apache-2.0.
 clap = { version = "4.5", optional = true, default-features = false, features = ["std", "help", "usage", "error-context", "suggestions"] }
 
@@ -85,7 +93,11 @@ clap = { version = "4.5", optional = true, default-features = false, features = 
 # The salvage conformance set's file-backed form (`SourceDriver`,
 # `run_sources`), which needs no image in memory: tests only, so the
 # library's own requirement stays as it is.
-rust-fs-core = { version = "0.5.2", features = ["layers"] }
+rust-fs-core = { version = "=0.7.1", features = ["layers"] }
+# Reads this manifest in tests/ffi_is_opt_in.rs (rust-fs-core#641).
+toml = "1.1.5"
+# Sparse-copy helpers in tests/common (the library asks only under `ffi`).
+libc = "0.2"
 # Test-only: file contents are compared with the SHA-256 the reference
 # tools' guest computed. MIT OR Apache-2.0.
 sha2 = "0.10"

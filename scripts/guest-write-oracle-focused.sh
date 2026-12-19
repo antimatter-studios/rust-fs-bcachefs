@@ -36,10 +36,10 @@ FS_CORE_CALLER=/repo bash /share/siblings/rust-fs-core/scripts/guest-rust-run.sh
     fs-bcachefs /share rust-fs-core -- bash -c '
         set -euo pipefail
         read -ra tests <<<"$WRITE_ORACLE_TESTS"
-        nice -n 10 cargo test --locked --features cli,write --test write_oracle --no-run --quiet
+        nice -n 10 cargo test --locked --features cli,write,ffi --test write_oracle --no-run --quiet
         mkdir -p tmp/logs
         set +e
-        scripts/test-scratch-run.sh cargo test --locked --features cli,write --test write_oracle -- \
+        scripts/test-scratch-run.sh cargo test --locked --features cli,write,ffi --test write_oracle -- \
             "${tests[@]}" --exact --test-threads=1 --nocapture \
             2>&1 | tee tmp/logs/write-oracle-focused.log
         status=${PIPESTATUS[0]}

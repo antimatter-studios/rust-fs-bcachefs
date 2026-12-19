@@ -2133,6 +2133,7 @@ fn nodes_split_on_other_geometries_pass_the_reference() {
 
 /// The C ABI's writes (#103), called as a C caller would: the reference
 /// checker passes the image and the reference mount reads the result.
+#[cfg(feature = "ffi")]
 #[test]
 fn writes_through_the_c_abi_are_read_by_the_reference() {
     use fs_bcachefs::capi_write::*;
@@ -2191,6 +2192,7 @@ fn writes_through_the_c_abi_are_read_by_the_reference() {
 /// The same calls through a handle opened on an fs_core device rather than
 /// a path: the reference checker passes the image, and its mount reads the
 /// file, the directory and the symlink back.
+#[cfg(feature = "ffi")]
 #[test]
 fn writes_through_an_fs_core_device_are_read_by_the_reference() {
     use fs_bcachefs::capi_write::*;
