@@ -14,7 +14,27 @@
 # The reference tools are reached only through `bcachefs-ref`, the wrapper
 # scripts/vm-setup.sh installs. The aged sets use its FUSE mount; the fresh
 # sets are populated by the formatter from a directory.
-set -euo pipefail
+set -Eeuo pipefail
+owned_command=''
+# An unhandled command failure names the command and its status (#703, FIX-05).
+# Explicit refusal branches below print their own context and return 1. Keep the
+# original stderr, since a tool's own output redirection would hide the report.
+exec 9>&2
+report_command_failure() {
+    local status=$?
+    trap - ERR
+    case "$BASH_COMMAND" in
+        'return "$status"')
+            printf 'fixtures: command failed with status %s: %s\n' \
+                "$status" "${owned_command:-unknown}" >&9 ;;
+        'return 1') ;;
+        *)
+            printf 'fixtures: command failed with status %s: %s\n' \
+                "$status" "$BASH_COMMAND" >&9 ;;
+    esac
+    exit "$status"
+}
+trap report_command_failure ERR
 # One deadline per step, five minutes unless the step says otherwise
 # (scripts/guest-watchdog.sh).
 owned_watchdog=
@@ -124,6 +144,7 @@ trap 'exit 143' TERM
 
 run_owned() {
     local status=0
+    owned_command="$*"
     # Explicit stdin preserves heredocs even though this is an async child.
     setsid -- "$@" <&0 &
     tool_pid=$!
