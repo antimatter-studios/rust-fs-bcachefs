@@ -78,22 +78,22 @@ FS_CORE_CALLER=/repo exec bash /share/siblings/rust-fs-core/scripts/guest-rust-r
         }
 
         # One controlled reference case first, independently of the broad matrix.
-        bash "$run" cargo test --no-fail-fast --locked --features write --test main -- check_oracle_reconcile_dirent:: --nocapture || failed=1
+        bash "$run" cargo test --no-fail-fast --locked --features write,ffi --test main -- check_oracle_reconcile_dirent:: --nocapture || failed=1
         EXPECT_OVERFLOW_CHECKS=1 bash "$run" cargo test --no-fail-fast --locked --lib --test fuzz_decoders "${cargo_args[@]}" -- "${test_args[@]}" || failed=1
         run_main scratch_dir:: || failed=1
-        run_main fixture_oracles:: --features write || failed=1
+        run_main fixture_oracles:: --features write,ffi || failed=1
         bash "$run" cargo test --no-fail-fast --locked --features write --test oracle_fuzz_whole_image "${cargo_args[@]}" -- "${test_args[@]}" || failed=1
         # The checker against the reference checker, which only exists in
         # here; the writer makes some of its damaged images.
         for module in check_oracle check_oracle_snapshot_claims check_oracle_subvol_root check_oracle_extent_checksum \
             check_oracle_key_types check_oracle_never_started check_oracle_started_superblock
         do
-            run_main "$module::" --features write || failed=1
+            run_main "$module::" --features write,ffi || failed=1
         done
         # The write path, judged by the reference tools that only exist in
         # here; one test at a time, since they share one mount point.
-        RUST_TEST_THREADS=1 bash "$run" cargo test --no-fail-fast --locked --features cli,write --test write_oracle "${cargo_args[@]}" -- "${test_args[@]}" || failed=1
+        RUST_TEST_THREADS=1 bash "$run" cargo test --no-fail-fast --locked --features cli,write,ffi --test write_oracle "${cargo_args[@]}" -- "${test_args[@]}" || failed=1
         # The read tools against the reference tools on an image nothing has started.
-        run_main read_oracle_never_started:: --features cli,write || failed=1
+        run_main read_oracle_never_started:: --features cli,write,ffi || failed=1
         exit "$failed"
     ' guest-suite "$@"

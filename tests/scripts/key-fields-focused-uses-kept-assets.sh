@@ -47,7 +47,7 @@ require("workflow_dispatch" in str(workflow.get("on", workflow.get(True, {}))),
         "the focused workflow lost its manual dispatch route")
 guest_script = (Path(sys.argv[1]).resolve().parents[2] / "scripts/guest-key-fields-focused.sh").read_text(encoding="utf-8")
 case_loop = guest_script.split("for case_name in", 1)[-1].split("done", 1)[0]
-require("scripts/test-scratch-run.sh cargo test --locked --features write --test write_oracle" in case_loop,
+require("scripts/test-scratch-run.sh cargo test --locked --features write,ffi --test write_oracle" in case_loop,
         "the guest focused workflow does not bind reference-backed test scratch")
 print("key-fields-focused-uses-kept-assets: all checks passed")
 PY

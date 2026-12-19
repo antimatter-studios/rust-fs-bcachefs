@@ -51,18 +51,18 @@ mem >&2
 FS_CORE_CALLER=/repo bash /share/siblings/rust-fs-core/scripts/guest-rust-run.sh \
     fs-bcachefs /share rust-fs-core -- bash -c '
         set -euo pipefail
-        measure_phase compile nice -n 10 cargo test --locked --features write \
+        measure_phase compile nice -n 10 cargo test --locked --features write,ffi \
             --test main --test write_oracle --no-run --quiet
         measure_phase tests bash /share/siblings/rust-fs-core/scripts/tier.sh --refuse-ignored \
             test:key-fields-focused key-fields-focused 160 16000 -- bash -c '\''
                 set -euo pipefail
-                cargo test --locked --features write --test main -- fixture_oracles::oracle_check_key_fields::
+                cargo test --locked --features write,ffi --test main -- fixture_oracles::oracle_check_key_fields::
                 for case_name in \
                     a_reference_key_refusal_keeps_its_reason_with_its_own_header \
                     a_sized_bucket_gens_key_is_refused_by_the_reference \
                     an_xattr_key_in_the_dirents_btree_is_refused_by_the_reference
                 do
-                    scripts/test-scratch-run.sh cargo test --locked --features write --test write_oracle \
+                    scripts/test-scratch-run.sh cargo test --locked --features write,ffi --test write_oracle \
                         "$case_name" -- --exact --test-threads=1
                 done
                 # #703 FIX-01: the logged-op truncation pair, judged in the guest
@@ -71,7 +71,7 @@ FS_CORE_CALLER=/repo bash /share/siblings/rust-fs-core/scripts/guest-rust-run.sh
                     check_oracle_key_types::a_short_logged_op_truncate_value_is_rejected_by_both_checkers \
                     check_oracle_key_types::an_exact_fit_logged_op_truncate_value_is_not_refused_for_its_size_by_either_checker
                 do
-                    scripts/test-scratch-run.sh cargo test --locked --features write --test main \
+                    scripts/test-scratch-run.sh cargo test --locked --features write,ffi --test main \
                         "$case_name" -- --exact --test-threads=1
                 done
             '\''
