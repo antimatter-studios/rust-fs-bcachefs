@@ -75,7 +75,7 @@ tasks:
         --not-covered "ci-ok: GitHub job aggregation"
         --not-covered "crc128-native: a dispatched reproducer in its own reusable workflow"
         --not-covered "test-arm64: native arm64 coverage requires an arm64 Linux runner"
-        check:test-images test:unit test:scripts lint lint:external-consumer fixtures test:oracle staticlib test:vm
+        check:test-images check:c-abi-symbols test:unit test:scripts lint lint:external-consumer fixtures test:oracle staticlib test:vm
         test:guest-smoke test:staged-cli check:cli-package check:semver coverage test:guest-write-study
 
   check:test-images:
@@ -282,7 +282,7 @@ tasks:
       - |
         EXPECT_OVERFLOW_CHECKS=1 bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:unit unit 385 26056 -- scripts/test-scratch-run.sh bash -c '
           cargo test --locked --lib --test fuzz_decoders -- --nocapture &&
-          cargo test --locked --test main -- scratch_dir:: --nocapture
+          cargo test --locked --test main -- scratch_dir:: ffi_is_opt_in:: --nocapture
         '
       # Runs 38997027177 and 39037096192 each executed 52 unit cases.
       # #253/#254 add two, and #218's recorded-verdict regressions add two.
@@ -317,7 +317,7 @@ tasks:
       # fixture, so they run here and fail in minutes rather than after the
       # fixture build. The filter keeps the fixture-reading matrix test in
       # test:oracle. Budget copied from the unit row until a run measures it.
-      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:unit unit-key-type-parser 150 12000 -- cargo test --locked --features write --test main -- check_oracle_key_types::a_key_'
+      - 'bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:unit unit-key-type-parser 150 12000 -- cargo test --locked --features write,ffi --test main -- check_oracle_key_types::a_key_'
       # Local guest run 2026-10-26 executed 16 a_key_ cases after #305's
       # resident-position, group-position and control-value regressions.
       - 'bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored unit-key-type-parser 16'
@@ -361,7 +361,7 @@ tasks:
       # to Cargo.lock printed 322 lines against the old 300 with every test
       # passing (#131), and a merge queue group that moves the lockfile would
       # be refused the same way.
-      - 'CARGO_BUILD_JOBS=2 cargo test --locked --features write --test main --test oracle_fuzz_whole_image --no-run --quiet'
+      - 'CARGO_BUILD_JOBS=2 cargo test --locked --features write,ffi --test main --test oracle_fuzz_whole_image --no-run --quiet'
       # MEASURED 2026-11-03 (#507): 293 passing cases, 721 lines / 38,410
       # bytes, including the new four-case binary. Keep room for another binary.
       # MEASURED 2026-11-20 (#690): 320 passing cases, 767 lines / 36,330 bytes
@@ -373,8 +373,8 @@ tasks:
         status=0
         CARGO_BUILD_JOBS=2 bash ../rust-fs-core/scripts/tier.sh --refuse-ignored test:oracle oracle 840 45000 -- scripts/test-scratch-run.sh bash -c '
           status=0
-          cargo test --no-fail-fast --locked --features write --test main -- fixture_oracles:: || status=$?
-          cargo test --no-fail-fast --locked --features write --test oracle_fuzz_whole_image || status=$?
+          cargo test --no-fail-fast --locked --features write,ffi --test main -- fixture_oracles:: || status=$?
+          cargo test --no-fail-fast --locked --features write,ffi --test oracle_fuzz_whole_image || status=$?
           exit "$status"
         ' || status=$?
         bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored oracle 331 || { [ "$status" -ne 0 ] || status=1; }
@@ -713,7 +713,7 @@ tasks:
       # S1's prose stays out (#154): no run of eight words is the PDF's
       # verbatim, judged against hashes of its phrases, never its text.
       - python3 scripts/s1-overlap.py check
-      - cargo clippy --locked --all-targets --features cli,write -- -D warnings
+      - cargo clippy --locked --all-targets --features cli,write,ffi -- -D warnings
       # The release zips are built for Windows (rust-fs-core#618), so the tool
       # must compile there too; a check needs no linker, so a Linux host runs
       # it, and `std::os::unix` in the CLI fails it.
@@ -732,6 +732,16 @@ tasks:
     desc: An outside project depends on this crate by git alone, as CI's lint job checks
     cmds: ['bash scripts/check-external-consumer.sh']
 
+  check:c-abi-symbols:
+    desc: Every C function the headers declare is defined in the built debug library
+    cmds:
+      - cargo build --locked --lib --features ffi,write
+      # rust-fs-core's shared check-c-abi-symbols.sh is on core's main but
+      # not in its latest release yet; switch to it once it is released.
+      - |
+        target_dir="$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+        bash scripts/check-ffi-symbols.sh "$target_dir/debug/libfs_bcachefs.a" include/fs_bcachefs.h ../rust-fs-core/include/fs_core.h
+
   staticlib:
     desc: Build the static library and its headers into this crate's dist/
     vars:
@@ -741,7 +751,7 @@ tasks:
       - |
         set -eu
         target_dir="$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
-        cargo build --locked --release --target '{{.TRIPLE}}'
+        cargo build --locked --release --features ffi,write --target '{{.TRIPLE}}'
         library="$target_dir/{{.TRIPLE}}/release/lib{{.LIBNAME}}.a"
         test -f "$library"
         mkdir -p "{{.OUT}}/include"
@@ -800,7 +810,7 @@ tasks:
         bash ../rust-fs-core/scripts/tier.sh --refuse-ignored coverage coverage 980 62700 -- scripts/test-scratch-run.sh bash -ec '
           cargo llvm-cov clean --workspace
           cargo llvm-cov --locked --no-report --lib --test fuzz_decoders --test oracle_fuzz_whole_image
-          cargo llvm-cov --locked --no-report --test main -- fixture_oracles::
+          cargo llvm-cov --locked --no-report --features write,ffi --test main -- fixture_oracles::
           cargo llvm-cov report --summary-only --fail-under-lines 85 --ignore-filename-regex "/rustlib/src/rust/library/"
         '
       # Runs 38997027177 and 39037096192 each executed 138 coverage cases.

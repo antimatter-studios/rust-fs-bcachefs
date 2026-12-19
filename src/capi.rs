@@ -10,6 +10,7 @@ use std::sync::Arc;
 use fs_core::ffi::{ffi_guard_or, set_last_error, FsCoreDevice};
 use fs_core::{BlockDevice, FileDevice};
 
+use crate::epoch::epoch_time;
 use crate::{Error, Filesystem};
 
 thread_local! {
@@ -432,19 +433,6 @@ pub struct fs_bcachefs_times_t {
 }
 
 /// An inode time as seconds and nanoseconds since the epoch: the stored
-/// signed two's-complement value counts units of the superblock's time
-/// precision (nanoseconds) from its time base (`time_base_lo`, nanoseconds
-/// since the epoch):
-/// docs/clean-room.md, "Creating a file".
-pub(crate) fn epoch_time(sb: &crate::superblock::Superblock, raw: u64) -> (i64, u32) {
-    let offset =
-        i128::from(i64::from_le_bytes(raw.to_le_bytes())) * i128::from(sb.time_precision.max(1));
-    let ns = i128::from(sb.time_base_lo) + offset;
-    let sec = ns.div_euclid(1_000_000_000);
-    let sec = i64::try_from(sec).unwrap_or(if sec < 0 { i64::MIN } else { i64::MAX });
-    (sec, ns.rem_euclid(1_000_000_000) as u32)
-}
-
 /// Fill `out` with the access, modification and change times of the path
 /// (a symlink is not followed). 0 or -1.
 ///

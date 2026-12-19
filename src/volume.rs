@@ -454,7 +454,7 @@ fn kind(mode: u32) -> NodeKind {
 
 /// A stored inode time, in the superblock's time units from its time base.
 fn time(sb: &Superblock, raw: u64) -> Timestamp {
-    let (seconds, nanoseconds) = crate::capi::epoch_time(sb, raw);
+    let (seconds, nanoseconds) = crate::epoch::epoch_time(sb, raw);
     Timestamp {
         seconds,
         nanoseconds,
