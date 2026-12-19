@@ -150,6 +150,11 @@ python3 "$PY" replay --expect "$tmp/replay.tsv" --settings | grep -qx 'keep=tiny
 printf 'tiny-987654\tref-only\tnode\tanything\t#0\n' >>"$tmp/replay.tsv"
 python3 "$PY" replay "$tmp/out" --expect "$tmp/replay.tsv" >"$tmp/replay.txt" 2>&1 \
     && fail "the replay passed with a crashed case absent from its class"
+grep -q '1 pinned case(s) have no retained reference verdict' "$tmp/replay.txt" \
+    || fail "the replay omitted the unavailable verdict count"
+if grep -q 'tiny-987654' "$tmp/replay.txt"; then
+    fail "the replay named a case whose reference verdict was withheld"
+fi
 sed -i.bak 's/repair success/repair failure/' "$tmp/replay.tsv"
 grep -v '^tiny-987654' "$tmp/replay.tsv" >"$tmp/replay2.tsv"
 python3 "$PY" replay "$tmp/out" --expect "$tmp/replay2.tsv" >"$tmp/replay.txt" 2>&1 \
@@ -169,6 +174,63 @@ for pin in "$REPO/fuzz/differential-replay.tsv" "$REPO/fuzz/differential-replay-
     printf '%s\n' "$settings" | grep -qx 'fixture_digest=sha256:6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7' \
         || fail "$pin does not name the frozen fixture digest"
 done
+# Execute the workflow's fetch step with each replay's settings. Its
+# stand-in accepts the frozen-release route only and never goes to the network.
+python3 - "$REPO" "$tmp" <<'PYTEST' || fail "replay workflow did not enforce the pinned fixture source"
+import os
+from pathlib import Path
+import subprocess
+import sys
+import yaml
+
+repo, tmp = map(Path, sys.argv[1:])
+workflow = yaml.safe_load((repo / ".github/workflows/differential.yml").read_text())
+fetch = next(step["run"] for step in workflow["jobs"]["differential"]["steps"]
+             if step.get("name") == "Fetch the fixtures")
+root = tmp / "mock-fetch"
+(root / "scripts").mkdir(parents=True)
+(root / "scripts/fetch-nightly-fixtures.sh").write_text(
+    '[ "$KEPT" = true ] || exit 9\ntouch fetched\necho frozen-release\n'
+)
+for name in ("differential-replay.tsv", "differential-replay-230.tsv"):
+    settings = subprocess.check_output(
+        ["python3", str(repo / "scripts/differential-fuzz.py"),
+         "replay", "--expect", str(repo / "fuzz" / name), "--settings"], text=True
+    )
+    pins = dict(line.split("=", 1) for line in settings.splitlines())
+    env = dict(os.environ, KEPT="false", FIXTURE_RUN=pins["fixture_run"],
+               FIXTURE_DIGEST=pins["fixture_digest"], GITHUB_ENV=str(root / "result"),
+               KEPT_TARBALL=workflow["env"]["KEPT_TARBALL"])
+    passed = subprocess.run(["bash", "-e", "-c", fetch], cwd=root, env=env)
+    assert passed.returncode == 0, f"{name}: kept replay fetch exited {passed.returncode}"
+    assert (root / "fetched").is_file(), f"{name}: the frozen release was not fetched"
+    (root / "fetched").unlink()
+    env["FIXTURE_DIGEST"] = "sha256:" + "0" * 64
+    refused = subprocess.run(["bash", "-e", "-c", fetch], cwd=root, env=env,
+                             capture_output=True, text=True)
+    assert refused.returncode != 0 and "digest" in refused.stderr, refused.stderr
+    assert not (root / "fetched").exists(), "fetched despite a pin/release digest mismatch"
+PYTEST
+
+# Setup or emission can fail before the cases file exists. The replay still
+# gives a verdict rather than replacing that failure with a Python traceback.
+python3 "$PY" replay "$tmp/no-cases" --expect "$tmp/replay2.tsv" >"$tmp/replay.txt" 2>&1
+status=$?
+[ "$status" -eq 1 ] || fail "replay without a cases table exited $status"
+grep -q 'differential replay: FAILED: cases.tsv is missing; 0 of 1 pinned classes verified' "$tmp/replay.txt" \
+    || fail "replay without a cases table omitted the verdict: $(cat "$tmp/replay.txt")"
+
+# Case emission precedes reference installation. A failed install must
+# report that judging never started even when the cases file is present.
+mkdir "$tmp/no-judge"
+cp "$tmp/out/cases.tsv" "$tmp/no-judge/cases.tsv"
+touch "$tmp/no-judge/reference-install.log"
+python3 "$PY" replay "$tmp/no-judge" --expect "$tmp/replay2.tsv" >"$tmp/replay.txt" 2>&1
+status=$?
+[ "$status" -eq 1 ] || fail "replay without a reference judge exited $status"
+grep -q 'differential replay: FAILED: reference judging did not start; 0 of 1 pinned classes verified' "$tmp/replay.txt" \
+    || fail "replay without a reference judge omitted the setup verdict: $(cat "$tmp/replay.txt")"
+
 # The #230 pin names default-55 in its class, its listings and a clean control.
 pin="$REPO/fuzz/differential-replay-230.tsv"
 settings="$(python3 "$PY" replay --expect "$pin" --settings)" || fail "the #230 pin does not parse"

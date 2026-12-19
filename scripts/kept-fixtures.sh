@@ -75,7 +75,9 @@ digest_of() {
     done
     cat "$err" >&2
     rm -f "$err"
-    die "cannot read release $1 (status $status)"
+    printf 'kept-fixtures: gh api repos/%s/releases/tags/%s failed with status %s after %s attempts\n' \
+        "$repo" "$1" "$status" "$attempt" >&2
+    return "$status"
 }
 
 select_build() {
@@ -86,7 +88,7 @@ select_build() {
         return
     fi
     tag="$(tag_of)"
-    digest="$(digest_of "$tag")"
+    digest="$(digest_of "$tag")" || exit "$?"
     if [ -z "$digest" ]; then
         echo "kept-fixtures: no release $tag, so this run builds: $(bash "$here/fixture-key.sh")" >&2
         echo "kept=false"
@@ -120,14 +122,15 @@ fetch() {
 }
 
 publish() {
-    local tarball="$1" run="$2" commit tag key digest manifest work status=0 err
+    local tarball="$1" run="$2" commit tag key digest existing manifest work status=0 err
     [ -s "$tarball" ] || die "$tarball is empty or missing"
     [ -n "$run" ] || die "publish needs the CI run that made the build"
     commit="$(git -C "$here/.." rev-parse HEAD)"
     manifest="$(bash "$here/fixture-key.sh" --manifest)"
     key="$(sha256_of /dev/stdin <<<"$manifest")"
     tag="fixtures-${key:0:16}"
-    if [ -n "$(digest_of "$tag")" ]; then
+    existing="$(digest_of "$tag")" || exit "$?"
+    if [ -n "$existing" ]; then
         echo "kept-fixtures: $tag already holds a build; a key has one" >&2
         return 0
     fi
@@ -150,11 +153,14 @@ publish() {
         "$work/fixtures.tar.gz" "$work/fixture-key-manifest.txt" 2>"$err" || status=$?
     if [ "$status" != 0 ]; then
         # Two landings of one key can race; whichever published holds the build.
+        printf 'kept-fixtures: gh release create %s failed with status %s\n' "$tag" "$status" >&2
         cat "$err" >&2
         rm -rf "$work"
-        [ -n "$(digest_of "$tag")" ] || die "gh release create could not create release $tag"
-        echo "kept-fixtures: $tag was published by another run" >&2
-        return 0
+        if existing="$(digest_of "$tag")" && [ -n "$existing" ]; then
+            echo "kept-fixtures: $tag was published by another run" >&2
+            return 0
+        fi
+        exit "$status"
     fi
     rm -rf "$work"
     echo "kept-fixtures: kept $tag, sha256:$digest, from CI run $run" >&2
@@ -166,10 +172,11 @@ publish() {
 # of its own: the next commit with this key keeps the build, and the groups
 # before that build as they would anyway, so this only warns.
 promote() {
-    local commit="$1" tag run="" attempt=0 dir
+    local commit="$1" tag existing run="" attempt=0 dir status=0
     [ -n "$commit" ] || die "promote needs a commit"
     tag="$(tag_of)"
-    if [ -n "$(digest_of "$tag")" ]; then
+    existing="$(digest_of "$tag")" || exit "$?"
+    if [ -n "$existing" ]; then
         echo "kept-fixtures: $tag is already kept; nothing to promote" >&2
         return 0
     fi
@@ -186,8 +193,13 @@ promote() {
         return 0
     fi
     dir="$(mktemp -d)"
-    "$gh" run download "$run" --repo "$repo" --name fixtures --dir "$dir" ||
-        die "gh run download: CI run $run tested $commit and holds no fixtures artifact"
+    "$gh" run download "$run" --repo "$repo" --name fixtures --dir "$dir" || status=$?
+    if [ "$status" != 0 ]; then
+        printf 'kept-fixtures: gh run download %s failed with status %s fetching fixtures for %s\n' \
+            "$run" "$status" "$commit" >&2
+        rm -rf "$dir"
+        exit "$status"
+    fi
     if git -C "$here/.." show HEAD:chores.yml | grep -Fx '  LINUX_HARNESS_REF: latest' >/dev/null; then
         local harness_sha
         harness_sha="$(cat "$dir/fixture-harness-sha")"
