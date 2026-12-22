@@ -8,8 +8,8 @@
 # in a green build), so five minutes is ample. A reference mount that hangs
 # can leave a process the kernel will not let die, and the build once held
 # its job for the full 90 minutes six times over (#94). Instead, the
-# watchdog prints the stuck step, every process in uninterruptible sleep and
-# the kernel log's last lines, then powers the guest off at once: the
+# watchdog prints the stuck step, the guest's I/O pressure, every process in
+# uninterruptible sleep and the kernel log's last lines, then powers the guest off at once: the
 # session ends, the host sees the failure within seconds, and the guest's
 # disk is never written by a run, so nothing is lost.
 #
@@ -19,12 +19,32 @@
 # started, and the build with it, and the build fails naming the step. A process
 # the kernel will not let die stays; ending the guest for that is the harness's own
 # watchdog's to decide, for every suite at once.
+#
+# THE I/O PRESSURE TELLS A STALLED DISK FROM A HUNG MOUNT (#923). It is the share
+# of time tasks waited on I/O; `full avg300` near 0 says the guest's disk kept
+# up, a high one that the step was waiting for it. The runner's own figure, which
+# says whether the host's disk was the cause, is printed by scripts/job-memory.sh
+# at the end of the CI job. It is evidence only: no verdict reads it.
 
 WATCHDOG_STEP="${GUEST_WATCHDOG_STEP:-/run/fixture-step}"
 
 step() { # NAME [SECONDS]
     echo "== $1"
     echo "$(($(date +%s) + ${2:-300})) $1" >"$WATCHDOG_STEP"
+}
+
+# /proc/pressure/io, one labelled line each, or that it could not be read. It
+# never fails, because the watchdog inherits the build's `set -e`, and it starts
+# no program, because loading one waits on the disk that may have stalled.
+watchdog_io_pressure() {
+    local path="${GUEST_WATCHDOG_IO_PRESSURE:-/proc/pressure/io}" line seen=
+    {
+        while read -r line; do
+            seen=yes
+            echo "fixtures: guest I/O pressure: $line"
+        done <"$path"
+    } 2>/dev/null || true
+    [ -n "$seen" ] || echo "fixtures: guest I/O pressure: unreadable ($path)"
 }
 
 # Started once, by the first script that sources this; a script it runs
@@ -65,6 +85,7 @@ if [ -z "${WATCHDOG_PID:-}" ]; then
             fi
             {
                 echo "fixtures: step '$name' outlived its time, $what"
+                watchdog_io_pressure
                 echo "-- processes in uninterruptible sleep:"
                 ps -eo pid,stat,etimes,wchan:32,args | awk 'NR == 1 || $2 ~ /^D/'
                 echo "-- the kernel log, last lines:"
