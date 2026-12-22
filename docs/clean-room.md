@@ -3585,6 +3585,15 @@ and then its bytes, in a raw deflate stream. Image sha256
 `f3b8926ab112dea7fa43df8db770d43e84c8a0f81b0ff30272877395bdc51458` (unchanged, exit 0).
 `tests/check_oracle.rs` holds the reference itself to the table's verdicts.
 
+**What left those images not shut down cleanly (S8, #900).** Not the write: the
+reference 1.39.7 daemon aborted after every unmount. Measured 2026-12-22 in Debian 13
+containers on an undamaged `default.img`, over six ways of writing and unmounting, the
+daemon aborted in 6 of 6 under 1.39.7, and in 0 of 6 under both 1.40.2 and
+`1.40.2+git20261222064108.bb3d65943e74`. Under those two the unmount exits 0 and the
+image is clean. So `tests/check_oracle.rs` makes the unclean image itself: it copies the
+image while the daemon is stopped after the synced write, then resumes and unmounts it,
+and the daemon must still exit cleanly.
+
 ## Nightly differential run 42217255346 (#228, 2026-11-06)
 
 The run judged 648 cases over the fixtures of CI run 42128606436
