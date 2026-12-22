@@ -12,7 +12,8 @@
 # newest release's compressed writes. The package carries `fusemount`, which
 # the aged fixtures need, and it is the same binary the kernel oracle and the
 # differential runs install. scripts/oracle/install-reference-debs.sh checks it
-# against the SHA-256 its index records.
+# against the SHA-256 its index records; `3>&2` is its log, because podman's
+# build starts RUN with an fd 3 that cannot be written.
 FROM debian:trixie-slim
 # No default: scripts/oracle/build.sh passes the newest version upstream
 # publishes (scripts/oracle/reference-version.sh, #874).
@@ -22,7 +23,7 @@ COPY scripts/oracle/install-reference-debs.sh /tmp/install-reference-debs.sh
 RUN apt-get update -qq \
     && apt-get install -y -qq --no-install-recommends \
         ca-certificates curl fuse3 uuid-runtime attr >/dev/null \
-    && bash /tmp/install-reference-debs.sh "$REF_VERSION" bcachefs-tools \
+    && bash /tmp/install-reference-debs.sh "$REF_VERSION" bcachefs-tools 3>&2 \
     && rm -rf /var/lib/apt/lists/* /tmp/install-reference-debs.sh \
     && ln -s /usr/sbin/bcachefs /usr/local/sbin/bcachefs
 # THE IMAGE IS RUN BY scripts/oracle/build.sh, not here. That is the check that
