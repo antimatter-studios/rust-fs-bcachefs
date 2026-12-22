@@ -49,6 +49,10 @@ jobs:
     needs: check-oracle-focused-gate
     runs-on: ${{ needs.check-oracle-focused-gate.outputs.runner }}
     timeout-minutes: 150
+    env:
+      # The fixture guest stops before the kernel oracle's own starts, as in
+      # ci.yml's fixtures job.
+      BCACHEFS_STOP_FIXTURE_GUEST: "1"
     steps:
       - uses: actions/checkout@v4
       - name: Install chore
@@ -67,26 +71,32 @@ jobs:
           if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
             bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
           fi
-      - name: Select this tree's kept fixtures
+      # Resolved once, so the key, the fixtures and the guest's tools name one
+      # reference even if upstream publishes during the job.
+      - name: Resolve the newest reference version
+        run: |
+          set -euo pipefail
+          version="$(bash scripts/fixture-key.sh --reference-version)"
+          echo "reference bcachefs-tools $version"
+          printf 'REFERENCE_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+      # A new reference version is a new key, which no build is kept for until a
+      # landing keeps one. This job then builds its own, as ci.yml does (#918).
+      - name: A kept build, or a fresh one?
         id: source
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/kept-fixtures.sh select >> "$GITHUB_OUTPUT"
       - name: Fetch the kept fixtures
+        if: steps.source.outputs.kept == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.source.outputs.tag }}
           SHA256: ${{ steps.source.outputs.sha256 }}
         run: |
           set -euo pipefail
-          [ "${{ steps.source.outputs.kept }}" = true ] || {
-            echo "no kept fixtures exist for this tree's fixture key; fixtures-fresh.yml keeps one" >&2
-            exit 1
-          }
           bash scripts/kept-fixtures.sh fetch "$TAG" "$SHA256" "$RUNNER_TEMP/fixtures"
           mkdir -p .vm-share
           tar -xzf "$RUNNER_TEMP/fixtures/fixtures.tar.gz" -C .vm-share
-          ls -l .vm-share/fixtures/default.img .vm-share/fixtures/aged.img
       - name: Upstream virtiofsd 1.14.0
         # Ubuntu 24.04 packages virtiofsd 1.10.0, which never answers a
         # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
@@ -101,6 +111,21 @@ jobs:
       # and this is the same command guest-smoke.sh and a workstation run.
       - name: Build the reference tools
         run: scripts/oracle/build.sh
+      # The fixture build compiles this crate's tools (#141).
+      - name: Install Rust
+        if: steps.source.outputs.kept != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
+      - name: Build the fixtures, as none are kept for this key
+        if: steps.source.outputs.kept != 'true'
+        run: chore fixtures
+      - name: Record the reference and the fixtures this run uses
+        run: |
+          set -euo pipefail
+          echo "reference bcachefs-tools $(cat .oracle/reference-version)"
+          ls -l .vm-share/fixtures/default.img .vm-share/fixtures/aged.img
+          find .vm-share/fixtures -name '*.img' -print0 | sort -z | xargs -0 sha256sum
       - name: The named check_oracle test, both checkers' verdicts printed
         run: |
           set -euo pipefail
