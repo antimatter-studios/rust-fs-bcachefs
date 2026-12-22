@@ -713,11 +713,13 @@ cp --sparse=always "$ROOT$img" "$out/poison.img"
 # had written out. Measured on the reference, all four files were there after
 # a `sync` in 3 builds of 5, after a `sync` and two seconds more in 3 of 5,
 # and after an fsync of each file in 9 of 9. So each file is fsynced.
+# The reference writes reconcile_work_phys keys only on an image recorded as
+# rotational, and takes that from the disk under the image unless told (#911).
 step "reconcile (background compression, written with reconcile off)"
 img="$age_dir/reconcile.img"
 rm -f "$ROOT$img"
 truncate -s 64M "$ROOT$img"
-bcachefs-ref format -q --background_compression=lz4 "$img" >"$out/reconcile.format.txt" 2>&1
+bcachefs-ref format -q --rotational=1 --background_compression=lz4 "$img" >"$out/reconcile.format.txt" 2>&1
 fuse_mount "$img" rw,noatime,reconcile_enabled=0 "$work/fuse-reconcile.log"
 python3 - "$ROOT$mnt" <<'PY'
 import os, sys
@@ -1396,4 +1398,13 @@ bcachefs-ref version > "$out/reference-version.txt" 2>&1 || true
         bcachefs-ref $cmd --help
     done
 } >"$out/reference-help.txt" 2>&1 || true
+# The formatter takes the rotational flag from the disk under an image unless
+# told, and it changes what reconcile writes. So the value every published
+# image was formatted with is recorded (#911).
+for img in "$out"/*.img "$out"/write-study/*.img; do
+    [ -e "$img" ] || continue
+    super="$(bcachefs-ref show-super "$img" </dev/null 2>/dev/null)" || super=
+    value="$(awk '$1 == "Rotational:" { print $2 }' <<<"$super" | sort -u | paste -sd, -)"
+    echo "${img#"$out"/} ${value:-not printed}"
+done >"$out/rotational.txt"
 ls -l "$out"
