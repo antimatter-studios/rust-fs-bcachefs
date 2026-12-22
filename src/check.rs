@@ -3350,14 +3350,15 @@ fn check_inode_v3_word(name: &str, k: &Bkey, r: &mut Report) {
 
 fn check_alloc_v4_value(name: &str, k: &Bkey, r: &mut Report) {
     let bytes = k.value.len();
+    let mut inline_backpointers = 0;
     let required = if bytes < 48 {
         48
     } else {
         let flags = u32::from_le_bytes(k.value[8..12].try_into().unwrap());
         let start = (flags >> 2) & 0x3f;
         let start = if start == 0 { 6 } else { start };
-        let backpointers = (flags >> 8) & 0x3f;
-        ((start + 4 * backpointers) * 8) as usize
+        inline_backpointers = (flags >> 8) & 0x3f;
+        ((start + 4 * inline_backpointers) * 8) as usize
     };
     // A stripe refcount is only for a stripe's bucket (#880): with any
     // other data type the reference refuses the key as
@@ -3387,6 +3388,18 @@ fn check_alloc_v4_value(name: &str, k: &Bkey, r: &mut Report) {
             "alloc_v4_val_size_bad",
             format!(
                 "btree {name}: alloc_v4 {} has {bytes} bytes, needs at least {required}",
+                k.pos
+            ),
+        );
+    } else if inline_backpointers != 0 {
+        // Backpointers live in a btree of their own; every 1.40 reference
+        // reports a key that still carries them, at any recorded version, and
+        // deletes it (docs/clean-room.md, "Inline backpointers in an alloc
+        // key"). A value too short for its count is a size finding alone.
+        r.add(
+            "alloc_v4_inline_backpointers",
+            format!(
+                "btree {name}: alloc_v4 {} carries {inline_backpointers} inline backpointers",
                 k.pos
             ),
         );
