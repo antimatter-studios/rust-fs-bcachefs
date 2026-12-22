@@ -152,8 +152,16 @@ docker run -d --security-opt seccomp=unconfined --name "$ctr" --memory 2g -v "$o
     fail "the reference container did not start"
 # The pinned package comes from the repository's pool by digest: its index
 # names only the newest release (#825).
-{ cat scripts/oracle/install-reference-debs.sh; echo 'bcachefs version'; } |
+# The last two lines of the log are the tool's own version and the installed
+# package's. A snapshot, RELEASE+gitDATE.COMMIT, prints RELEASE alone, so only
+# the package's version says which build this is.
+{ cat scripts/oracle/install-reference-debs.sh; echo 'bcachefs version'; echo "dpkg-query -W -f='\${Version}\\n' bcachefs-tools"; } |
     docker exec -i "$ctr" bash -s -- "$REF_VERSION" bcachefs-tools >"$out/reference-install.log" 2>&1 || fail "the reference tools did not install; see $out/reference-install.log"
+reported="$(tail -n 2 "$out/reference-install.log" | head -n 1)"
+installed="$(tail -n 1 "$out/reference-install.log")"
+installed="${installed#*:}" # without the epoch, as the version was resolved
+[ "$installed" = "$REF_VERSION" ] || fail "the installed reference package is '$installed', not $REF_VERSION"
+[ "$reported" = "${REF_VERSION%%+git*}" ] || fail "the reference tool reports version '$reported', not ${REF_VERSION%%+git*}"
 
 python3 -I scripts/differential-fuzz.py judge "$out" "$fixtures" --container "$ctr" --jobs 1 --timeout 60 \
     --keep default-control --keep default-206 || fail "the judge failed"
@@ -166,7 +174,8 @@ mutated_status="$(status_of default-206)"
 
 {
     echo "fixtures $PIN_DIGEST"
-    echo "reference bcachefs-tools $REF_VERSION: $(tail -n 1 "$out/reference-install.log")"
+    echo "reference bcachefs-tools $REF_VERSION: $installed"
+    echo "reference tool reports version $reported"
     echo "default.img sha256:$(sha256sum "$fixtures/default.img" | cut -d' ' -f1)"
     if [ -f "$out/kept/default-206/mutation.patch" ]; then
         echo "default-206 mutation.patch sha256:$(sha256sum "$out/kept/default-206/mutation.patch" | cut -d' ' -f1)"
