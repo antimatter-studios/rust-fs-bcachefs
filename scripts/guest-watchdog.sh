@@ -22,9 +22,18 @@
 
 WATCHDOG_STEP="${GUEST_WATCHDOG_STEP:-/run/fixture-step}"
 
-step() { # NAME [SECONDS]
+# A step that runs on what is left of the step before it says `shared` for its
+# SECONDS: the watchdog reports it by its own name, and the deadline stays (#928).
+step() { # NAME [SECONDS|shared]
+    local due
     echo "== $1"
-    echo "$(($(date +%s) + ${2:-300})) $1" >"$WATCHDOG_STEP"
+    if [ "${2:-}" = shared ]; then
+        # With no deadline set there is none to share, and none is made.
+        read -r due _ 2>/dev/null <"$WATCHDOG_STEP" || return 0
+    else
+        due=$(($(date +%s) + ${2:-300}))
+    fi
+    echo "$due $1" >"$WATCHDOG_STEP"
 }
 
 # Started once, by the first script that sources this; a script it runs

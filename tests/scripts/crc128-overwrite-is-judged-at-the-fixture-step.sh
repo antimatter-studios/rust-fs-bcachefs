@@ -35,7 +35,7 @@ parts = [
     repro.section(source, "fuse_mount() { # IMAGE OPTIONS LOG\n",
                   'step "aged (mounted and aged by the reference implementation)"\n'),
     repro.section(source,
-                  'echo "== crc128-overwrite (a crc128 extent partly overwritten, through the mount)"\n',
+                  'step "crc128-overwrite (a crc128 extent partly overwritten, through the mount)" shared\n',
                   "# POISONED EXTENTS."),
 ]
 open(dest, "w").write("".join(parts))
