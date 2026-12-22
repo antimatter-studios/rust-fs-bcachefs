@@ -1,78 +1,35 @@
-# The bcachefs reference tools, built once in a container instead of in the
-# guest.
+# The chroot the guest runs the bcachefs reference tools from, made once in a
+# container instead of in the guest.
 #
-# The guest is Debian 12 and the tool is built against Debian 13, so the tool's
-# own install notes' chroot is still what it runs from: this packages that
-# chroot, without the compiler, the source tree or the build logs.
+# The guest is Debian 12 and the tools need Debian 13's libraries, so this is a
+# Debian 13 root with the packaged tools in it: no compiler, no source tree and
+# no build log.
 #
-#   docker build -f scripts/oracle/Dockerfile.bcachefs -o type=tar -o dest=out.tar .
+#   scripts/oracle/build.sh        # the only caller; it passes REF_VERSION
 #
-# What it removes from the guest, measured: rustc+cargo 1,401 MB,
-# build-essential 460 MB, clang+libclang+bindgen 345 MB, valgrind 187 MB. What
-# the guest still installs is the runtime chroot, and that is what the guest
-# used to debootstrap and then ruin with a compiler.
-
-# REF_VERSION has no default: scripts/oracle/build.sh passes the newest
-# upstream release (scripts/oracle/reference-version.sh, #874).
-ARG REF_VERSION
-
-# ---------------------------------------------------------------- build
-FROM debian:trixie AS build
-ENV DEBIAN_FRONTEND=noninteractive
-ARG REF_VERSION
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
-        build-essential pkg-config ca-certificates curl git \
-        libaio-dev libblkid-dev libkeyutils-dev liblz4-dev libsodium-dev \
-        libunwind-dev liburcu-dev libzstd-dev uuid-dev zlib1g-dev \
-        libudev-dev udev systemd-dev libclang-dev clang valgrind \
-        bindgen python3 libfuse3-dev fuse3 attr >/dev/null \
-    && rm -rf /var/lib/apt/lists/*
-# RUST COMES FROM RUSTUP, NOT DEBIAN. The reference follows upstream's newest
-# release (#874), and its minimum Rust moves with it: the `rust-version` its
-# tag's Cargo.toml declares (clean-room S7: that one field, never the source)
-# was 1.85.0 at v1.39.7 and is 1.89.0 at v1.40.2, while Debian 13 ships
-# rustc 1.85, so `make` stopped at once on every 1.40.x build. The newest
-# stable toolchain meets any release's minimum, and rustup prints its version.
-ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
-RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | \
-        sh -s -- -y -q --profile minimal --default-toolchain stable --no-modify-path \
-    && rustc --version && cargo --version
-WORKDIR /build
-# A failed build reports its status, never its log: a compiler diagnostic quotes
-# the source line it complains about, and the clean-room rule is never to read it
-# (#153, docs/clean-room.md).
-# JOBS IS BOUNDED, not $(nproc). A build container sees every core of the
-# host it runs on, and the tool's build is not made for a hundred jobs at
-# once: the same limit everywhere, so CI and a workstation link the same way.
-ARG JOBS=4
-RUN set -eu; \
-    curl -fsSL -o tools.tar.gz \
-        "https://github.com/koverstreet/bcachefs-tools/archive/refs/tags/v${REF_VERSION}.tar.gz"; \
-    tar -xzf tools.tar.gz; \
-    cd "bcachefs-tools-${REF_VERSION}"; \
-    if ! BCACHEFS_FUSE=1 make -j"$JOBS" bcachefs >/build/make.log 2>&1; then \
-        echo "the reference tools did not build; its log stays in /build/make.log" >&2; \
-        exit 1; \
-    fi; \
-    install -D -m 0755 bcachefs /out/usr/local/sbin/bcachefs
-
-# ---------------------------------------------------------------- runtime
-# The chroot the guest runs the tool from: the same distribution as the build,
-# the runtime libraries only, and the binary. No compiler, no source, no logs.
+# THE PACKAGED BINARY, NOT A BUILD OF A TAG (#897). The newest reference can be
+# a snapshot, which has no tag to build, and the snapshots are what fixes the
+# newest release's compressed writes. The package carries `fusemount`, which
+# the aged fixtures need, and it is the same binary the kernel oracle and the
+# differential runs install. scripts/oracle/install-reference-debs.sh checks it
+# against the SHA-256 its index records.
 FROM debian:trixie-slim
-ENV DEBIAN_FRONTEND=noninteractive
+# No default: scripts/oracle/build.sh passes the newest version upstream
+# publishes (scripts/oracle/reference-version.sh, #874).
 ARG REF_VERSION
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
-        libaio1t64 libblkid1 libkeyutils1 liblz4-1 libsodium23 libudev1 \
-        libunwind8 liburcu8 libzstd1 libfuse3-4 fuse3 uuid-runtime zlib1g attr \
-        >/dev/null \
-    && rm -rf /var/lib/apt/lists/*
-COPY --from=build /out/usr/local/sbin/bcachefs /usr/local/sbin/bcachefs
-# THE IMAGE IS RUN BY scripts/oracle/build.sh, not here. This is the check
-# that the image can run what it ships -- a wrong library is found there,
-# where it is cheap, and not on the first guest that boots it. It is not a
-# RUN because it cannot be: the runners' default seccomp profile refuses
-# io_getevents, which bcachefs-tools calls at startup, and `docker build`
-# has no flag to lift it (the reference containers in the differential and
-# kernel runs already use `--security-opt seccomp=unconfined` for this).
+ENV DEBIAN_FRONTEND=noninteractive
+COPY scripts/oracle/install-reference-debs.sh /tmp/install-reference-debs.sh
+RUN apt-get update -qq \
+    && apt-get install -y -qq --no-install-recommends \
+        ca-certificates curl fuse3 uuid-runtime attr >/dev/null \
+    && bash /tmp/install-reference-debs.sh "$REF_VERSION" bcachefs-tools \
+    && rm -rf /var/lib/apt/lists/* /tmp/install-reference-debs.sh \
+    && ln -s /usr/sbin/bcachefs /usr/local/sbin/bcachefs
+# THE IMAGE IS RUN BY scripts/oracle/build.sh, not here. That is the check that
+# the image can run what it ships -- a wrong library is found there, where it is
+# cheap, and not on the first guest that boots it. It is not a RUN because it
+# cannot be: the runners' default seccomp profile refuses io_getevents, which
+# bcachefs-tools calls at startup, and `docker build` has no flag to lift it
+# (the reference containers in the differential and kernel runs already use
+# `--security-opt seccomp=unconfined` for this).
 LABEL ref.version="${REF_VERSION}"

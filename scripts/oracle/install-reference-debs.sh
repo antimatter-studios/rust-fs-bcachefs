@@ -4,10 +4,11 @@
 #
 #   bash install-reference-debs.sh VERSION PACKAGE...
 #
-# VERSION is `latest` (the newest release the index lists, which is what every
-# caller uses: scripts/oracle/reference-version.sh) or an exact version the
-# index still lists. Each package is downloaded from the path the signed release
-# index names and checked against the SHA-256 that index records for it, so
+# VERSION is `latest` (the newest version either suite's index lists) or an exact
+# version an index still lists, which is what callers pass, resolved by
+# scripts/oracle/reference-version.sh. The release and the snapshot suite share
+# one pool, and both indexes are read. Each package is downloaded from the path
+# its index names and checked against the SHA-256 that index records for it, so
 # there is no hand-kept digest table to go stale when upstream moves on (#874).
 set -euo pipefail
 
@@ -19,7 +20,9 @@ version="$1"
 shift
 
 REPO_BASE="${REFERENCE_REPO_BASE:-https://apt.bcachefs.org/trixie}"
-INDEX_BASE="$REPO_BASE/dists/bcachefs-tools-release/main"
+# The same list as scripts/oracle/reference-version.sh. This script runs alone
+# in a container, so it holds its own copy.
+SUITES="bcachefs-tools-release bcachefs-tools-snapshot"
 
 export DEBIAN_FRONTEND=noninteractive
 if ! command -v curl >/dev/null || [ ! -e /etc/ssl/certs/ca-certificates.crt ]; then
@@ -48,9 +51,14 @@ arch="$(dpkg --print-architecture)"
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
 index="$dir/Packages"
-status=0
-download "$INDEX_BASE/binary-$arch/Packages" "$index" || status=$?
-[ "$status" -eq 0 ] || exit "$status"
+: >"$index"
+for suite in $SUITES; do
+    status=0
+    download "$REPO_BASE/dists/$suite/main/binary-$arch/Packages" "$dir/$suite" || status=$?
+    [ "$status" -eq 0 ] || exit "$status"
+    # A blank line ends a record, so one index's last never runs into the next.
+    { cat "$dir/$suite"; echo; } >>"$index"
+done
 if [ "$version" = latest ]; then
     version="$(awk '/^Package:/ { p = $2 } /^Version:/ && p == "bcachefs-tools" { v = $2; sub(/^[0-9]+:/, "", v); print v }' "$index" | sort -V | tail -n 1)"
 fi
@@ -98,8 +106,8 @@ for pkg in "$@"; do
         /^$/ { if (pkg == p && ver == v && file != "") { print file, sum; exit } }
         END { if (pkg == p && ver == v && file != "") print file, sum }' "$index" | head -n 1) || true
     if [ -z "${path:-}" ] || [ -z "${want:-}" ]; then
-        printf 'install-reference-debs: %s/binary-%s/Packages lists no %s %s\n' \
-            "$INDEX_BASE" "$arch" "$pkg" "$version" >&3
+        printf 'install-reference-debs: no suite of %s (%s) lists %s %s for %s\n' \
+            "$REPO_BASE" "$SUITES" "$pkg" "$version" "$arch" >&3
         exit 1
     fi
     deb="$dir/${path##*/}"

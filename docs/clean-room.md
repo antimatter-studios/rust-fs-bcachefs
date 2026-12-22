@@ -34,8 +34,8 @@ be learned this way is an **open question**, not a guess.
 | S6 | Published check values: CRC-32C of "123456789" (0xe3069283), CRC-64/WE of "123456789" (0x62ec59e3f1a4f00a), XXH64 of the empty input with seed 0 (0xef46db3751d8e999) | public reference values | Unit-test anchors for the checksum implementations. |
 | S8 | The reference implementation mounted through FUSE in the test VM (tools v1.39.7 built with `BCACHEFS_FUSE=1`, per S2), driven by ordinary file operations (`scripts/guest-age.py`) | black-box oracle | The `aged` and `aged-unclean` fixtures: what a running filesystem writes (inline data, narrow key formats, nodes of many bsets, link counts, an unclean shutdown), with the inode numbers and link counts the mount reported. |
 | S9 | J.-P. Aumasson and D. J. Bernstein, "SipHash: a fast short-input PRF" (2012), https://www.aumasson.jp/siphash/siphash.pdf, and its published test vector | prose documentation | The SipHash-2-4 algorithm `src/siphash.rs` is written from. |
-| S10 | The package repository index at https://apt.bcachefs.org/ and its `Packages` metadata (package names, versions, dependencies), fetched 2026-10-07 | metadata | That the reference kernel module is packaged for DKMS and needs kernel headers 6.16 or newer, and (fetched again 2026-10-09) that the `trixie` suite carries `bcachefs-kernel-dkms` 1:1.39.7, the tools' pinned version. Since #110 a Debian 13 container on the CI runner installs that package, as an oracle at arm's length: DKMS builds the module in the container, which is discarded with its source, and the module runs in a VM QEMU boots there (`scripts/kernel-oracle.sh`). Since #825 the pinned files come from the repository's pool, checked against the SHA-256 its index recorded for them (the index names only the newest release, and dropped 1:1.39.7 when 1:1.40.0 came out on 2026-12-12). When the pool stopped serving those files (#874), the reference stopped being pinned at all: every run reads the `bcachefs-tools-release` index (`scripts/oracle/reference-version.sh`), takes the newest version it lists, downloads each package from the path the index names and checks it against the SHA-256 the index records (`scripts/oracle/install-reference-debs.sh`), and prints the version and digest it used. No package was opened on a workstation. |
-| S7 | `bcachefs-tools` GitHub API metadata (tag list, `Cargo.toml` `rust-version` field only) | metadata | Which release to pin (v1.39.7) and the minimum Rust to build it with in the VM. Read again 2026-12-16 for #874, the `rust-version` field only: 1.85.0 at v1.39.7, 1.89.0 at v1.40.2, which is why the oracle image takes Rust from rustup rather than Debian 13's 1.85. No source file was opened. |
+| S10 | The package repository index at https://apt.bcachefs.org/ and its `Packages` metadata (package names, versions, dependencies), fetched 2026-10-07 | metadata | That the reference kernel module is packaged for DKMS and needs kernel headers 6.16 or newer, and (fetched again 2026-10-09) that the `trixie` suite carries `bcachefs-kernel-dkms` 1:1.39.7, the tools' pinned version. Since #110 a Debian 13 container on the CI runner installs that package, as an oracle at arm's length: DKMS builds the module in the container, which is discarded with its source, and the module runs in a VM QEMU boots there (`scripts/kernel-oracle.sh`). Since #825 the pinned files come from the repository's pool, checked against the SHA-256 its index recorded for them (the index names only the newest release, and dropped 1:1.39.7 when 1:1.40.0 came out on 2026-12-12). When the pool stopped serving those files (#874), the reference stopped being pinned at all: every run reads the indexes of the `bcachefs-tools-release` and `bcachefs-tools-snapshot` suites (`scripts/oracle/reference-version.sh`), takes the newest version across them, downloads each package from the path the index names and checks it against the SHA-256 the index records (`scripts/oracle/install-reference-debs.sh`), and prints the version and digest it used. No package was opened on a workstation. |
+| S7 | `bcachefs-tools` GitHub API metadata (tag list, `Cargo.toml` `rust-version` field only) | metadata | Which release to pin (v1.39.7) and the minimum Rust to build it with in the VM. Read again 2026-12-16 for #874, the `rust-version` field only: 1.85.0 at v1.39.7, 1.89.0 at v1.40.2,; the oracle image installs the package since #897 and builds nothing. No source file was opened. |
 | S11 | Y. Nir and A. Langley, "ChaCha20 and Poly1305 for IETF Protocols", RFC 8439 (2018), https://www.rfc-editor.org/rfc/rfc8439 | public specification | The ChaCha20 state (constants, key, 32-bit block counter in word 12, 96-bit nonce in words 13..15), the Poly1305 MAC, and its one-time key as the first 32 bytes of a ChaCha20 block; test vectors 2.4.2 and 2.6.2 anchor `src/crypt.rs`. See "Encryption: btree nodes". |
 | S12 | OpenSSL 3.6.5 (2026-09-29), `enc -chacha20`, run 2026-10-17 | independent cipher oracle | The final two ChaCha20 blocks for a zero key and IV `feffffff4433221188776655ccbbaa99`, encrypting 128 zero bytes, anchor the counter-boundary regression in `src/crypt.rs` (#318). Only cipher output was used; no filesystem format fact was inferred. |
 
@@ -3975,6 +3975,7 @@ and this way of unbalancing a bucket does not reach them. The run is no
 evidence that the reference is wrong, and none that the changes are valid.
 **Open question:** which side is right for these four changes. The
 checker's rules are unchanged, and no baseline line is added.
+
 ## The reference formatter 1.40.2 aborts on lz4 compression (#897)
 
 Observed in the fixtures job of CI run 49810279916 (job 153466350110) on #875
@@ -3993,4 +3994,13 @@ printed the following and exited 134 (S3, black box; no GPL source was read):
 The same abort was seen for `--background_compression=lz4`, under 1.40.1 and
 1.40.2 (#874). The reference formatter 1.39.7 formatted both sets cleanly.
 The `lz4` and `bgcompress` fixture sets stay as they are; neither is skipped
-or dropped. The abort is an open question for the owner (issue #897).
+or dropped.
+
+Snapshot `1.40.2+git20261222064108.bb3d65943e74` of the same repository does
+not abort. Measured 2026-12-22 in a Debian 13 container, on a source tree of
+1 MiB of zeros, `seq 1 200000` and a two-letter file: `format --source` with
+`--compression=lz4`, `gzip`, `zstd`, `--background_compression=lz4` and no
+option all exited 0, and `fsck -n` exited 0 on each image. The reference lister
+shows 8 extents `compress lz4` in the lz4 image and 11 `compress gzip` in the
+gzip one. So the reference is the newest version across the release and the
+snapshot suite.
