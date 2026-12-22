@@ -89,6 +89,16 @@ else
 fi
 grep -q "bcachefs-tools_$snap.deb verified, SHA-256 $(sha "$SERVED/pool/bcachefs-tools_$snap.deb")" "$tmp/out" ||
     fail "the install does not record the digest it checked: $(cat "$tmp/out")"
+# podman's image build starts RUN with an fd 3 of its own that cannot be written
+# (run 51066398405), and fd 3 is where the installer looks for its caller's log.
+run_line="$(awk '/^RUN /{p=1} p' "$REPO/scripts/oracle/Dockerfile.bcachefs" | grep -o 'bash /tmp/install-reference-debs.sh .*[^\\ ]')"
+run_line="${run_line/\/tmp\/install-reference-debs.sh/\"$REPO/scripts/oracle/install-reference-debs.sh\"}"
+rm -f "$INSTALLED"
+if REF_VERSION="$snap" bash -c "$run_line" 3</dev/null >"$tmp/out" 2>&1 && [ -e "$INSTALLED" ]; then
+    ok "the image's install does not depend on an inherited fd 3"
+else
+    fail "the image's install fails when RUN starts with a read-only fd 3: $run_line: $(cat "$tmp/out")"
+fi
 if install 1.40.1; then ok "a version only the release suite lists installs"; else fail "1.40.1 did not install: $(cat "$tmp/out")"; fi
 
 echo tampered >"$SERVED/pool/bcachefs-tools_$snap.deb"
