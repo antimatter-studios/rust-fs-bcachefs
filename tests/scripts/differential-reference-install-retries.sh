@@ -20,9 +20,12 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/reference-install.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin"
 
-# The stand-in fails its first $FAILS calls, counting them in $CALLS.
+# The stand-in fails its first $FAILS calls, counting them in $CALLS. It reads
+# its stdin to the end first, as `docker exec -i ... bash -s` reads the script:
+# exiting before that kills the sender with SIGPIPE and fails a good install.
 cat >"$tmp/bin/docker" <<'STAND_IN'
 #!/usr/bin/env bash
+cat >/dev/null
 echo call >>"$CALLS"
 n="$(wc -l <"$CALLS" | tr -d ' ')"
 if [ "$n" -le "$FAILS" ]; then
