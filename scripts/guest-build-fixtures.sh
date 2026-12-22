@@ -709,6 +709,9 @@ cp --sparse=always "$ROOT$img" "$out/poison.img"
 # files are written through the mount and while the checker replays the
 # journal, so the work is never done. A build whose image still holds no key
 # in either btree fails here, by name.
+# The daemon is killed, so the image holds only what it had flushed. After a
+# sync alone, and on a busy disk after two seconds more, that could be none of
+# the files (#931), so each one is fsynced, as scripts/guest-age.py does.
 step "reconcile (background compression, written with reconcile off)"
 img="$age_dir/reconcile.img"
 rm -f "$ROOT$img"
@@ -721,6 +724,8 @@ m = sys.argv[1]
 for i in range(4):
     with open(os.path.join(m, "file%d" % i), "wb") as f:
         f.write(b"".join(b"%08d a line that waits to be compressed\n" % j for j in range(4000)))
+        f.flush()
+        os.fsync(f.fileno())
 PY
 sync
 fuse_kill
