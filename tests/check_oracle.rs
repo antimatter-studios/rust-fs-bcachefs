@@ -1930,12 +1930,16 @@ fn both_checkers_report_a_backpointer_its_extent_does_not_point_at() {
 }
 
 /// Overwrite the first `bytes` of the file with inode `ino` through the
-/// reference's read-write mount, and unmount. This leaves the image not shut
-/// down cleanly, which is what #563 needs. Nothing the daemon prints is kept,
-/// and its exit status is not judged: the reference checker judges what it left.
+/// reference's read-write mount, and leave `img` as a crash right after that
+/// write would: not shut down cleanly, which is what #563 needs. The daemon is
+/// stopped while the image is copied, then unmounts and must exit cleanly; the
+/// copy replaces the image. Reference 1.39.7 aborted on every unmount, and that
+/// abort was what used to leave the image unclean (#900). Nothing the daemon
+/// prints is kept: the reference checker judges the image.
 #[cfg(feature = "write")]
 fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
     use std::io::Write;
+    use std::os::unix::process::CommandExt;
     use std::process::Stdio;
 
     fn file_with_inode(dir: &Path, ino: u64) -> Option<PathBuf> {
@@ -1974,8 +1978,18 @@ fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
         .args(["-o", "rw,noatime", img.to_str().unwrap(), &guest_mount])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        // Its own group, so the deadline wrapper and the daemon stop together.
+        .process_group(0)
         .spawn()
         .expect("chore test:vm provides the reference mount");
+    // The shell's own `kill`: the guest need not carry the program.
+    let group = daemon.id();
+    let signal = |name: &str| {
+        common::reference_runs::deadline("sh", common::reference_runs::MOUNT_HELPER_LIMIT)
+            .args(["-c", &format!("kill -s {name} -- -{group}")])
+            .status()
+            .is_ok_and(|s| s.success())
+    };
     let is_mounted = || {
         common::reference_runs::deadline("mountpoint", common::reference_runs::MOUNT_HELPER_LIMIT)
             .args(["-q", mount.to_str().unwrap()])
@@ -2023,6 +2037,16 @@ fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
         file.write_all(&vec![0; bytes])?;
         file.sync_all()
     })();
+    // The image as a crash here would leave it. The daemon is resumed before
+    // anything can fail, so it never stays stopped.
+    let crashed = img.with_extension("crashed");
+    let stopped = signal("STOP");
+    let copied = std::panic::catch_unwind(|| common::copy_sparse(img, &crashed));
+    let resumed = signal("CONT");
+    assert!(stopped && resumed, "the reference daemon was not paused");
+    if let Err(panic) = copied {
+        std::panic::resume_unwind(panic);
+    }
     // The mount can still be busy for a moment after the last write is synced,
     // on a loaded guest: ask again, and stop as soon as it is no longer a mount.
     let unmounted = (0..20).any(|attempt| {
@@ -2052,6 +2076,7 @@ fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
     }
     assert!(unmounted, "{}: not unmounted", img.display());
     wrote.unwrap();
+    std::fs::rename(&crashed, img).unwrap();
 }
 
 /// The reference checker's status and output, under a time limit.
