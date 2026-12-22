@@ -22,6 +22,9 @@ permissions:
 
 env:
   CI_APT_WRAPPER: sudo
+  # Where a fetched build's verified copy is kept for when the release host is
+  # down (#914). This workflow saves it on main, where every branch can read it.
+  KEPT_ASSETS: tmp/kept-assets
 
 jobs:
   gate:
@@ -92,6 +95,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/kept-fixtures.sh publish "$RUNNER_TEMP/fresh/fixtures.tar.gz" "$GITHUB_RUN_ID"
+      - name: The verified copy, for when the release host is down
+        id: copy
+        if: steps.source.outputs.kept == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.KEPT_ASSETS }}/fixtures.tar.gz
+          key: kept-asset-${{ steps.source.outputs.sha256 }}
       - name: Fetch the kept build
         if: steps.source.outputs.kept == 'true'
         env:
@@ -99,6 +109,13 @@ jobs:
           TAG: ${{ steps.source.outputs.tag }}
           SHA256: ${{ steps.source.outputs.sha256 }}
         run: bash scripts/kept-fixtures.sh fetch "$TAG" "$SHA256" "$RUNNER_TEMP/kept"
+      # Before the comparison: a night that differs still needs the copy.
+      - name: Save the verified copy
+        if: steps.source.outputs.kept == 'true' && steps.copy.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.KEPT_ASSETS }}/fixtures.tar.gz
+          key: kept-asset-${{ steps.source.outputs.sha256 }}
       - name: Compare them
         if: steps.source.outputs.kept == 'true'
         run: python3 -I scripts/fixtures-compare.py "$RUNNER_TEMP/kept/fixtures.tar.gz" "$RUNNER_TEMP/fresh/fixtures.tar.gz"

@@ -26,7 +26,7 @@ EXPECTED = {
     "crc128-native-repro.yml": {"crc128-native": KVM},
     "differential.yml": {"keep-release-assets": X64, "default74-read-controls": X64, "pinned-default74": X64, "differential": X64},
     "fixtures-fresh.yml": {"compare": X64, "file": X64},
-    "fixtures-keep.yml": {"keep": X64},
+    "fixtures-keep.yml": {"keep": X64, "keep-copy": X64},
     "fuzz.yml": {"fuzz": X64},
     "check-oracle-focused.yml": {"check-oracle-focused": KVM},
     "key-fields-focused.yml": {"key-fields-focused": KVM},

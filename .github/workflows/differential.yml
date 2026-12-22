@@ -462,12 +462,27 @@ jobs:
             esac
           done <"$RUNNER_TEMP/replay.env" >>"$GITHUB_ENV"
 
+      # The pinned build, or the one the nightly falls back to. A named run
+      # reads neither.
+      - name: Which kept build the fetch may read
+        id: source
+        if: inputs.fixture_run == 'kept' || (!inputs.fixture_run && !inputs.replay)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEPT: ${{ github.event_name == 'pull_request' || inputs.fixture_run == 'kept' }}
+        run: |
+          set -euo pipefail
+          if [ "$KEPT" = true ]; then
+            echo "sha256=$KEPT_TARBALL" >> "$GITHUB_OUTPUT"
+          else
+            bash scripts/kept-fixtures.sh select >> "$GITHUB_OUTPUT"
+          fi
       - name: Keep the verified fixtures for when their host is down
-        if: github.event_name == 'pull_request' || inputs.fixture_run == 'kept'
+        if: inputs.fixture_run == 'kept' || (!inputs.fixture_run && !inputs.replay)
         uses: actions/cache@v4
         with:
           path: ${{ env.KEPT_ASSETS }}/fixtures.tar.gz
-          key: kept-asset-${{ env.KEPT_TARBALL }}
+          key: kept-asset-${{ steps.source.outputs.sha256 }}
       - name: Fetch the fixtures
         env:
           GH_TOKEN: ${{ github.token }}
