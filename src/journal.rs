@@ -399,6 +399,75 @@ mod length_tests {
 }
 
 #[cfg(test)]
+mod version_tests {
+    use super::*;
+
+    const MAGIC: u64 = 0x1234;
+
+    /// An empty flush entry at this version, its crc32c recomputed.
+    fn entry(version: u32) -> Vec<u8> {
+        let mut b = vec![0; JSET_HEADER];
+        b[16..24].copy_from_slice(&MAGIC.to_le_bytes());
+        b[24..32].copy_from_slice(&108u64.to_le_bytes());
+        b[32..36].copy_from_slice(&version.to_le_bytes());
+        b[36..40].copy_from_slice(&1u32.to_le_bytes());
+        let c = crate::csum::crc32c_nonzero(&b[16..]);
+        b[..4].copy_from_slice(&c.to_le_bytes());
+        b
+    }
+
+    /// The verdicts of the newest reference on these words in a journal
+    /// entry (#921; docs/clean-room.md, "The version of a journal entry").
+    #[test]
+    fn a_journal_entry_of_an_incompatible_version_is_refused() {
+        let mut wrong = Vec::new();
+        for (version, refused) in [
+            (0, true),
+            (9, true),
+            (13, true),
+            (14, false),
+            (0x3ff, false),
+            (0x400, false),
+            (0x427, false),
+            (0x428, false),
+            (0x429, false),
+            (0x7ff, false),
+            (0x800, true),
+            (0x827, true),
+            (0xffff, true),
+            // The low half alone would be 1.0 and 1.39.
+            (0x1_0400, true),
+            (0x8000_0427, true),
+            (0xffff_0427, true),
+        ] {
+            let got = parse_jset(&entry(version), MAGIC);
+            let right = match &got {
+                Ok(Some(j)) => !refused && j.version == version,
+                Ok(None) => false,
+                Err(e) => refused && e.to_string().contains("unknown journal entry version"),
+            };
+            if !right {
+                wrong.push(format!("{version:#x}, refused {refused}: {got:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The reference refuses the version of an entry whose checksum does not
+    /// hold too, and says nothing of a known version in one.
+    #[test]
+    fn the_version_is_judged_before_the_checksum() {
+        let mut b = entry(0x427);
+        b[0] ^= 1;
+        assert!(parse_jset(&b, MAGIC).unwrap().is_none());
+        let mut b = entry(0x800);
+        b[0] ^= 1;
+        let e = parse_jset(&b, MAGIC).unwrap_err().to_string();
+        assert!(e.contains("unknown journal entry version 2.0"), "{e}");
+    }
+}
+
+#[cfg(test)]
 mod encrypted_tests {
     use super::*;
     use crate::crypt::MasterKey;
