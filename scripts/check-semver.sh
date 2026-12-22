@@ -18,12 +18,26 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$ROOT"
 crate="$(sed -n 's/^name *= *"\(.*\)"/\1/p' Cargo.toml | head -n 1)"
 UA="rust-fs-bcachefs check-semver (github.com/antimatter-studios/rust-fs-bcachefs)"
-code="$(curl -s -o /dev/null -w '%{http_code}' -A "$UA" "https://crates.io/api/v1/crates/$crate")"
-case "$code" in
-    200) exec bash ../rust-fs-core/scripts/semver-check.sh ;;
-    404) ;;
-    *) echo "check-semver: crates.io answered $code for $crate; cannot tell whether it is published" >&2; exit 1 ;;
-esac
+# Only a 200 or a 404 says whether the crate is published. Anything else, or no
+# answer at all, is tried CHECK_SEMVER_ATTEMPTS times (5), CHECK_SEMVER_PAUSE
+# seconds longer apart each time (3), and then named: `set -e` would otherwise
+# end the script on curl's status with nothing printed.
+attempts="${CHECK_SEMVER_ATTEMPTS:-5}"
+pause="${CHECK_SEMVER_PAUSE:-3}"
+attempt=1
+while :; do
+    status=0
+    # -S writes curl's reason to stderr, which goes to the log as it happens.
+    code="$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' -A "$UA" "https://crates.io/api/v1/crates/$crate")" || status=$?
+    [ "$status" -ne 0 ] || case "$code" in 200 | 404) break ;; esac
+    if [ "$attempt" -ge "$attempts" ]; then
+        echo "check-semver: crates.io did not say whether $crate is published in $attempts attempts (last: HTTP $code, curl status $status)" >&2
+        exit 1
+    fi
+    sleep $((attempt * pause))
+    attempt=$((attempt + 1))
+done
+[ "$code" = 404 ] || exec bash ../rust-fs-core/scripts/semver-check.sh
 
 git fetch --quiet origin main 2>/dev/null || true
 base="$(git merge-base HEAD origin/main 2>/dev/null)" ||
