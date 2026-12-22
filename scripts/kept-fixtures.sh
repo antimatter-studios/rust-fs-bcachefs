@@ -3,7 +3,8 @@
 # make them again and they do not expire as a CI artifact does (#386).
 #
 #   kept-fixtures.sh select                  print kept=, tag= and sha256= for $GITHUB_OUTPUT
-#   kept-fixtures.sh fetch TAG SHA256 DIR    DIR/fixtures.tar.gz, refused unless its digest is SHA256
+#   kept-fixtures.sh fetch TAG SHA256 DIR [ASSET]
+#                                            DIR/ASSET (fixtures.tar.gz), refused unless its digest is SHA256
 #   kept-fixtures.sh publish TARBALL RUN     keep TARBALL as this tree's build, made by CI run RUN
 #   kept-fixtures.sh promote COMMIT          keep the fixtures of the merge queue run that tested COMMIT
 #
@@ -15,6 +16,11 @@
 # select answers kept=false, so the run builds, when:
 #   - FRESH is true: a tag, a release or the scheduled fresh build;
 #   - no release holds this tree's key: an input changed and has not landed.
+#
+# KEPT_ASSETS names a directory CI carries between runs in actions/cache. fetch
+# leaves each asset that passed its digest there, and when the download fails
+# uses that copy once it passes the digest again: every release asset is served
+# by one host, which can be down for longer than the tries span (#908).
 #
 # GH overrides the gh binary, so the guard can feed it a fake repository.
 set -euo pipefail
@@ -99,24 +105,39 @@ select_build() {
 }
 
 fetch() {
-    local tag="$1" want="$2" dir="$3" got attempt=0 status
+    local tag="$1" want="$2" dir="$3" asset="${4:-fixtures.tar.gz}" got attempt=0 status copy
     [ -n "$tag" ] && [ -n "$want" ] && [ -n "$dir" ] || die "fetch needs a tag, a sha256 and a directory"
+    copy="${KEPT_ASSETS:+$KEPT_ASSETS/$asset}"
     mkdir -p "$dir"
     while :; do
         status=0
-        "$gh" release download "$tag" --repo "$repo" --pattern fixtures.tar.gz --dir "$dir" --clobber || status=$?
+        "$gh" release download "$tag" --repo "$repo" --pattern "$asset" --dir "$dir" --clobber || status=$?
         [ "$status" != 0 ] || break
+        if [ -n "$copy" ] && [ -f "$copy" ]; then
+            # Copied before it is checked, so the bytes checked are the bytes used.
+            cp "$copy" "$dir/$asset"
+            if [ "$(sha256_of "$dir/$asset")" = "$want" ]; then
+                echo "::warning::$asset of $tag cannot be downloaded; using the kept copy, sha256:$want" >&2
+                return 0
+            fi
+            rm -f "$dir/$asset" "$copy"
+            echo "kept-fixtures: the kept copy of $asset is not sha256:$want; refused" >&2
+        fi
         attempt=$((attempt + 1))
         [ "$attempt" -lt "$tries" ] ||
-            die "gh release download $tag failed with status $status after $attempt tries; fixtures.tar.gz not downloaded"
+            die "gh release download $tag failed with status $status after $attempt tries; $asset not downloaded"
         sleep "$pause"
     done
-    got="$(sha256_of "$dir/fixtures.tar.gz")"
+    got="$(sha256_of "$dir/$asset")"
     if [ "$got" != "$want" ]; then
-        rm -f "$dir/fixtures.tar.gz"
-        die "fixtures.tar.gz of $tag is sha256:$got, not sha256:$want; no fallback"
+        rm -f "$dir/$asset"
+        die "$asset of $tag is sha256:$got, not sha256:$want; no fallback"
     fi
-    echo "kept-fixtures: $dir/fixtures.tar.gz from $tag, sha256:$got" >&2
+    if [ -n "$copy" ]; then
+        mkdir -p "$KEPT_ASSETS"
+        cp "$dir/$asset" "$copy"
+    fi
+    echo "kept-fixtures: $dir/$asset from $tag, sha256:$got" >&2
 }
 
 publish() {
@@ -201,8 +222,8 @@ promote() {
 
 case "${1:-}" in
     select) select_build ;;
-    fetch) fetch "${2:-}" "${3:-}" "${4:-}" ;;
+    fetch) fetch "${2:-}" "${3:-}" "${4:-}" "${5:-}" ;;
     publish) publish "${2:-}" "${3:-}" ;;
     promote) promote "${2:-}" ;;
-    *) die "usage: kept-fixtures.sh select | fetch TAG SHA256 DIR | publish TARBALL RUN | promote COMMIT" ;;
+    *) die "usage: kept-fixtures.sh select | fetch TAG SHA256 DIR [ASSET] | publish TARBALL RUN | promote COMMIT" ;;
 esac
