@@ -6281,7 +6281,8 @@ fn both_checkers_count_a_reflink_pointers_pads_in_the_refcount() {
 
 /// Differential run 49396931600 (#700), `kernel-rootsnap.img` seed 1664111:
 /// the dirent naming subvolume 2's root directory, at
-/// `4096:4964636918553885253:4294967293`, is changed to name subvolume 1
+/// `4096:4964636918553885253:4294967293` in that build of the fixtures and
+/// found by its value in any (#922), is changed to name subvolume 1
 /// and committed through the writer's raw `insert`. The subvolume's root
 /// inode at `4096:4294967294` still points at that entry, and the entry no
 /// longer points back. The reference checker exits 9, prints "inode points

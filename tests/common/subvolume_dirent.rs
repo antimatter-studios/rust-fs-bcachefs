@@ -3,8 +3,9 @@
 
 use std::path::Path;
 
-use fs_bcachefs::bkey::{Bkey, Bpos};
+use fs_bcachefs::bkey::Bkey;
 use fs_bcachefs::btree::{self, btree_id};
+use fs_bcachefs::inode::Dirent;
 use fs_bcachefs::superblock::Superblock;
 use fs_core::FileDevice;
 
@@ -15,17 +16,31 @@ pub fn dirents(image: &Path) -> Vec<Bkey> {
     btree::walk(&device, &superblock, btree_id::DIRENTS).unwrap()
 }
 
+/// The dirent type of a subvolume (docs/clean-room.md: type 16, `subvol`).
+const DT_SUBVOL: u8 = 16;
+
 /// The one dirent of `dirents` that names subvolume `child` in subvolume
-/// `parent`, or what was found instead.
+/// `parent`, or what was found instead. It is looked up by its value, because
+/// its offset is a hash that differs from one fixtures build to the next.
 pub fn naming(dirents: &[Bkey], child: u32, parent: u32) -> Result<Bkey, String> {
-    let at = Bpos {
-        inode: 4096,
-        offset: 4_964_636_918_553_885_253,
-        snapshot: 4_294_967_293,
-    };
-    dirents
+    let names = u64::from(parent) << 32 | u64::from(child);
+    let found: Vec<&Bkey> = dirents
         .iter()
-        .find(|k| k.pos == at)
-        .cloned()
-        .ok_or_else(|| format!("no dirent names subvolume {child} in subvolume {parent}"))
+        .filter(|k| Dirent::from_key(k).is_ok_and(|d| d.d_type == DT_SUBVOL && d.inum == names))
+        .collect();
+    match found[..] {
+        [one] => Ok(one.clone()),
+        [] => Err(format!(
+            "no dirent names subvolume {child} in subvolume {parent}"
+        )),
+        _ => Err(format!(
+            "{} dirents name subvolume {child} in subvolume {parent}: {}",
+            found.len(),
+            found
+                .iter()
+                .map(|k| k.pos.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
 }
