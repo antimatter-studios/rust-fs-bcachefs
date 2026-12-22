@@ -99,11 +99,7 @@ fn wait_for_mount_using(host_mnt: &Path, probe: &str, limit: Duration) -> bool {
 
 /// Stop the timeout wrapper and every process in its private process group.
 fn stop_process_group(child: &mut Child) {
-    let pgid = child.id() as libc::pid_t;
-    // SAFETY: the wrapper is started in its own process group below.
-    unsafe {
-        libc::kill(-pgid, libc::SIGKILL);
-    }
+    common::kill_process_group(child);
     assert!(
         wait_for_process(child, Duration::from_secs(5)),
         "the reference process group did not exit after SIGKILL"

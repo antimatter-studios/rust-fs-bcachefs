@@ -1952,6 +1952,7 @@ fn write_through_the_reference_mount_using(
     startup_polls: usize,
 ) {
     use std::io::Write;
+    use std::os::unix::process::CommandExt;
     use std::process::Stdio;
 
     fn file_with_inode(dir: &Path, ino: u64) -> Option<PathBuf> {
@@ -1991,6 +1992,8 @@ fn write_through_the_reference_mount_using(
         .env("PATH", path)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        // Its own group, so the cleanup ends the wrapper and the daemon together.
+        .process_group(0)
         .spawn()
         .expect("chore test:vm provides the reference mount");
     let is_mounted = || {
@@ -2013,8 +2016,21 @@ fn write_through_the_reference_mount_using(
                 )
                 .args(["-uz", self.mount.to_str().unwrap()])
                 .status();
+                common::kill_process_group(&daemon);
                 let _ = daemon.kill();
                 let _ = daemon.wait();
+                // That reaped the wrapper alone. The daemon may still be
+                // exiting, with the image open: wait until its group is empty.
+                let group = -(daemon.id() as libc::pid_t);
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                // SAFETY: signal 0 only asks whether the group has a member.
+                while unsafe { libc::kill(group, 0) } == 0 {
+                    if std::time::Instant::now() >= deadline {
+                        eprintln!("the reference's process group is not empty after SIGKILL");
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
             }
             // A directory that cannot be removed is a failed cleanup, not a pass
             // (#702 RUN-06); a test already failing keeps its own message.
