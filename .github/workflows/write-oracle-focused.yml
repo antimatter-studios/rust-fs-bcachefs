@@ -41,6 +41,10 @@ env:
   FLTH_RESOURCE_PROFILE: low
   KEPT_TAG: differential-fixtures-1
   KEPT_TARBALL: 6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7
+  # Where a fetched build's verified copy is kept for when the release host is
+  # down (#914). keep-release-assets in differential.yml saves it on main, so a
+  # pull request adds no 160 MB entry.
+  KEPT_ASSETS: tmp/kept-assets
   WRITE_ORACLE_TEST: >-
     ${{ inputs.test || 'positioned_writes_of_a_64_mib_file_match_the_reference
     cli_imports_are_read_by_the_reference
@@ -82,6 +86,11 @@ jobs:
           if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
             bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
           fi
+      - name: The verified copy, for when the release host is down
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.KEPT_ASSETS }}/fixtures.tar.gz
+          key: kept-asset-${{ env.KEPT_TARBALL }}
       - name: Fetch the kept fixtures
         env:
           GH_TOKEN: ${{ github.token }}

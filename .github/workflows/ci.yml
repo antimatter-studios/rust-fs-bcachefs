@@ -446,6 +446,9 @@ jobs:
     env:
       FLTH_ENGINE: qemu
       BCACHEFS_STOP_FIXTURE_GUEST: "1"
+      # Where a fetched build's verified copy is kept for when the release host is
+      # down (#914). Only main saves one, so a pull request adds no 160 MB entry.
+      KEPT_ASSETS: tmp/kept-assets
     steps:
       - uses: actions/checkout@v4
       # The job's own cgroup is what it held: sampled from here, after
@@ -485,6 +488,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FRESH: ${{ inputs.fresh_fixtures || startsWith(github.ref, 'refs/tags/') }}
         run: bash scripts/kept-fixtures.sh select >> "$GITHUB_OUTPUT"
+      - name: The verified copy, for when the release host is down
+        if: steps.source.outputs.kept == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.KEPT_ASSETS }}/fixtures.tar.gz
+          key: kept-asset-${{ steps.source.outputs.sha256 }}
       - name: Fetch the kept build
         if: steps.source.outputs.kept == 'true'
         env:
