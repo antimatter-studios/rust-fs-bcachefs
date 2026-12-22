@@ -6151,6 +6151,39 @@ mod tests {
         }
     }
 
+    /// Each verdict is the reference's own (#920): a size that does not fit is
+    /// its only finding, and any count that fits is reported.
+    #[test]
+    fn inline_backpointers_in_an_alloc_key_are_named() {
+        for (start, backpointers, bytes, expected) in [
+            (8u32, 0u32, 64, None),
+            (0, 0, 48, None),
+            (8, 0, 72, None),
+            (8, 1, 96, Some("alloc_v4_inline_backpointers")),
+            (8, 1, 104, Some("alloc_v4_inline_backpointers")),
+            (6, 1, 80, Some("alloc_v4_inline_backpointers")),
+            (3, 1, 64, Some("alloc_v4_inline_backpointers")),
+            (4, 1, 64, Some("alloc_v4_inline_backpointers")),
+            (0, 1, 80, Some("alloc_v4_inline_backpointers")),
+            (8, 2, 128, Some("alloc_v4_inline_backpointers")),
+            (6, 5, 208, Some("alloc_v4_inline_backpointers")),
+            (8, 1, 88, Some("alloc_v4_val_size_bad")),
+            (8, 63, 64, Some("alloc_v4_val_size_bad")),
+        ] {
+            let mut value = vec![0; bytes];
+            value[8..12].copy_from_slice(&((start << 2) | (backpointers << 8)).to_le_bytes());
+            let alloc = key(key_type::ALLOC_V4, 93, value);
+            let mut report = Report::default();
+            check_key_fields(btree_id::ALLOC, &alloc, &mut report);
+            let kinds: Vec<_> = report.problems.iter().map(|p| p.kind).collect();
+            assert_eq!(
+                kinds,
+                expected.into_iter().collect::<Vec<_>>(),
+                "start {start}, backpointers {backpointers}, bytes {bytes}"
+            );
+        }
+    }
+
     #[test]
     fn a_stripe_refcount_off_a_stripe_bucket_is_named() {
         for (data_type, refcount, refused) in [
@@ -6216,7 +6249,13 @@ mod tests {
             let alloc = key(key_type::ALLOC_V4, 93, value);
             let mut report = Report::default();
             check_key_fields(btree_id::ALLOC, &alloc, &mut report);
-            assert_eq!(report.clean(), bytes >= 2520, "{bytes}: {report:?}");
+            let kinds: Vec<_> = report.problems.iter().map(|p| p.kind).collect();
+            let expected = if bytes >= 2520 {
+                "alloc_v4_inline_backpointers"
+            } else {
+                "alloc_v4_val_size_bad"
+            };
+            assert_eq!(kinds, [expected], "{bytes}: {report:?}");
         }
         let mut value = vec![0; 64];
         value[8..12].copy_from_slice(&(0xffff_c003u32 | (8 << 2)).to_le_bytes());
