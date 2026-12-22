@@ -641,6 +641,7 @@ fn both_checkers_reject_alloc_v4_values_that_do_not_fit_their_fields() {
             let text = String::from_utf8_lossy(&native.stdout).into_owned()
                 + &String::from_utf8_lossy(&native.stderr);
             let size_refusal = text.contains("bad val size");
+            let inline = alloc_v4::holds_inline_backpointers(&case);
             assert_eq!(size_refusal, case.3.is_some(), "{set} {case:?}: {text}");
             if let Some(reason) = case.3 {
                 assert!(text.contains(reason), "{set} {case:?}: {text}");
@@ -658,6 +659,13 @@ fn both_checkers_reject_alloc_v4_values_that_do_not_fit_their_fields() {
                 if case.2 >= 48 {
                     assert!(text.contains("alloc_v4_val_size_bad"), "{text}");
                 }
+            } else if inline {
+                assert!(
+                    !native.status.success()
+                        && text.contains("backpointers inline")
+                        && text.contains("alloc_v4_inline_backpointers"),
+                    "the reference must report the inline backpointers: {set} {case:?}: {text}"
+                );
             } else {
                 assert!(
                     native.status.success(),
@@ -669,14 +677,18 @@ fn both_checkers_reject_alloc_v4_values_that_do_not_fit_their_fields() {
                 problem.kind == "alloc_v4_val_size_bad"
                     && problem.detail.contains(&position.to_string())
             });
-            if found != size_refusal {
+            let found_inline = report.problems.iter().any(|problem| {
+                problem.kind == "alloc_v4_inline_backpointers"
+                    && problem.detail.contains(&position.to_string())
+            });
+            if found != size_refusal || found_inline != inline {
                 mismatches.push(format!("{set} {case:?}: {:?}", report.problems));
             }
         }
     }
     assert!(
         mismatches.is_empty(),
-        "alloc_v4_val_size_bad disagrees with the reference: {mismatches:#?}"
+        "the alloc_v4 value findings disagree with the reference: {mismatches:#?}"
     );
 }
 

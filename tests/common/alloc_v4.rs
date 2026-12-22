@@ -34,6 +34,13 @@ pub const CASES: &[Case] = &[
     (8, 0, 40, Some("bad val size (40 < 48)")),
 ];
 
+/// Whether the key's size fits its fields and it holds inline backpointers.
+/// Every 1.40 reference reports such a key, and 1.39.7 did not (#920,
+/// docs/clean-room.md). It names a size that does not fit as that alone.
+pub fn holds_inline_backpointers(&(_, backpointers, _, reason): &Case) -> bool {
+    backpointers != 0 && reason.is_none()
+}
+
 pub fn plant(set: &str, (start, backpointers, bytes, _): Case) -> (ScratchImage, Bpos) {
     let source = fixture(&format!("{set}.img"));
     let image = ScratchDir::new("alloc-v4-size").into_image("planted.img");
