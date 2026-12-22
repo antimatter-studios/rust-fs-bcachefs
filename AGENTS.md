@@ -432,6 +432,12 @@ so do tags, `workflow_dispatch` and a release calling `ci.yml`. A push to
 fails any failed, cancelled or skipped job, except a full job skipped on a
 quick run; `tests/scripts/ci-depth.sh` holds that truth table.
 
+A draft runs its pipeline only while it carries the label `run-pipeline:true`:
+when the label is added, and on every push. Without it every job skips but
+`ci-ok`, which fails and names the label. The focused workflows and
+`differential` follow the same rule; `tests/scripts/ci-draft-switch.sh` holds
+all of them to it.
+
 A pull request whose ends cannot be diffed runs the full pipeline, so a range
 git cannot read costs a run and never a test that should have run. The
 fixtures' key is asked by the `fixtures` job (`scripts/kept-fixtures.sh`), not
