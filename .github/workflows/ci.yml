@@ -556,6 +556,16 @@ jobs:
           path: .vm-share/fixtures/crc128-overwrite*.txt
           if-no-files-found: warn
           retention-days: 7
+      # Why a build stopped in the reconcile set (#931): its extents listing
+      # tells lost writes from work the reference never queued. No image.
+      - name: Keep the reconcile record of a build that failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reconcile-record
+          path: .vm-share/fixtures/reconcile.*.txt
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Memory the job held
         # `always()`: a failed job is the reading worth having, so the report
