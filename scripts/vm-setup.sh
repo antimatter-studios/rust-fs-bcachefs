@@ -12,9 +12,9 @@
 # script installs, by role: "the reference formatter", "the reference
 # lister".
 #
-# WHY A CHROOT. The guest is Debian 12, whose libraries are too old for current
-# releases of the tool, and the distribution has no current package of it. A
-# Debian 13 chroot has every library the upstream package needs.
+# WHY A CHROOT. The distribution has no current package of the tool, and the
+# chroot keeps the upstream one and what it needs apart from the guest's own
+# system, so the same build answers whichever guest the harness boots.
 #
 # WHY NO KERNEL MODULE. The formatter populates an image from a directory
 # tree itself (`format --source`), and every reading of an image is done by

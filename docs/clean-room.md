@@ -4004,3 +4004,13 @@ option all exited 0, and `fsck -n` exited 0 on each image. The reference lister
 shows 8 extents `compress lz4` in the lz4 image and 11 `compress gzip` in the
 gzip one. So the reference is the newest version across the release and the
 snapshot suite.
+
+Two more things the newest reference printed or did, black box, 2026-12-22:
+
+- Its FUSE mount refuses a kernel older than Linux 6.7 ("FUSE mounts need
+  io_uring with IORING_OP_FUTEX_WAIT", CI run 51074583134), so the guest is the
+  harness's Debian 13, kernel 6.12.
+- Asked for a sealed image's superblock with no terminal, it runs
+  `systemd-ask-password --timeout=0` where that is installed, and waits. Where
+  it is not, it exits 1 with "error reading passphrase: nothing on stdin to
+  answer, and no systemd password agent". The oracle chroot has no systemd.

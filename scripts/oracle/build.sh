@@ -41,6 +41,13 @@ docker build --build-arg "REF_VERSION=$PIN" \
 docker run --rm --security-opt seccomp=unconfined \
     "$IMAGE" bcachefs version
 
+# With this program the tools wait for a passphrase nobody will type
+# (scripts/oracle/Dockerfile.bcachefs), and the fixture build stops in it.
+if docker run --rm "$IMAGE" sh -c 'command -v systemd-ask-password' >/dev/null; then
+    echo "oracle: the image holds systemd-ask-password: a sealed image would wait for a passphrase" >&2
+    exit 1
+fi
+
 # Exported, not saved: the guest unpacks the rootfs and chroots into it, and a
 # saved image would need a runtime to unpack it again.
 name="bcachefs-oracle-export-$$"

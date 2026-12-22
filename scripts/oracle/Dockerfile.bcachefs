@@ -1,9 +1,8 @@
 # The chroot the guest runs the bcachefs reference tools from, made once in a
 # container instead of in the guest.
 #
-# The guest is Debian 12 and the tools need Debian 13's libraries, so this is a
-# Debian 13 root with the packaged tools in it: no compiler, no source tree and
-# no build log.
+# A Debian 13 root with the packaged tools in it: no compiler, no source tree
+# and no build log.
 #
 #   scripts/oracle/build.sh        # the only caller; it passes REF_VERSION
 #
@@ -14,6 +13,11 @@
 # differential runs install. scripts/oracle/install-reference-debs.sh checks it
 # against the SHA-256 its index records; `3>&2` is its log, because podman's
 # build starts RUN with an fd 3 that cannot be written.
+#
+# NO SYSTEMD. Where systemd-ask-password is installed, the tools ask it for a
+# sealed image's passphrase and wait without limit, terminal or not; the
+# encrypted-passphrase set stopped there. Without it they refuse at once, which
+# is what that set records. scripts/oracle/build.sh fails if it comes back.
 FROM debian:trixie-slim
 # No default: scripts/oracle/build.sh passes the newest version upstream
 # publishes (scripts/oracle/reference-version.sh, #874).
@@ -22,7 +26,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 COPY scripts/oracle/install-reference-debs.sh /tmp/install-reference-debs.sh
 RUN apt-get update -qq \
     && apt-get install -y -qq --no-install-recommends \
-        ca-certificates curl fuse3 uuid-runtime attr >/dev/null \
+        ca-certificates curl fuse3 attr >/dev/null \
     && bash /tmp/install-reference-debs.sh "$REF_VERSION" bcachefs-tools 3>&2 \
     && rm -rf /var/lib/apt/lists/* /tmp/install-reference-debs.sh \
     && ln -s /usr/sbin/bcachefs /usr/local/sbin/bcachefs
