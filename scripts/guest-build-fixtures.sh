@@ -414,6 +414,30 @@ fuse_mount() { # IMAGE OPTIONS LOG
     fuse_kill || return 1
     return 1
 }
+# fuse_fsync: fsync every file and directory under the mount. The daemon is
+# killed, never cleanly unmounted, and on a busy disk a `sync` and a wait did
+# not make its writes durable, where an fsync of each file did (#933). So each
+# set calls this after its last write and before fuse_kill. Nothing is read: a
+# read can change an extent (crc128-overwrite, below).
+fuse_fsync() {
+    python3 - "$ROOT$mnt" <<'PY'
+import os, stat, sys
+def fsync(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+def refuse(error):
+    raise error
+for parent, _, names in os.walk(sys.argv[1], topdown=False, onerror=refuse):
+    for name in sorted(names):
+        path = os.path.join(parent, name)
+        if stat.S_ISREG(os.lstat(path).st_mode):
+            fsync(path)
+    fsync(parent)
+PY
+}
 fuse_unmount() {
     local current
     sync
@@ -595,6 +619,7 @@ import os, random, sys
 with open(os.path.join(sys.argv[1], "f"), "wb") as f:
     f.write(random.Random(128).randbytes(1 << 20))
 PY
+        fuse_fsync || echo "fsync: exit $?"
         sync
         sleep 2
         fuse_kill
@@ -608,6 +633,7 @@ with open(os.path.join(sys.argv[1], "f"), "r+b") as f:
     f.seek(4096)
     f.write(b"overwritten\n" * 341 + b"end\n")
 PY
+            fuse_fsync || echo "fsync: exit $?"
             sync
             sleep 2
             fuse_kill
@@ -654,6 +680,7 @@ rm -f "$ROOT$img"
 truncate -s 64M "$ROOT$img"
 bcachefs-ref format -q --background_compression=lz4 "$img" >"$out/poison.format.txt" 2>&1
 poison_settle() { # STEP
+    fuse_fsync || echo "fsync: exit $?"
     sync
     sleep 2
     fuse_kill
@@ -795,6 +822,7 @@ ec="$age_dir/ec"
     if fuse_mount "$ec-0.img:$ec-1.img:$ec-2.img" rw,noatime "$work/fuse-ec.log"; then
         python3 -c 'import random,sys; sys.stdout.buffer.write(random.Random(9).randbytes(8 << 20))' \
             >"$ROOT$mnt/data" || echo "write: exit $?"
+        fuse_fsync || echo "fsync: exit $?"
         sync
         sleep 5
         fuse_kill
@@ -912,6 +940,7 @@ with open(os.path.join(sys.argv[1], "text"), "wb") as f:
 with open(os.path.join(sys.argv[1], "random"), "wb") as f:
     f.write(random.Random(275).randbytes(1 << 20))
 PY
+        fuse_fsync || echo "fsync: exit $?"
         sync
         sleep 2
         fuse_kill
@@ -926,9 +955,11 @@ for name in ("text", "random"):
         f.seek(65536)
         f.write(b"overwritten\n" * 341 + b"end\n")
 PY
+            fuse_fsync || echo "fsync: exit $?"
             sync
             sleep 2
             manifest "$ROOT$mnt" "$out/encrypted-compressed.json" live
+            fuse_fsync || echo "fsync: exit $?"
             sync
             sleep 3
             fuse_kill
@@ -975,6 +1006,7 @@ import os, random, sys
 with open(os.path.join(sys.argv[1], "wide-macs-random"), "wb") as f:
     f.write(random.Random(276).randbytes(1 << 20))
 PY
+        fuse_fsync || echo "fsync: exit $?"
         sync
         sleep 2
         manifest "$ROOT$mnt" "$out/encrypted-wide-macs.json" live
@@ -1243,6 +1275,7 @@ PY
             done
             printf 'second\n' >"$m/HELLO.TXT" 2>&1 || echo "create HELLO.TXT: exit $?"
             ls -la "$m" "$m/MiXeD"
+            fuse_fsync || echo "fsync: exit $?"
             sync
             sleep 2
             fuse_kill
@@ -1349,6 +1382,7 @@ PY
         # flushed: the wait outlasts its flush delay (1 s by default), as the
         # write study's settle does. Without it the image held none of the
         # above (measured in CI: the lister found only lost+found).
+        fuse_fsync || echo "fsync: exit $?"
         sync
         sleep 2
         fuse_kill
