@@ -1935,6 +1935,22 @@ fn both_checkers_report_a_backpointer_its_extent_does_not_point_at() {
 /// and its exit status is not judged: the reference checker judges what it left.
 #[cfg(feature = "write")]
 fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    write_through_the_reference_mount_using(img, ino, bytes, Path::new(REF_ROOT), &path, 60);
+}
+
+/// [`write_through_the_reference_mount`] with what a test replaces: the root
+/// the mount path is under, the `PATH` the wrapper finds `bcachefs-ref` on, and
+/// how many times, half a second apart, it asks whether the mount is there.
+#[cfg(feature = "write")]
+fn write_through_the_reference_mount_using(
+    img: &Path,
+    ino: u64,
+    bytes: usize,
+    root: &Path,
+    path: &std::ffi::OsStr,
+    startup_polls: usize,
+) {
     use std::io::Write;
     use std::process::Stdio;
 
@@ -1959,7 +1975,7 @@ fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
     let owner = img.parent().unwrap().file_name().unwrap().to_str().unwrap();
     let name = img.file_stem().unwrap().to_str().unwrap();
     let guest_mount = format!("/mnt/check-oracle-{owner}-{name}");
-    let mount = PathBuf::from(format!("{REF_ROOT}{guest_mount}"));
+    let mount = root.join(guest_mount.trim_start_matches('/'));
     std::fs::create_dir(&mount).expect("the invocation's mount path is unused");
     // The mount runs in the foreground under the shared deadline wrapper, so a
     // mount that never returns ends at the same two minutes as every other run.
@@ -1972,6 +1988,7 @@ fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
             "-f",
         ])
         .args(["-o", "rw,noatime", img.to_str().unwrap(), &guest_mount])
+        .env("PATH", path)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -2012,7 +2029,7 @@ fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
         mount: &mount,
         daemon: Some(daemon),
     };
-    let mounted = (0..60).any(|_| {
+    let mounted = (0..startup_polls).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(500));
         is_mounted()
     });
@@ -2052,6 +2069,83 @@ fn write_through_the_reference_mount(img: &Path, ino: u64, bytes: usize) {
     }
     assert!(unmounted, "{}: not unmounted", img.display());
     wrote.unwrap();
+}
+
+/// #929: a mount that never appears fails the case, and its cleanup leaves no
+/// daemon behind. The stand-in is found as `bcachefs-ref` by the same wrapper
+/// and never mounts anything, so this needs no reference tool, fixture or guest
+/// and runs in the unit tier.
+#[cfg(feature = "write")]
+#[test]
+fn a_failed_reference_mount_leaves_no_daemon_running() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    /// The stand-in, stopped when the test ends if the cleanup did not.
+    struct StandIn(libc::pid_t);
+    impl StandIn {
+        /// Whether it still runs. One that was killed and not yet reaped by
+        /// whatever adopted it does not.
+        fn runs(&self) -> bool {
+            let out = Command::new("ps")
+                .args(["-o", "stat=", "-p", &self.0.to_string()])
+                .output()
+                .expect("ps is installed");
+            let state = String::from_utf8_lossy(&out.stdout);
+            !state.trim().is_empty() && !state.trim().starts_with('Z')
+        }
+    }
+    impl Drop for StandIn {
+        fn drop(&mut self) {
+            if self.runs() {
+                // SAFETY: a plain signal to the process this test started.
+                unsafe { libc::kill(self.0, libc::SIGKILL) };
+            }
+        }
+    }
+
+    let dir = ScratchDir::new("check-failed-mount");
+    let bin = dir.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    std::fs::create_dir(dir.join("mnt")).unwrap();
+    let program = bin.join("bcachefs-ref");
+    // It ends by itself after a minute, whatever becomes of this test.
+    std::fs::write(
+        &program,
+        "#!/bin/sh\necho $$ > \"$(dirname \"$0\")/pid\"\nexec sleep 60\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut path = bin.clone().into_os_string();
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap_or_default());
+
+    let failure = std::panic::catch_unwind(|| {
+        let img = dir.join("never-mounts.img");
+        write_through_the_reference_mount_using(&img, 0, 0, dir.path(), &path, 10)
+    });
+    let pid = std::fs::read_to_string(bin.join("pid")).expect("the stand-in started");
+    let stand_in = StandIn(pid.trim().parse().unwrap());
+    let failure = failure.expect_err("a mount that never appears fails the case");
+    let message = failure.downcast_ref::<String>().expect("a message");
+    assert!(
+        message.contains("the reference did not mount"),
+        "the case failed for another reason: {message}"
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while stand_in.runs() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        !stand_in.runs(),
+        "the daemon outlived the failed mount's cleanup"
+    );
+    assert_eq!(
+        std::fs::read_dir(dir.join("mnt")).unwrap().count(),
+        0,
+        "the mount directory was left behind"
+    );
 }
 
 /// The reference checker's status and output, under a time limit.
