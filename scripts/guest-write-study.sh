@@ -13,7 +13,7 @@
 #
 # SETTLING. The pinned release's FUSE daemon aborts when it is unmounted,
 # so a mount never ends in a clean shutdown. Each mount is therefore ended
-# the same way -- a journal flush is waited for, the daemon is killed --
+# the same way -- everything under it is fsynced, the daemon is killed --
 # and the reference checker replays the journal and shuts the filesystem
 # down cleanly (`fsck -y`). It must report no error fixed: a settle that
 # repaired something would put the repair, not the operation, in the diff.
@@ -143,7 +143,31 @@ mount_rw() { # IMAGE
     exit 1
 }
 
+# Every file and directory under the mount, fsynced. On a busy disk a `sync`
+# and a wait did not make the daemon's writes durable, where an fsync of each
+# file did (#933, #936). Directories too: an unlink or a rename may change
+# nothing else. Nothing is read, and a failed fsync fails the study.
+FSYNC_TREE='
+import os, stat, sys
+def fsync(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+def refuse(error):
+    raise error
+for parent, _, names in os.walk(sys.argv[1], topdown=False, onerror=refuse):
+    for name in sorted(names):
+        path = os.path.join(parent, name)
+        if stat.S_ISREG(os.lstat(path).st_mode):
+            fsync(path)
+    fsync(parent)
+'
+fuse_fsync() { run_owned python3 -c "$FSYNC_TREE" "$ROOT$mnt"; }
+
 settle() { # IMAGE NAME
+    fuse_fsync
     sync
     sleep 2
     stop_fuse
