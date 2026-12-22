@@ -479,6 +479,15 @@ jobs:
           sha="$(bash scripts/fixture-key.sh --harness-sha)"
           printf '%s\n' "$sha" > "$RUNNER_TEMP/fixture-harness-sha"
           printf 'LINUX_HARNESS_SHA=%s\n' "$sha" >> "$GITHUB_ENV"
+      # Resolved once, so the key, the guest and the kernel oracle of this build
+      # name one reference even if upstream publishes during the job.
+      - name: Resolve the reference version for the fixture key and build
+        run: |
+          set -euo pipefail
+          version="$(bash scripts/fixture-key.sh --reference-version)"
+          echo "reference bcachefs-tools $version"
+          printf '%s\n' "$version" > "$RUNNER_TEMP/fixture-reference-version"
+          printf 'REFERENCE_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
       - name: A kept build, or a fresh one?
         id: source
         env:
@@ -529,6 +538,7 @@ jobs:
           path: |
             ${{ runner.temp }}/fixtures.tar.gz
             ${{ runner.temp }}/fixture-harness-sha
+            ${{ runner.temp }}/fixture-reference-version
           if-no-files-found: error
           retention-days: 7
       # The record of a hung guest (#500). QEMU writes these as the guest runs,

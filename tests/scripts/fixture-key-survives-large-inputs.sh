@@ -46,6 +46,7 @@ base="$(commit base)" || { echo "FAIL  the scratch repository has no base commit
 
 # The key, as the script prints it, and its exit status.
 export LINUX_HARNESS_SHA=1111111111111111111111111111111111111111
+export REFERENCE_VERSION=1.40.2
 
 run_key() { # OUT ERR ARGS...
     local out="$1" err="$2"

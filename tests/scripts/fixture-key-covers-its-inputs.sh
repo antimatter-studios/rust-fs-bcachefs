@@ -190,6 +190,9 @@ with tempfile.TemporaryDirectory(prefix="fixture-key-guard-") as tmp:
     base = commit("base")
     harness_sha = "1" * 40
     os.environ["LINUX_HARNESS_SHA"] = harness_sha
+    # What the build resolved, so nothing here asks upstream.
+    reference = "1.40.2+git20261222064108.bb3d65943e74"
+    os.environ["REFERENCE_VERSION"] = reference
 
     def key(*args):
         result = run("bash", "scripts/fixture-key.sh", *args, cwd=tree)
@@ -210,6 +213,14 @@ with tempfile.TemporaryDirectory(prefix="fixture-key-guard-") as tmp:
         path.write_bytes(before)
         git("reset", "-q", "--hard", base)
         return result, changed
+
+    # A new upstream version is a new build (#874, #897).
+    check(f"REFERENCE_VERSION: {reference}" in key("--manifest").splitlines(),
+          "the fixture manifest did not record the reference version")
+    check(key("--reference-version") == reference, "the key does not say which reference it holds")
+    os.environ["REFERENCE_VERSION"] = "1.40.3"
+    check(key() != original, "a new reference version did not change the fixture key")
+    os.environ["REFERENCE_VERSION"] = reference
 
     # Test both tag styles with a local remote whose latest has moved past the
     # release. The release tag is annotated, so provenance must use its commit.
@@ -322,6 +333,8 @@ case "$1 $2" in
         done
         cp "$FAKE/asset" "$dir/fixtures.tar.gz"
         printf '%s\n' "$LINUX_HARNESS_SHA" > "$dir/fixture-harness-sha"
+        [ "${FAKE_REFERENCE:-}" = none ] ||
+            printf '%s\n' "${FAKE_REFERENCE:-$REFERENCE_VERSION}" > "$dir/fixture-reference-version"
         ;;
     *) echo "fake gh: unexpected: $*" >&2; exit 2 ;;
 esac
@@ -391,6 +404,16 @@ esac
     check("--event merge_group" in calls and f"--commit {base}" in calls and "--status success" in calls,
           f"promote did not ask for this commit's green queue run: {calls}")
     check("run download 555" in calls and "release create" in calls, f"promote did not keep that run's build: {calls}")
+    # Upstream published after the queue run: the build is kept under the
+    # version it was made with, not the newest one.
+    os.environ["REFERENCE_VERSION"] = "1.40.3"
+    older = key()
+    os.environ["REFERENCE_VERSION"] = reference
+    r, calls = kept("promote", base, FAKE_API="miss", FAKE_RUN="555", FAKE_REFERENCE="1.40.3")
+    check(r.returncode == 0 and f"release create fixtures-{older[:16]}" in calls,
+          f"promote did not key the build by its recorded reference: {calls} {r.stderr}")
+    r, calls = kept("promote", base, FAKE_API="miss", FAKE_RUN="555", FAKE_REFERENCE="none")
+    check(r.returncode != 0 and "release create" not in calls, "a build with no recorded reference was kept")
     r, calls = kept("promote", base, FAKE_API="miss", FAKE_RUN="")
     check(r.returncode == 0 and "::warning::" in r.stdout and "release create" not in calls,
           "a commit with no queue run did not warn and go on")
@@ -439,6 +462,10 @@ fetch = [s for s in steps if "kept-fixtures.sh fetch" in s.get("run", "")]
 check(len(fetch) == 1 and fetch[0].get("if") == "steps.source.outputs.kept == 'true'", "the kept build is not fetched when kept")
 upload = [s for s in steps if str(s.get("uses", "")).startswith("actions/upload-artifact") and s["with"]["name"] == "fixtures"]
 check(len(upload) == 1 and "if" not in upload[0], "the fixtures artifact is not uploaded on both paths")
+resolve = [i for i, s in enumerate(steps) if "fixture-key.sh --reference-version" in s.get("run", "")]
+check(len(resolve) == 1 and "REFERENCE_VERSION=" in steps[resolve[0]]["run"] and resolve[0] < steps.index(source[0]),
+      "the fixtures job does not resolve one reference version before it asks select")
+check(upload and "fixture-reference-version" in upload[0]["with"]["path"], "the fixtures artifact does not record its reference version")
 for name, consumer in ci["jobs"].items():
     needs = consumer.get("needs", [])
     if "fixtures" in ([needs] if isinstance(needs, str) else needs) and name != "ci-ok" and not name.endswith("-gate"):

@@ -468,9 +468,9 @@ uploads the `fixtures` artifact every later job reads.
 The run builds fresh instead, and nothing else makes it, when:
 
 - **The key has no release.** `scripts/fixture-key.sh` hashes the fixture
-  scripts, the reference pin, the harness config and pinned refs, every source
-  file the write verb reaches and what compiles it, the `fixtures` task and the
-  `fixtures` job. `tests/scripts/fixture-key-covers-its-inputs.sh` fails if one
+  scripts, the newest reference version when the build started, the harness
+  config and pinned refs, every source file the write verb reaches and what
+  compiles it, the `fixtures` task and the `fixtures` job. `tests/scripts/fixture-key-covers-its-inputs.sh` fails if one
   is missing. A checker, reader-only or test change is not in it, and reuses the
   images.
 - **A pull request changes the key.** Its own run is then a full one, and builds.

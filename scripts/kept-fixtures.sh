@@ -188,6 +188,11 @@ promote() {
     dir="$(mktemp -d)"
     "$gh" run download "$run" --repo "$repo" --name fixtures --dir "$dir" ||
         die "gh run download: CI run $run tested $commit and holds no fixtures artifact"
+    # The queue run resolved the newest reference then; the newest now can be a
+    # later one, which did not make this build.
+    REFERENCE_VERSION="$(cat "$dir/fixture-reference-version")" ||
+        die "CI run $run recorded no reference version"
+    export REFERENCE_VERSION
     if git -C "$here/.." show HEAD:chores.yml | grep -Fx '  LINUX_HARNESS_REF: latest' >/dev/null; then
         local harness_sha
         harness_sha="$(cat "$dir/fixture-harness-sha")"
