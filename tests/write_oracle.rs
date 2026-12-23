@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-use common::node_splits::NodeCounts;
+use common::node_splits::{long_name, NodeCounts};
 use common::{fixture, ScratchDir, ScratchImage};
 use fs_bcachefs::bkey::key_type;
 use fs_bcachefs::btree::{self, btree_id};
@@ -1723,7 +1723,7 @@ fn long_xattr_names_set_here_are_read_by_the_reference() {
     });
 }
 
-/// Hundreds of operations on 32 KiB nodes: full nodes are rewritten into
+/// Hundreds of operations on 64 KiB nodes: full nodes are rewritten into
 /// fresh buckets or split, roots grow a level, old buckets are freed; the
 /// checker passes the image and the mount reads every file.
 #[test]
@@ -1735,17 +1735,17 @@ fn full_nodes_rewritten_and_split_pass_the_reference() {
     };
     let before = NodeCounts::of(&img);
     let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
-    for i in 0..400 {
+    for i in 0..600 {
         w.create_file(
             d,
-            format!("f{i:05}").as_bytes(),
+            long_name("f", i).as_bytes(),
             format!("file {i}\n").as_bytes(),
             0o644,
         )
         .unwrap_or_else(|e| panic!("create {i}: {e}"));
     }
-    for i in (0..400).step_by(3) {
-        w.unlink(d, format!("f{i:05}").as_bytes()).unwrap();
+    for i in (0..600).step_by(3) {
+        w.unlink(d, long_name("f", i).as_bytes()).unwrap();
     }
     let big = pattern(50_000, 9);
     for i in 0..10 {
@@ -1758,11 +1758,11 @@ fn full_nodes_rewritten_and_split_pass_the_reference() {
     with_reference_mount(&img, |m| {
         assert_eq!(
             std::fs::read_dir(m.join("d")).unwrap().count(),
-            400 - 134 + 10 + 1
+            600 - 200 + 10 + 1
         );
-        for i in (1..400).filter(|i| i % 3 != 0) {
+        for i in (1..600).filter(|i| i % 3 != 0) {
             assert_eq!(
-                std::fs::read(m.join(format!("d/f{i:05}"))).unwrap(),
+                std::fs::read(m.join("d").join(long_name("f", i))).unwrap(),
                 format!("file {i}\n").as_bytes()
             );
         }
@@ -2080,16 +2080,15 @@ fn a_session_longer_than_its_journal_is_read_by_the_reference() {
 }
 
 /// Hundreds of operations on two geometries (#109): 4096-byte blocks with
-/// 32 KiB nodes, and 64 KiB nodes in 128 KiB buckets. The reference
+/// 64 KiB nodes, and 64 KiB nodes in 128 KiB buckets. The reference
 /// checker passes each image and the reference mount reads every file.
 #[test]
 fn nodes_split_on_other_geometries_pass_the_reference() {
-    // 80 creates on block4k: freed buckets are not reused in one session
-    // (#132); at 150 the image held so few free buckets that the reference
-    // checker's own journal stuck ("journal full", CI run 37994531102).
+    // 240 creates on block4k: this small image runs out of free buckets
+    // between 600 and 700, and the reference checker needs room of its own
+    // for its journal ("journal full", CI run 37994531102).
     for (set, dir, n) in [
-        ("block4k.img", "/", 80),
-        // 800: at 400 no dirents node of 64 KiB splits (#943).
+        ("block4k.img", "/", 240),
         ("write-study/base-small-nodes.img", "/d", 800),
     ] {
         let img = scratch(set, &format!("many-{}", set.replace('/', "-")));
@@ -2102,14 +2101,14 @@ fn nodes_split_on_other_geometries_pass_the_reference() {
         for i in 0..n {
             w.create_file(
                 d,
-                format!("g{i:05}").as_bytes(),
+                long_name("g", i).as_bytes(),
                 format!("file {i}\n").as_bytes(),
                 0o644,
             )
             .unwrap_or_else(|e| panic!("{set}: create {i}: {e}"));
         }
         for i in (0..n).step_by(3) {
-            w.unlink(d, format!("g{i:05}").as_bytes()).unwrap();
+            w.unlink(d, long_name("g", i).as_bytes()).unwrap();
         }
         let big = pattern(50_000, 13);
         for i in 0..5 {
@@ -2123,7 +2122,7 @@ fn nodes_split_on_other_geometries_pass_the_reference() {
             let base = m.join(dir.trim_start_matches('/'));
             for i in (1..n).filter(|i| i % 3 != 0) {
                 assert_eq!(
-                    std::fs::read(base.join(format!("g{i:05}"))).unwrap(),
+                    std::fs::read(base.join(long_name("g", i))).unwrap(),
                     format!("file {i}\n").as_bytes(),
                     "{set}"
                 );

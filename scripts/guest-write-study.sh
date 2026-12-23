@@ -198,9 +198,9 @@ settle "$base" base
 dump "$base" base
 cp --sparse=always "$ROOT$base" "$out/base.img"
 # The same base on 4096-byte blocks, for writes on larger blocks (#87).
-# Its nodes are 256k: at the 32k this size of image gets by default a node
-# is eight such blocks, the settled image's nodes had no block left, and
-# this writer appends to a node but cannot rewrite one (#44).
+# Its nodes are 256k, 64 such blocks, so a settled image's nodes have blocks
+# left to append to. By default this size of image gets 64k nodes on the newest
+# reference, 16 such blocks (#945).
 step "write-study: base-bs4k"
 base4k="$work/base-bs4k.img"
 # 128M: the formatter refuses 256k nodes on anything smaller.
