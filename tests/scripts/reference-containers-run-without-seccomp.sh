@@ -27,7 +27,9 @@ cp "$REPO/scripts/differential-fuzz.sh" "$REPO/scripts/differential-reference-in
 cp "$REPO/scripts/oracle/bcachefs.pin" "$REPO/scripts/oracle/install-reference-debs.sh" "$tmp/repo/scripts/oracle/"
 
 # docker as podman answers it: the reference tool fails inside a container
-# that was started under the default seccomp profile.
+# that was started under the default seccomp profile. It reads its stdin to the
+# end first, as `docker exec -i ... bash -s` reads the script: exiting before
+# that kills the sender with SIGPIPE and fails a good install.
 cat >"$tmp/bin/docker" <<'STAND_IN'
 #!/usr/bin/env bash
 case "$1" in
@@ -37,6 +39,7 @@ case "$1" in
         esac
         ;;
     exec)
+        cat >/dev/null
         if [ ! -f "$STATE/unconfined" ]; then
             echo "io_getevents() error: Operation not permitted"
             exit 1
