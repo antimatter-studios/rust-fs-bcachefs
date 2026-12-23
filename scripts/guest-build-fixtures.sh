@@ -979,14 +979,21 @@ sed 's/^/encrypted-wide-macs: /' "$out/encrypted-wide-macs.txt"
 # The unclean encrypted image (#337, part of #277): aged-unclean is the
 # only image left without a clean shutdown, and its journal is plaintext.
 # An encrypted image formatted from the fixture tree has files written
-# through the mount with journal reclaim held off, and the daemon is
-# killed as it is for aged-unclean, so the newest keys are in encrypted
-# journal entries only. The image is copied out unreplayed with the
-# journal lister's view, then the checker replays the scratch copy and a
-# read-only mount of it records the manifest the replay is compared with.
-# encrypted-unclean.txt records the steps; nothing here fails the build,
-# and tests/oracle_encrypted_unclean.rs fails, printing that record, if
-# the image is not unclean or the reference did not replay it.
+# through the mount with journal reclaim held off, so the newest keys are
+# in encrypted journal entries only.
+#
+# THE IMAGE IS TAKEN FROM A STOPPED DAEMON, right after the last fsync
+# (#962). The newest reference marks a mounted filesystem clean once it has
+# been idle for a second or two, whether or not it is being read, so nothing
+# may wait or list the tree first (docs/clean-room.md). What the stopped
+# daemon had written is what a crash at that moment leaves. The daemon then
+# goes on, only for the manifest of the mounted tree.
+#
+# The image is published unreplayed with the journal lister's view, then the
+# checker replays the scratch copy and a read-only mount of it records the
+# manifest the replay is compared with. encrypted-unclean.txt records the
+# steps, and the build stops if the reference does not call the image
+# unclean, lists no key to replay, or cannot replay it.
 step "encrypted-unclean (--encrypted --no_passphrase, left unclean by the reference mount)"
 img="$age_dir/encrypted-unclean.img"
 rm -f "$out/encrypted-unclean.img" "$out/encrypted-unclean.json" "$out/encrypted-unclean.mounted.json"
@@ -1006,11 +1013,12 @@ for i in range(8):
         f.flush()
         os.fsync(f.fileno())
 PY
-        sync
-        sleep 2
+        kill -STOP -- "-$fuse_pid"
+        cp --sparse=always "$ROOT$img" "$out/encrypted-unclean.img"
+        kill -CONT -- "-$fuse_pid"
         manifest "$ROOT$mnt" "$out/encrypted-unclean.mounted.json" live
         fuse_kill
-        cp --sparse=always "$ROOT$img" "$out/encrypted-unclean.img"
+        cp --sparse=always "$out/encrypted-unclean.img" "$ROOT$img"
         bcachefs-ref show-super "$img" >"$out/encrypted-unclean.super.txt" 2>&1 || true
         bcachefs-ref list_journal -a -H "$img" >"$out/encrypted-unclean.journal-headers.txt" 2>&1 ||
             echo "list_journal headers: exit $?"
@@ -1030,6 +1038,18 @@ PY
     rm -f "$ROOT$img"
 } >"$out/encrypted-unclean.txt" 2>&1 || echo "the steps stopped: exit $?" >>"$out/encrypted-unclean.txt"
 sed 's/^/encrypted-unclean: /' "$out/encrypted-unclean.txt"
+grep -q '^Clean: *0' "$out/encrypted-unclean.super.txt" || {
+    echo "encrypted-unclean: the image is marked clean; it was meant to be the unreplayed one" >&2
+    exit 1
+}
+grep -q 'btree_keys: btree=' "$out/encrypted-unclean.journal-dirty.txt" || {
+    echo "encrypted-unclean: the image has no journal key the reference would replay" >&2
+    exit 1
+}
+if grep -E '^(replay: exit|mount: failed|the steps stopped)' "$out/encrypted-unclean.txt" >&2; then
+    echo "encrypted-unclean: the image was not replayed and mounted by the reference" >&2
+    exit 1
+fi
 # The same tree under a known passphrase (#270), so its master key is
 # sealed: the reader tells the two kinds apart, and the passphrase unlock
 # (#273) is learned from this image. The passphrase file holds exactly the

@@ -4024,3 +4024,28 @@ test `tests/scripts/reconcile-fixture-fsyncs-before-the-kill.sh`,
 `scripts/guest-age.py`, and black-box counts of the images that held all four
 files after the reference's FUSE mount was killed: 3 of 5 with `sync`, 3 of 5
 with `sync` and two seconds more, 9 of 9 with an fsync of each file (S8).
+
+## The newest reference marks an idle mount clean (#962, 2026-12-23)
+
+Measured black box (S8) with `1.40.2+git20261223145341.b25ace8dde4f`, in a
+Debian 13 container on x86_64: eight files are written and fsynced through the
+FUSE mount of an encrypted image (`journal_reclaim_delay=60000`), then the
+daemon is killed after a wait. Two images per case; `Clean` is the superblock
+printer's, the keys are the journal lister's `list_journal -d`.
+
+| between the last fsync and the kill | `Clean` | keys to replay |
+|---|---|---|
+| idle 0.25 s | 0, 0 | 32, 20 |
+| idle 1 s | 0, 0 | 0, 20 |
+| idle 1.5 s, 2 s or 4 s | 1 in all six | none |
+| `sync -f`, then no wait | 0, 0 | 20, 20 |
+| `sync -f`, then 2 s | 1, 1 | none |
+| 2 s of reading the whole tree | 1, 1 | none |
+| 2 s or 4 s of one small fsynced write every 50 ms | 0 in all four | 4 to 11 |
+| no wait, image copied from the stopped daemon | 0, 0 | 21, 21 |
+
+So a mount that writes nothing is marked clean between 1 and 1.5 seconds after
+its last write here, and reading it does not count as use. That the mark is
+made by a timer inside the reference is inferred. The `encrypted-unclean` set
+waited two seconds and listed the tree, so its image was clean. It now copies
+the image from the stopped daemon, straight after the last fsync.
