@@ -34,6 +34,15 @@ ROOT="${BCACHEFS_REF_ROOT:-/srv/ref-trixie}"
 out="${BCACHEFS_STUDY_OUT:-/share/fixtures/write-study}"
 scratch='' owner='' fuse_pid='' tool_pid=''
 
+# Whether the study's mount occupies its path. A mount outlives its killed
+# daemon, and every stat of it then fails with ENOTCONN, so `mountpoint` calls
+# it no mount point: only the kernel's mount table still shows it.
+mount_attached() {
+    mountpoint -q "$ROOT$mnt" ||
+        findmnt --kernel --noheadings --raw --nocanonicalize \
+            --mountpoint "$ROOT$mnt" --output ID >/dev/null
+}
+
 stop_fuse() {
     if [ -n "$fuse_pid" ]; then
         kill -KILL -- "-$fuse_pid" "$fuse_pid" 2>/dev/null || true
@@ -48,9 +57,9 @@ stop_fuse() {
         wait "$fuse_pid" 2>/dev/null || true
         fuse_pid=
     fi
-    if mountpoint -q "$ROOT$mnt"; then
+    if mount_attached; then
         fusermount3 -uz "$ROOT$mnt" 2>/dev/null || umount -l "$ROOT$mnt" 2>/dev/null || return 1
-        ! mountpoint -q "$ROOT$mnt" || return 1
+        ! mount_attached || return 1
     fi
 }
 
