@@ -377,3 +377,33 @@ fn a_wrong_refcount_and_a_dangling_reflink_pointer_are_named_by_the_checker() {
     let found = kinds(&img);
     assert!(found.contains(&"reflink_missing"), "{found:?}");
 }
+
+/// The key type the reference lister prints as `inline_data_v2`: small file
+/// data behind a checksum of its own (#959).
+const INLINE_DATA_V2: u8 = 40;
+
+/// The file as the reference wrote it reads back; with one bit of its data or
+/// of its stored checksum changed it is refused, never returned.
+#[test]
+fn checksummed_inline_data_is_verified_before_it_is_read() {
+    for at in [8, 24] {
+        let img = scratch("write-study/base.img", &format!("inline-v2-{at}"));
+        let mut key = keys(&img, btree_id::EXTENTS)
+            .into_iter()
+            .find(|k| k.key_type == INLINE_DATA_V2)
+            .expect("a checksummed inline extent in the fixture");
+        let ino = key.pos.inode;
+        let read = || {
+            Filesystem::open(FileDevice::open(&img).unwrap())
+                .unwrap()
+                .read(ino)
+        };
+        assert_eq!(read().unwrap(), b"an existing file\n");
+        key.value[at] ^= 1;
+        insert(&img, btree_id::EXTENTS, key);
+        match read() {
+            Err(Error::BadChecksum { .. }) => {}
+            other => panic!("byte {at} changed, and the read gave {other:?}"),
+        }
+    }
+}
