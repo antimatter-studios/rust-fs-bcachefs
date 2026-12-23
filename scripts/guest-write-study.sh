@@ -213,14 +213,15 @@ settle "$base4k" base-bs4k
 dump "$base4k" base-bs4k
 cp --sparse=always "$ROOT$base4k" "$out/base-bs4k.img"
 
-# NODES SMALLER THAN BUCKETS (#109): 32k nodes in 128k buckets, the
+# NODES SMALLER THAN BUCKETS (#109): 64k nodes in 128k buckets (the newest
+# reference refuses nodes under 64k, #943), the
 # base image's one directory and file, settled; then a thousand files
 # written through the mount, so the reference grows its btrees there and
 # the dump shows how it places nodes in buckets (alloc, backpointers).
 step "write-study: base-small-nodes"
 small="$work/base-small-nodes.img"
 truncate -s 128M "$ROOT$small"
-format_image "$out/base-small-nodes.format.txt" -q --btree_node_size=32k --bucket_size=128k "$small"
+format_image "$out/base-small-nodes.format.txt" -q --btree_node_size=64k --bucket_size=128k "$small"
 mount_rw "$small"
 mkdir "$ROOT$mnt/d"
 printf 'an existing file\n' >"$ROOT$mnt/d/existing"

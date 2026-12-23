@@ -1021,15 +1021,16 @@ fn nodes_split_on_4096_byte_blocks_with_32k_nodes() {
     many_operations("block4k.img", "/", "many-block4k", 80);
 }
 
-/// 32 KiB nodes in 128 KiB buckets (#109): a new node takes a bucket of
-/// its own and leaves the rest unused.
+/// 64 KiB nodes in 128 KiB buckets (#109): a new node takes a bucket of
+/// its own and leaves the rest unused. 800 creates, because at 400 nodes
+/// of this size no dirents node splits (#943).
 #[test]
 fn nodes_split_where_nodes_are_smaller_than_buckets() {
     many_operations(
         "write-study/base-small-nodes.img",
         "/d",
         "many-small-nodes",
-        400,
+        800,
     );
 }
 
