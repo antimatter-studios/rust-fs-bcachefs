@@ -178,6 +178,7 @@ fn both_checkers_agree_on_what_every_formatter_option_leaves() {
         &["--label=a.b"],
         &["--label=a", "--foreground_target=a"],
         &["--durability=2"],
+        &["--durability=2", "--metadata_replicas=2"],
         &["--failure_domain=z"],
         &["--data_replicas=2"],
         &["--write_error_timeout=60"],
@@ -188,7 +189,7 @@ fn both_checkers_agree_on_what_every_formatter_option_leaves() {
         &["--state=ro"],
         &["--durability=0"],
         &["--metadata_replicas=2"],
-        &["--durability=2", "--metadata_replicas=2"],
+        &["--durability=2", "--metadata_replicas=3"],
         &["--replicas=2"],
     ];
     let mut mismatches = Vec::new();
