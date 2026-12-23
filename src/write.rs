@@ -1511,9 +1511,9 @@ impl<D: BlockDevice> Writer<D> {
                         })?;
                     crate::fs::copy_window(&mut out, from, end, e.file_start * 512, &data);
                 }
-                key_type::INLINE_DATA => {
-                    let n = k.value.len().min(k.size as usize * 512);
-                    crate::fs::copy_window(&mut out, from, end, start, &k.value[..n]);
+                key_type::INLINE_DATA | key_type::INLINE_DATA_V2 => {
+                    let data = crate::extent::inline_bytes(k)?;
+                    crate::fs::copy_window(&mut out, from, end, start, data);
                 }
                 key_type::REFLINK_P => self.reflinked_into(ino, k, &mut out, from, end)?,
                 key_type::RESERVATION | key_type::WHITEOUT | key_type::EXTENT_WHITEOUT => {}

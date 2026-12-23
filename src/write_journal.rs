@@ -742,7 +742,10 @@ impl<D: BlockDevice> Writer<D> {
         if extents.iter().any(|k| {
             !matches!(
                 k.key_type,
-                key_type::EXTENT | key_type::INLINE_DATA | key_type::RESERVATION
+                key_type::EXTENT
+                    | key_type::INLINE_DATA
+                    | key_type::INLINE_DATA_V2
+                    | key_type::RESERVATION
             )
         }) {
             return Ok(Some(AtomicRefusal::TooBig));

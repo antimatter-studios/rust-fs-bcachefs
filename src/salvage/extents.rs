@@ -202,6 +202,7 @@ fn is_extent_key(t: u8) -> bool {
         t,
         key_type::EXTENT
             | key_type::INLINE_DATA
+            | key_type::INLINE_DATA_V2
             | key_type::RESERVATION
             | key_type::ERROR
             | key_type::REFLINK_P
@@ -229,10 +230,10 @@ fn piece_of(k: &FoundKey, start: u64, end: u64) -> ExtentPiece {
             },
             Err(err) => PieceKind::Undecodable(err.to_string()),
         },
-        key_type::INLINE_DATA => {
-            let n = k.key.value.len().min(k.key.size as usize * 512);
-            PieceKind::Inline(k.key.value[..n].to_vec())
-        }
+        key_type::INLINE_DATA | key_type::INLINE_DATA_V2 => match extent::inline_bytes(&k.key) {
+            Ok(data) => PieceKind::Inline(data.to_vec()),
+            Err(err) => PieceKind::Undecodable(err.to_string()),
+        },
         key_type::RESERVATION | key_type::WHITEOUT | key_type::EXTENT_WHITEOUT => PieceKind::Zeros,
         key_type::ERROR => PieceKind::Lost,
         key_type::REFLINK_P => match extent::reflink_p_idx(&k.key.value) {
@@ -252,9 +253,9 @@ fn piece_of(k: &FoundKey, start: u64, end: u64) -> ExtentPiece {
         journal_seq: k.journal_seq,
         key_at: k.key_at,
         key_bytes: k.key_bytes,
-        // A key's value is its last bytes.
-        inline_at: (k.key.key_type == key_type::INLINE_DATA)
-            .then(|| (k.key_at + k.key_bytes).saturating_sub(k.key.value.len() as u64)),
+        // A key's value is its last bytes, and its data the value's last.
+        inline_at: extent::inline_stored_len(&k.key)
+            .map(|len| (k.key_at + k.key_bytes).saturating_sub(len)),
     }
 }
 
