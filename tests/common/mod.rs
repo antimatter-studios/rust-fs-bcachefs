@@ -51,6 +51,17 @@ pub fn fixtures_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".vm-share/fixtures")
 }
 
+/// SIGKILL every process in `child`'s group, which `child` must lead (started
+/// with `process_group(0)`) and which must not have been waited for yet.
+///
+/// A program run under `timeout` needs this: SIGKILL sent to `timeout` alone
+/// cannot be forwarded, and leaves the program running with no deadline (#929).
+pub fn kill_process_group(child: &std::process::Child) {
+    // SAFETY: a plain signal; the unreaped child keeps its process id, and so
+    // its group's, from being reused.
+    unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+}
+
 /// Path of a fixture file, failing the test when it is absent.
 pub fn fixture(name: &str) -> PathBuf {
     let p = fixtures_dir().join(name);
