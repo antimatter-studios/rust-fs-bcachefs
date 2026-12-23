@@ -93,3 +93,33 @@ fn a_superblock_that_records_a_start_is_not_taken_for_new() {
         );
     }
 }
+
+/// One device holds as many metadata replicas as its durability counts for, and
+/// no more (#946). The reference's verdicts are held in the guest by
+/// `one_device_holds_as_many_metadata_replicas_as_its_durability`.
+#[test]
+fn metadata_replicas_are_judged_against_the_durability() {
+    let edits: [(&str, cases::Edit, bool); 6] = [
+        ("durability 1, replicas 1", |b| replicas_on(b, 1, 1), false),
+        ("durability 1, replicas 2", |b| replicas_on(b, 1, 2), true),
+        ("durability 2, replicas 1", |b| replicas_on(b, 2, 1), false),
+        ("durability 2, replicas 2", |b| replicas_on(b, 2, 2), false),
+        ("durability 2, replicas 3", |b| replicas_on(b, 2, 3), true),
+        ("durability 2, replicas 4", |b| replicas_on(b, 2, 4), true),
+    ];
+    let mismatches: Vec<_> = edits
+        .into_iter()
+        .filter(|(_, edit, expected)| {
+            reported(cases::image(SUPERBLOCK, On::All, *edit)) != *expected
+        })
+        .map(|(name, _, expected)| format!("{name}: expected reported={expected}"))
+        .collect();
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
+
+/// The member keeps its durability plus one in bits 4 and 5 of byte 43.
+fn replicas_on(b: &mut [u8], durability: u8, metadata_replicas: u64) {
+    let at = cases::member(b) + 43;
+    b[at] = (b[at] & !0x30) | ((durability + 1) << 4);
+    cases::set_field(b, 0, 48, 4, metadata_replicas);
+}
