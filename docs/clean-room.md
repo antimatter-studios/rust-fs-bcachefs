@@ -4014,3 +4014,13 @@ Two more things the newest reference printed or did, black box, 2026-12-22:
   `systemd-ask-password --timeout=0` where that is installed, and waits. Where
   it is not, it exits 1 with "error reading passphrase: nothing on stdin to
   answer, and no systemd password agent". The oracle chroot has no systemd.
+
+## The reconcile fixture's fsyncs were rewritten (#874, #891, 2026-12-23)
+
+The first version of this fix was dropped, because its author had seen the
+diff of a pull request whose author had read GPL source. An agent that had seen
+neither that diff nor the dropped fix wrote the present one from the failing
+test `tests/scripts/reconcile-fixture-fsyncs-before-the-kill.sh`,
+`scripts/guest-age.py`, and black-box counts of the images that held all four
+files after the reference's FUSE mount was killed: 3 of 5 with `sync`, 3 of 5
+with `sync` and two seconds more, 9 of 9 with an fsync of each file (S8).
