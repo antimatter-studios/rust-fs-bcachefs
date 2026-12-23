@@ -6,7 +6,7 @@
 use crate::common;
 
 use common::fixture;
-use common::node_splits::{nodes, NodeCounts};
+use common::node_splits::{long_name, nodes, NodeCounts};
 use fs_bcachefs::write::Writer;
 use fs_bcachefs::{Error, Filesystem};
 use fs_core::FileDevice;
@@ -512,7 +512,7 @@ fn files_on_4096_byte_blocks_are_written_in_whole_blocks() {
 }
 
 /// Hundreds of operations, one transaction each, on an image whose nodes
-/// are 32 KiB: nodes fill and are rewritten or split, roots grow a level,
+/// are 64 KiB: nodes fill and are rewritten or split, roots grow a level,
 /// and everything still reads back.
 #[test]
 fn full_nodes_are_rewritten_and_split() {
@@ -523,17 +523,17 @@ fn full_nodes_are_rewritten_and_split() {
     };
     let before = NodeCounts::of(&img);
     let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
-    for i in 0..400 {
+    for i in 0..600 {
         w.create_file(
             d,
-            format!("f{i:05}").as_bytes(),
+            long_name("f", i).as_bytes(),
             format!("file {i}\n").as_bytes(),
             0o644,
         )
         .unwrap_or_else(|e| panic!("create {i}: {e}"));
     }
-    for i in (0..400).step_by(3) {
-        w.unlink(d, format!("f{i:05}").as_bytes())
+    for i in (0..600).step_by(3) {
+        w.unlink(d, long_name("f", i).as_bytes())
             .unwrap_or_else(|e| panic!("unlink {i}: {e}"));
     }
     let big: Vec<u8> = (0..50_000u32).map(|i| (i % 251) as u8).collect();
@@ -544,13 +544,14 @@ fn full_nodes_are_rewritten_and_split() {
     drop(w);
     before.assert_split(&img, "write-study/base.img");
     let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
-    assert_eq!(fs.readdir(d).unwrap().len(), 400 - 134 + 10 + 1);
+    assert_eq!(fs.readdir(d).unwrap().len(), 600 - 200 + 10 + 1);
     assert_eq!(
-        fs.read(fs.lookup("/d/f00398").unwrap()).unwrap(),
+        fs.read(fs.lookup(&format!("/d/{}", long_name("f", 398))).unwrap())
+            .unwrap(),
         b"file 398\n"
     );
     assert!(
-        fs.lookup("/d/f00399").is_err(),
+        fs.lookup(&format!("/d/{}", long_name("f", 399))).is_err(),
         "399 is a multiple of 3: unlinked"
     );
     assert!(fs.read(fs.lookup("/d/big9").unwrap()).unwrap() == big);
@@ -981,14 +982,14 @@ fn many_operations(set: &str, dir: &str, test: &str, n: usize) {
     for i in 0..n {
         w.create_file(
             d,
-            format!("g{i:05}").as_bytes(),
+            long_name("g", i).as_bytes(),
             format!("file {i}\n").as_bytes(),
             0o644,
         )
         .unwrap_or_else(|e| panic!("{set}: create {i}: {e}"));
     }
     for i in (0..n).step_by(3) {
-        w.unlink(d, format!("g{i:05}").as_bytes())
+        w.unlink(d, long_name("g", i).as_bytes())
             .unwrap_or_else(|e| panic!("{set}: unlink {i}: {e}"));
     }
     let big: Vec<u8> = (0..50_000u32).map(|i| (i % 249) as u8).collect();
@@ -1001,7 +1002,7 @@ fn many_operations(set: &str, dir: &str, test: &str, n: usize) {
     let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
     let dir = dir.trim_end_matches('/');
     for i in (0..n).filter(|i| i % 3 != 0) {
-        let f = fs.lookup(&format!("{dir}/g{i:05}")).unwrap();
+        let f = fs.lookup(&format!("{dir}/{}", long_name("g", i))).unwrap();
         assert_eq!(
             fs.read(f).unwrap(),
             format!("file {i}\n").as_bytes(),
@@ -1015,20 +1016,18 @@ fn many_operations(set: &str, dir: &str, test: &str, n: usize) {
     );
 }
 
-/// 4096-byte blocks with 32 KiB nodes, the `block4k` geometry (#109). Each
+/// 4096-byte blocks with 64 KiB nodes, the `block4k` geometry (#109). Each
 /// appended bset takes a whole 4096-byte block, so a node fills after about
-/// eight appends and is rewritten into a fresh bucket; the buckets freed
-/// wait for discard and are not reused in one session (#132), so this small
-/// image takes 80 creates, not 400: at 400 it ran out at create 259, and
-/// at 150 the reference checker found no room left for its own journal.
+/// sixteen appends and is rewritten into a fresh bucket. That uses up this
+/// small image: it ran out of free buckets between create 600 and 700, and
+/// 240 creates split both btrees and leave it room (#945).
 #[test]
-fn nodes_split_on_4096_byte_blocks_with_32k_nodes() {
-    many_operations("block4k.img", "/", "many-block4k", 80);
+fn nodes_split_on_4096_byte_blocks_with_64k_nodes() {
+    many_operations("block4k.img", "/", "many-block4k", 240);
 }
 
 /// 64 KiB nodes in 128 KiB buckets (#109): a new node takes a bucket of
-/// its own and leaves the rest unused. 800 creates, because at 400 nodes
-/// of this size no dirents node splits (#943).
+/// its own and leaves the rest unused.
 #[test]
 fn nodes_split_where_nodes_are_smaller_than_buckets() {
     many_operations(
