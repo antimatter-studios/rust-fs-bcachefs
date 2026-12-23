@@ -6,6 +6,7 @@
 use crate::common;
 
 use common::fixture;
+use common::node_splits::{nodes, NodeCounts};
 use fs_bcachefs::write::Writer;
 use fs_bcachefs::{Error, Filesystem};
 use fs_core::FileDevice;
@@ -528,6 +529,7 @@ fn full_nodes_are_rewritten_and_split() {
         let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
         fs.lookup("/d").unwrap()
     };
+    let before = NodeCounts::of(&img);
     let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     for i in 0..400 {
         w.create_file(
@@ -548,6 +550,7 @@ fn full_nodes_are_rewritten_and_split() {
             .unwrap();
     }
     drop(w);
+    before.assert_split(&img, "write-study/base.img");
     let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
     assert_eq!(fs.readdir(d).unwrap().len(), 400 - 134 + 10 + 1);
     assert_eq!(
@@ -986,6 +989,7 @@ fn many_operations(set: &str, dir: &str, test: &str, n: usize) {
         .unwrap()
         .lookup(dir)
         .unwrap();
+    let before = NodeCounts::of(&img);
     let mut w = Writer::open(common::UnsyncedDevice::open_rw(&img)).unwrap();
     for i in 0..n {
         w.create_file(
@@ -1006,6 +1010,7 @@ fn many_operations(set: &str, dir: &str, test: &str, n: usize) {
             .unwrap_or_else(|e| panic!("{set}: big {i}: {e}"));
     }
     drop(w);
+    before.assert_split(&img, set);
     let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
     let dir = dir.trim_end_matches('/');
     for i in (0..n).filter(|i| i % 3 != 0) {
@@ -1840,6 +1845,8 @@ fn every_xattr_a_run_of_batches_inserts_reads_back() {
     }
     w.insert(20, vec![counter]).unwrap();
     drop(w);
+    let split = nodes(&img, btree_id::XATTRS);
+    assert!(split > 1, "no xattrs node split: the btree has {split}");
     let r = fs_bcachefs::check::check(&FileDevice::open(&img).unwrap()).unwrap();
     assert!(r.clean(), "{:?}", r.problems);
 }
