@@ -155,7 +155,7 @@ fn both_checkers_accept_what_every_formatter_option_leaves_started() {
     const ACCEPTED: &[&[&str]] = &[
         &["--block_size=4096"],
         &["--btree_node_size=64k"],
-        &["--bucket_size=64k", "--btree_node_size=32k"],
+        &["--bucket_size=256k", "--btree_node_size=64k"],
         &["--errors=panic"],
         &["--metadata_checksum=none"],
         &["--metadata_checksum=xxhash"],

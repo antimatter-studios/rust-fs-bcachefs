@@ -203,7 +203,7 @@ fn what_the_formatter_was_told_reads_as_the_printer_says() {
         &["--label=device"],
         &["--block_size=4096"],
         &["--btree_node_size=64k"],
-        &["--bucket_size=64k", "--btree_node_size=32k"],
+        &["--bucket_size=256k", "--btree_node_size=64k"],
     ] {
         let what = format!("{args:?}");
         let mut all = vec!["--version=1.38"];
