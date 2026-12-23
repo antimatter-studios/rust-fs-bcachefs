@@ -3298,9 +3298,40 @@ bucket allocation records (`src/check/bucket_sectors.rs`; the cases are in
 `tests/common/started_superblock.rs`). `metadata_replicas` of 2, 3 or 4 on one
 device is reported by the reference under `extent_io_opts_not_set` (#555); because
 this checker currently reads one-device images only, a started superblock bounds
-that value to one. The btree bitmap shift below 58 and `members_v1` in place of
+that value to the durability of the one device (#949, below). The btree bitmap shift below 58 and `members_v1` in place of
 `members_v2` remain findings reported after the reference's filesystem pass under
 `btree_bitmap_not_marked` (#554).
+
+**`metadata_replicas` on a started filesystem is judged against the durability
+(#949, 2026-12-23).** Black-box runs in a Debian 13 container used the newest
+reference, resolved at run time as 1.40.2+git20261223042737.4a5d18716347, on
+256 MiB images. Only printed output and exit status were consulted; no reference
+source was read. Each image was checked three times with `fsck -n`, and every run
+of one image agreed. The exit status, by the durability the reference prints:
+
+| Durability | How the value was set | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| 1 | formatted at 1.38, started by `fsck -y`, then `set-fs-option` | 0 | 1 | 1 | not run |
+| 2 | the same | 0 | 0 | 1 | 1 |
+| 2 | formatted with it at 1.38 and started by `fsck -y` | 0 | 0 | does not start | does not start |
+| 1 | superblock bytes edited on a started 1.39 image | 0 | 1 | 1 | 1 |
+| 2 | the same | 0 | 0 | 1 | 1 |
+| never set, printed as 1 | the same | 0 | 1 | 1 | 1 |
+| 0 | the same | 8 (#954) | 1 | 1 | 1 |
+
+- A value above a durability of 1 or 2 is reported under `extent_io_opts_not_set`
+  once the filesystem has started. Formatted so, it never starts:
+  "ENOSPC_disk_reservation".
+- 1.39.7 agrees on the started images it was given: durability 2 with 2 replicas,
+  formatted or changed later, exits 0, and with 3 exits 9.
+- An image of durability 2 with 2 replicas, first started by a FUSE mount and
+  written to, passed `fsck -n` as well.
+- At a durability of 0, 1.39.7 exits 0 with one replica and the newest reference
+  goes read-only for want of a journal device. That is #954, and this checker's
+  verdict there is unchanged.
+
+So the earlier bound of one was the durability of the images it was measured on,
+all 1. No kernel mount was tried.
 
 **A started superblock needs its journal field.** The reference formatter at
 version 1.38 with only the started bit set produces a superblock without
