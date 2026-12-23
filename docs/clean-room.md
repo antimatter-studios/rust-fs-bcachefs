@@ -3293,13 +3293,29 @@ reference formatter with `--version=1.N`, and copies of them with bytes of the
 superblock changed. Only the tools' printed output and exit status, and the
 bytes of what they wrote, were consulted; no reference source was read.
 
-**What one is.** At every version but 1.39 the formatter says the filesystem
-"will be initialized when it is first mounted". The image then holds its three
+**What one is.** At every version but the reference's current one (the table
+below) the formatter says the filesystem "will be initialized when it is first
+mounted". The image then holds its three
 superblock copies and the layout at sector 7, and no other nonzero byte. Its
 superblock has sequence 0, checksum type 0 and only the `members_v1`,
 `members_v2` and `ext` fields. The reference checker exits 0 and prints
-"initializing new filesystem". At 1.39 the formatter starts the filesystem
-itself, and it holds keys.
+"initializing new filesystem". At its current version the formatter starts the
+filesystem itself, and it holds keys.
+
+**Which version the formatter starts (#950, 2026-12-23).** The one it formats
+when no `--version` is given, and no other. Black box, 256 MiB files, formatted
+with no `--version` and at 1.0, 1.37, 1.38, 1.39, 1.40 and 1.41; read from the
+printer's version and sequence number and from what `fsck -n` prints:
+
+| Reference | Starts itself (sequence 26 when measured) | Leaves to the first start (sequence 0) |
+|---|---|---|
+| 1.39.7 | 1.39, and no `--version` | 1.0, 1.37, 1.38, 1.40, 1.41 |
+| 1.40.2+git20261223042737.4a5d18716347 | 1.40, and no `--version` | 1.0, 1.37, 1.38, 1.39, 1.41 |
+
+So the version moves with the reference. A test that needs a started image
+formats with no `--version`, or asks the reference for its current version, and
+asserts that the image was started. The sequence is not always 26: 28 and 30
+were seen from the newest reference at 1.40. It was never 0 on a started image.
 
 **What the reference goes by.** Bit 0 of the first flag word, in the copy it
 believes (the highest sequence, the later copy on a tie). With it clear, every
