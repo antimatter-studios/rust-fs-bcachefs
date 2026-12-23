@@ -22,6 +22,8 @@ pub mod key_field_bytes;
 pub mod measured_keys;
 pub mod never_started;
 #[cfg(feature = "write")]
+pub mod node_splits;
+#[cfg(feature = "write")]
 pub mod nr_inodes;
 pub mod plant;
 pub mod reference_runs;

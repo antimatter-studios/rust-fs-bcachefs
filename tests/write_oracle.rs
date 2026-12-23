@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
+use common::node_splits::NodeCounts;
 use common::{fixture, ScratchDir, ScratchImage};
 use fs_bcachefs::bkey::key_type;
 use fs_bcachefs::btree::{self, btree_id};
@@ -1736,6 +1737,7 @@ fn full_nodes_rewritten_and_split_pass_the_reference() {
         let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
         fs.lookup("/d").unwrap()
     };
+    let before = NodeCounts::of(&img);
     let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
     for i in 0..400 {
         w.create_file(
@@ -1755,6 +1757,7 @@ fn full_nodes_rewritten_and_split_pass_the_reference() {
             .unwrap();
     }
     drop(w);
+    before.assert_split(&img, "write-study/base.img");
     assert_fsck_clean(&img);
     with_reference_mount(&img, |m| {
         assert_eq!(
@@ -2098,6 +2101,7 @@ fn nodes_split_on_other_geometries_pass_the_reference() {
             .unwrap()
             .lookup(dir)
             .unwrap();
+        let before = NodeCounts::of(&img);
         let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
         for i in 0..n {
             w.create_file(
@@ -2117,6 +2121,7 @@ fn nodes_split_on_other_geometries_pass_the_reference() {
                 .unwrap();
         }
         drop(w);
+        before.assert_split(&img, set);
         assert_fsck_clean(&img);
         with_reference_mount(&img, |m| {
             let base = m.join(dir.trim_start_matches('/'));
