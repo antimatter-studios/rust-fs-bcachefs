@@ -3274,7 +3274,7 @@ an image nothing has started, and `src/check/started_superblock.rs`.
 | minimum version | below 0.14, "version_min < version_btree_ptr_sectors_written", or above the version | below 0.9, or above the version |
 | incompatible version in use | above 1.39, or above the version, "version_incompat > incompat_allowed" | above 1.39 |
 | first feature word | bit 24 or above; bit 9 clear, "new_extent_overwrite not set"; bit 21 set | bit 21 or above |
-| `metadata_replicas` | outside 1..=4 | not 1 |
+| `metadata_replicas` | outside 1..=4 | 0, or above the durability (#946) |
 | `shard_inode_numbers_bits` | no value of it reported | above 8 |
 | `gc_reserve_bytes` | no value of it reported, to 101% of the device | 97% of the device or more |
 | member state, data allowed, durability | no value of them reported | not rw, without journal and btree, durability 0 |
@@ -3378,7 +3378,7 @@ option is what the reference printer calls those bits.
 | `gc_reserve_percent` | outside 5..=20 |
 | `root_reserve_percent` | above 100 |
 | `metadata_checksum`, `data_checksum` | above 3 |
-| `metadata_replicas` | not 1, on one device at any durability |
+| `metadata_replicas` | 0, or above the durability of the one device (#946, below; 1.39.7 reported 2 at a durability of 2) |
 | `data_replicas` | outside 1..=4 |
 | `str_hash` | above 2 |
 | `compression`, `background_compression` | above 3, or a level (flag word 4, bits 56..64) with no type |
@@ -3447,6 +3447,36 @@ of the disagreements are the ones above, and a superblock copy that does not
 read, which this checker reports on every image (#261) while the reference goes
 on with another copy. An encrypted image is refused as every
 encrypted image is, though the reference starts one made with `--no_passphrase`.
+
+**`metadata_replicas` is judged against the durability (#946, 2026-12-23).**
+Black-box runs in a Debian 13 container used the newest reference, resolved at run
+time as 1.40.2+git20261223042737.4a5d18716347, and 1.39.7, on 256 MiB images the
+reference formatter made at versions 1.0, 1.38 and 1.39. Only printed output and
+exit status were consulted; no reference source was read. Each image was checked
+three times with `fsck -n`, and every run of one image agreed.
+
+| Durability | `metadata_replicas` | Newest reference | 1.39.7 |
+|---|---|---|---|
+| 1 | 1 | 0 | 0 |
+| 1 | 2 | 1 | 1 |
+| 2 | 1 | 0 | 0 |
+| 2 | 2 | 0 | 1 |
+| 2 | 3, 4 | 1 | 1 |
+
+Every refusal is "error starting filesystem: ENOSPC_disk_reservation". The formatter
+refuses a durability of 3. What tells the two references apart is only whether they
+start the image with 2 and 2, and the newest one's start is sound:
+
+- Started by its `fsck -y`, the image passed `fsck -n` three times. 1.39.7, which
+  does not start it, exited 0 on the started image as well.
+- Mounted through FUSE, the unstarted image took 41 files, unmounted, passed
+  `fsck -n`, mounted again with the large file's hash unchanged, and passed again.
+- The accounting it left equals that of durability 1 with 1 replica and of
+  durability 2 with 1: `replicas btree: 1/1 [0]`, one copy of each node on the one
+  device. The device's durability counts for the second replica.
+
+So the earlier rule, not 1 at any durability, was a limit of 1.39.7. Which version
+lifted it is not known, and no kernel mount was tried.
 
 The verdicts are in `tests/common/never_started.rs`, and
 `tests/check_oracle_never_started.rs` holds both checkers to them in the guest,

@@ -16,12 +16,10 @@ use super::Report;
 use crate::superblock::Superblock;
 use fs_core::BlockRead;
 
-/// `metadata_replicas` is 1: above that the reference cannot start one device,
-/// even at a durability of 2.
 const BOUNDS: Bounds = Bounds {
     minimum_floor: 14,
     feature_bits_end: 21,
-    metadata_replicas_max: 1,
+    metadata_replicas_max: 4,
     shard_inode_numbers_bits_max: 8,
 };
 /// At or above this share of the device the checker reports the reserve. The
@@ -45,8 +43,20 @@ pub(super) fn judge(sb: &Superblock, sector: u64, dev: &dyn BlockRead, r: &mut R
     if m[42] & 0b110 != 0b110 {
         wrong("the device may not hold both journal and btree".into());
     }
-    if (m[43] >> 4) & 0b11 == 1 {
+    let durability = (m[43] >> 4) & 0b11;
+    if durability == 1 {
         wrong("durability 0".into());
+    }
+    // The reference cannot start one device with more metadata replicas than its
+    // durability counts for (#946). At a durability of 0 one replica is not
+    // reported a second time.
+    let replicas_max = u64::from(durability.saturating_sub(1).max(1));
+    let replicas = bits(sb.flags[0], 48, 4);
+    if replicas > replicas_max {
+        r.add(
+            "invalid_sb_option",
+            format!("metadata_replicas is {replicas}, on one device that holds {replicas_max}"),
+        );
     }
     // In sectors, and what remains has to hold the filesystem's first metadata.
     let sectors = member_sectors(m);
