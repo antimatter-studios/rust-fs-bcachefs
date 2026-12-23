@@ -114,12 +114,17 @@ elif name == 'bcachefs-ref':
             sys.exit(43)
         while True: time.sleep(.01)
     elif op == 'show-super':
-        clean = 0 if args[-1].endswith('/aged.img') and not (case / 'replayed').exists() else 1
+        # The supervisor refuses either set's image when it is clean (#962).
+        unclean = args[-1].endswith(('/aged.img', '/encrypted-unclean.img'))
+        clean = 0 if unclean and not (case / ('replayed-' + Path(args[-1]).name)).exists() else 1
         print('Clean: ', clean)
         print('Bucket size: 32k')
     elif op == 'fsck':
         if mode == 'check-fail': sys.exit(33)
-        if '-y' in args and args[-1].endswith('/aged.img'): (case / 'replayed').touch()
+        if '-y' in args: (case / ('replayed-' + Path(args[-1]).name)).touch()
+    elif op == 'list_journal' and args[-1].endswith('/encrypted-unclean.img') and '-d' in args:
+        # The supervisor refuses an image with no key to replay (#962).
+        print('btree_keys: btree=dirents level=0 u64s 7 type dirent 1:2:3 len 0 ver 0')
     elif op == 'list' and args[-1].endswith('/crc128-overwrite.img') and 'extents' in args:
         # The supervisor refuses a build with no crc128 entry at an offset (#577).
         print('  crc128: c_size 1024 size 1024 offset 16 nonce 0 csum crc32c 0:0  compress none')
