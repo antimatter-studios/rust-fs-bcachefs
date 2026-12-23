@@ -119,7 +119,8 @@ fn written(ranges: &[(u64, Vec<u8>)]) -> ScratchImage {
 
 #[test]
 fn both_checkers_accept_every_version_the_formatter_leaves_to_its_first_start() {
-    for minor in (0..=38).chain([40]) {
+    let current = common::reference_runs::minor_version(&format(DEVICE_BYTES, &[]));
+    for minor in (0..current).chain([current + 1]) {
         let image = format(DEVICE_BYTES, &[&format!("--version=1.{minor}")]);
         let (status, text) = reference_expecting_acceptance(&image);
         assert_eq!(status, 0, "1.{minor}");
@@ -132,7 +133,8 @@ fn both_checkers_accept_every_version_the_formatter_leaves_to_its_first_start() 
 
 #[test]
 fn the_formatter_starts_the_current_version_itself() {
-    let image = format(DEVICE_BYTES, &["--version=1.39"]);
+    let current = common::reference_runs::minor_version(&format(DEVICE_BYTES, &[]));
+    let image = format(DEVICE_BYTES, &[&format!("--version=1.{current}")]);
     common::reference_runs::assert_started(&image);
     let (status, text) = reference_expecting_acceptance(&image);
     assert_eq!(status, 0);
@@ -485,7 +487,7 @@ fn both_checkers_on_a_started_image_that_claims_to_be_new() {
     ];
     let mut mismatches = Vec::new();
     for case in cases {
-        let image = format(DEVICE_BYTES, &["--version=1.39"]);
+        let image = format(DEVICE_BYTES, &[]);
         common::reference_runs::assert_started(&image);
         if case.zero_journal {
             zero_the_journal(&image);
