@@ -746,7 +746,7 @@ impl<D: BlockDevice> Writer<D> {
         for k in extents {
             t.delete(ids::EXTENTS, k);
             match k.key_type {
-                key_type::INLINE_DATA => {}
+                key_type::INLINE_DATA | key_type::INLINE_DATA_V2 => {}
                 key_type::EXTENT => data.push((k.clone(), false)),
                 // A reflink pointer is one reference to each indirect
                 // extent it covers (S1 9.1.6.2); the last one frees it.

@@ -360,6 +360,26 @@ all eight fixture sets.
   checked for every size by tests/oracle_inline_limit.rs). A file grown
   from 100 to 3000 bytes holds no inline data afterwards (S8).
 
+### Checksummed inline data (key type 40, #959)
+
+Measured on fixtures built by reference `1.40.2+git20261223145341.b25ace8dde4f`
+(CI run 51384328166), from the lister's print and the bytes of the same keys
+(S3, S4). That reference's format version is 1.40, printed as
+`inline_data_csum`, and every inline key of its images is of type 40, printed
+as `inline_data_v2`. The value is:
+
+- byte 0: the checksum type, 5 in every key, printed as `crc32c`;
+- bytes 1..8: zero in every key. The lister prints `offset 0` for each; which
+  bytes hold an offset is an open question, so a nonzero one is refused;
+- bytes 8..24: the checksum, little-endian, the unused high bytes zero;
+- bytes 24 on: the data, zero-padded to a whole u64. The lister's `datalen` is
+  this padded length.
+
+The checksum is this crate's type 5 (crc32c from zero, not inverted) over the
+padded data: it held for 3613 of 3613 keys of `kernel`, `aged`, `probe` and
+`write-study/inline-default`. No other checksum type and no encrypted key was
+looked at.
+
 ### What an aged filesystem added (`aged`, S8)
 
 - Feature bits 5 = `journal_seq_blacklist_v3` and 8 = `inline_data`, by the

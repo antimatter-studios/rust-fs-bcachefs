@@ -17,6 +17,7 @@ fn type_name(t: u8) -> String {
         7 => "reservation".into(),
         10 => "dirent".into(),
         17 => "inline_data".into(),
+        40 => "inline_data_v2".into(),
         29 => "inode_v3".into(),
         1 => "whiteout".into(),
         4 => "hash_whiteout".into(),

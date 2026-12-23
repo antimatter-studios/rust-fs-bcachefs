@@ -32,6 +32,7 @@
 //! flags  bits 0..6 = 0b100_0000; bit 7 poisoned; one word
 //! ```
 
+use crate::bkey::{key_type, Bkey};
 use crate::error::{Error, Result};
 use crate::util::le64;
 
@@ -145,6 +146,69 @@ pub mod compression {
 
 fn bits(w: u64, lo: u32, n: u32) -> u64 {
     (w >> lo) & ((1u64 << n) - 1)
+}
+
+/// Where the data starts in an `inline_data_v2` value: after the checksum's
+/// type in byte 0 and its 16 bytes at 8.
+const INLINE_V2_DATA: usize = 24;
+
+/// The bytes an inline key holds: an `inline_data` value whole, or an
+/// `inline_data_v2` value past its header once its checksum holds
+/// (docs/clean-room.md, "Checksummed inline data"). Both are zero-padded to a
+/// whole u64, and neither gives more than the sectors its key covers.
+pub fn inline_bytes(k: &Bkey) -> Result<&[u8]> {
+    let data = if k.key_type == key_type::INLINE_DATA_V2 {
+        inline_v2_data(&k.value)?
+    } else {
+        &k.value
+    };
+    Ok(&data[..data.len().min(k.size as usize * 512)])
+}
+
+/// How many bytes at the end of an inline key's value are its data, padding
+/// included; `None` for a key of another type.
+pub(crate) fn inline_stored_len(k: &Bkey) -> Option<u64> {
+    let header = match k.key_type {
+        key_type::INLINE_DATA => 0,
+        key_type::INLINE_DATA_V2 => INLINE_V2_DATA,
+        _ => return None,
+    };
+    Some(k.value.len().saturating_sub(header) as u64)
+}
+
+fn inline_v2_data(v: &[u8]) -> Result<&[u8]> {
+    if v.len() < INLINE_V2_DATA {
+        return Err(Error::Corrupt(format!(
+            "inline_data_v2 value of {} bytes, shorter than its header",
+            v.len()
+        )));
+    }
+    let (header, data) = v.split_at(INLINE_V2_DATA);
+    // Zero in every key seen. The lister prints an offset, always 0, so a
+    // value here may move the data: refused, not guessed at.
+    if header[1..8].iter().any(|&b| b != 0) {
+        return Err(Error::Unsupported(
+            "inline_data_v2 header bytes 1..8 are not zero".into(),
+        ));
+    }
+    let csum_type = header[0];
+    if !crate::csum::is_known(csum_type) {
+        return Err(Error::Unsupported(format!(
+            "inline_data_v2 checksum type {csum_type}"
+        )));
+    }
+    let stored = le64(header, 8);
+    crate::csum::verify(csum_type, data, stored).map_err(|computed| Error::BadChecksum {
+        what: "inline data",
+        stored,
+        computed,
+    })?;
+    if le64(header, 16) != 0 {
+        return Err(Error::Corrupt(
+            "inline_data_v2 checksum has bits past its type's width".into(),
+        ));
+    }
+    Ok(data)
 }
 
 /// The name of an extent entry kind, by the position of its first set bit,

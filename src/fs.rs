@@ -670,6 +670,7 @@ impl<D: BlockRead> Filesystem<D> {
                 k.key_type,
                 crate::bkey::key_type::EXTENT
                     | crate::bkey::key_type::INLINE_DATA
+                    | crate::bkey::key_type::INLINE_DATA_V2
                     | crate::bkey::key_type::RESERVATION
                     | crate::bkey::key_type::ERROR
                     | crate::bkey::key_type::REFLINK_P
@@ -709,14 +710,14 @@ impl<D: BlockRead> Filesystem<D> {
                     let data = self.extent_data(&k, &e)?;
                     copy_window(&mut out, offset, end, e.file_start * 512, &data);
                 }
-                crate::bkey::key_type::INLINE_DATA => {
+                crate::bkey::key_type::INLINE_DATA | crate::bkey::key_type::INLINE_DATA_V2 => {
                     // The value is the data itself, zero-padded to a whole
                     // u64, and the key covers `size` sectors ending at its
                     // position like any extent (S3: the lister prints the
                     // bytes and a `datalen` equal to the value length; S4:
                     // the bytes match the file the mount wrote).
-                    let n = k.value.len().min(k.size as usize * 512);
-                    copy_window(&mut out, offset, end, key_start, &k.value[..n]);
+                    let data = crate::extent::inline_bytes(&k)?;
+                    copy_window(&mut out, offset, end, key_start, data);
                 }
                 // A reservation is space with no data yet, a whiteout hides
                 // what a farther snapshot had there: both read as zeros.
