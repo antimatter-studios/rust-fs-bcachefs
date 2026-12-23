@@ -82,6 +82,7 @@ fn format(args: &[&str]) -> ScratchImage {
         .expect("chore test:vm provides the reference formatter")
     });
     assert!(out.status.success(), "format {args:?} failed");
+    common::reference_runs::assert_started(&image);
     image
 }
 

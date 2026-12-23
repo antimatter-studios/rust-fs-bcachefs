@@ -133,6 +133,7 @@ fn both_checkers_accept_every_version_the_formatter_leaves_to_its_first_start() 
 #[test]
 fn the_formatter_starts_the_current_version_itself() {
     let image = format(DEVICE_BYTES, &["--version=1.39"]);
+    common::reference_runs::assert_started(&image);
     let (status, text) = reference_expecting_acceptance(&image);
     assert_eq!(status, 0);
     assert!(!text.contains("initializing new filesystem"));
@@ -449,6 +450,7 @@ fn both_checkers_on_a_started_image_that_claims_to_be_new() {
     let mut mismatches = Vec::new();
     for case in cases {
         let image = format(DEVICE_BYTES, &["--version=1.39"]);
+        common::reference_runs::assert_started(&image);
         if case.zero_journal {
             zero_the_journal(&image);
         }

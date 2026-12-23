@@ -93,6 +93,25 @@ pub fn output(args: &[&str], image: &Path) -> Output {
     output_under(WRAPPER, args, image)
 }
 
+/// Fails unless the reference printer shows that this image was started: a
+/// formatted image nothing has started has sequence 0 (docs/clean-room.md,
+/// "Images formatted and never started"). A test of a started filesystem that
+/// gets the other kind checks less than its name says (#950).
+pub fn assert_started(image: &Path) {
+    let out = output(&["show-super"], image);
+    assert!(out.status.success(), "the reference printer refused it");
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let sequence = text
+        .lines()
+        .find_map(|line| line.strip_prefix("Sequence number:"))
+        .expect("the reference printer shows the sequence number")
+        .trim();
+    assert_ne!(
+        sequence, "0",
+        "the reference formatter did not start this image"
+    );
+}
+
 /// [`output`], under [`SLOW_WRAPPER`]'s deadline: only for a case measured to
 /// be slow, never to make a hang pass.
 pub fn slow_output(args: &[&str], image: &Path) -> Output {
