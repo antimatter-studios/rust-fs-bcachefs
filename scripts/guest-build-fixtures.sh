@@ -709,6 +709,10 @@ cp --sparse=always "$ROOT$img" "$out/poison.img"
 # files are written through the mount and while the checker replays the
 # journal, so the work is never done. A build whose image still holds no key
 # in either btree fails here, by name.
+# The mount is killed, not unmounted, so the image holds only what the daemon
+# had written out. Measured on the reference, all four files were there after
+# a `sync` in 3 builds of 5, after a `sync` and two seconds more in 3 of 5,
+# and after an fsync of each file in 9 of 9. So each file is fsynced.
 step "reconcile (background compression, written with reconcile off)"
 img="$age_dir/reconcile.img"
 rm -f "$ROOT$img"
@@ -719,8 +723,14 @@ python3 - "$ROOT$mnt" <<'PY'
 import os, sys
 m = sys.argv[1]
 for i in range(4):
-    with open(os.path.join(m, "file%d" % i), "wb") as f:
+    path = os.path.join(m, "file%d" % i)
+    with open(path, "wb") as f:
         f.write(b"".join(b"%08d a line that waits to be compressed\n" % j for j in range(4000)))
+        try:
+            f.flush()
+            os.fsync(f.fileno())
+        except OSError as e:
+            sys.exit("reconcile: %s could not be made durable: %s" % (path, e))
 PY
 sync
 fuse_kill
