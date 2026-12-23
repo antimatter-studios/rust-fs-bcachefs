@@ -16,6 +16,14 @@ fn scratch(name: &str, test: &str) -> common::ScratchImage {
     img
 }
 
+/// The longest extent the writer cuts on `img`, in sectors: one bucket of the
+/// image's own size, and never more than the 128 a crc32 entry describes
+/// (#964: 32 KiB buckets cut at 64 sectors, 64 KiB ones at 128).
+fn longest_extent(img: &std::path::Path) -> u64 {
+    let sb = fs_bcachefs::superblock::Superblock::read(&FileDevice::open(img).unwrap()).unwrap();
+    u64::from(sb.members().unwrap()[0].bucket_size).min(128)
+}
+
 /// A time the inode cannot hold -- before the Unix epoch, before the
 /// filesystem's time base, or past the range of its nanoseconds -- is refused
 /// before anything is written (#704, WRT-05). A time it can hold is written,
@@ -922,7 +930,12 @@ fn files_on_every_data_checksum_and_compression_read_back() {
                     c[0] >= 1 && c[1] == 137 && c[2] < 137,
                     "{set}: the compressed counter grew by {c:?}"
                 );
-                assert_eq!(inc, vec![3, 137, 137], "{set}: the incompressible counter");
+                let extents = 137u64.div_ceil(longest_extent(&img));
+                assert_eq!(
+                    inc,
+                    vec![extents, 137, 137],
+                    "{set}: the incompressible counter"
+                );
             }
             _ => assert_eq!(inc, vec![0, 0, 0], "{set}: the incompressible counter"),
         }
@@ -2021,36 +2034,86 @@ impl fs_core::BlockDevice for FailingRw {
 /// points: the superblock still says "replay me", so everything committed is
 /// read back through the journal, this crate's checker passes the image, the
 /// writer commits nothing more, and a new writer goes on from there.
+///
+/// The files are as large as the image's geometry allows (#964): the journal
+/// must fill before the volume does. 2 MiB files do that on 32 KiB buckets;
+/// on 64 KiB ones the volume is full after 28 of them and 1 MiB files do it.
 #[test]
 fn a_reclaim_stopped_part_way_leaves_the_journal_to_replay() {
-    let bytes: Vec<u8> = (0..(1 << 21)).map(|i| (i % 241) as u8).collect();
-    let dir = {
+    let (dir, extent) = {
         let img = scratch("write-study/base.img", "local-reclaim-dir");
         let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
-        fs.lookup("/d").unwrap()
+        (
+            fs.lookup("/d").unwrap(),
+            longest_extent(&img) as usize * 512,
+        )
     };
-    let create = |img: &std::path::Path, i: usize, writes_left: u64| {
+    let create_of = |img: &std::path::Path, i: usize, bytes: &[u8], writes_left: u64| {
         let dev = FailingRw::new(FileDevice::open_rw(img).unwrap(), writes_left);
         let mut w = Writer::open_journalled(dev).unwrap();
-        let made = w.create_file(dir, format!("f{i}").as_bytes(), &bytes, 0o644);
+        let made = w.create_file(dir, format!("f{i}").as_bytes(), bytes, 0o644);
         let written = w.device().written.load(std::sync::atomic::Ordering::SeqCst);
         (w, made, written)
     };
-    // How many files fill the journal: the one that reclaims writes far more.
-    let img = scratch("write-study/base.img", "local-reclaim-find");
-    let mut before = None;
-    for i in 0..40 {
-        let (_, made, written) = create(&img, i, u64::MAX);
-        made.unwrap();
-        // Its data's 64 buckets, its entry, and the superblock on a first one.
-        if written > 64 + 8 {
-            before = Some((i, written));
-            break;
+    // The oldest entry a replay needs, as the newest entry on disk names it:
+    // only a reclaim moves it.
+    let window_start = |img: &std::path::Path| -> u64 {
+        let dev = FileDevice::open(img).unwrap();
+        let sb = fs_bcachefs::superblock::Superblock::read(&dev).unwrap();
+        let entries = fs_bcachefs::journal::read_entries(&dev, &sb).unwrap();
+        entries.iter().max_by_key(|j| j.seq).unwrap().last_seq
+    };
+    // How many files fill the journal: the one that reclaims moves the start
+    // of the replay window. Files the volume has no room for before that are
+    // halved.
+    let fill = |bytes: &[u8]| -> Option<(usize, u64)> {
+        let img = scratch("write-study/base.img", "local-reclaim-find");
+        let mut start = None;
+        for i in 0.. {
+            let (w, made, written) = create_of(&img, i, bytes, u64::MAX);
+            drop(w);
+            match made {
+                Ok(_) => {}
+                // The volume is full of data. A reclaim refused for want of
+                // buckets says otherwise, and fails the test.
+                Err(Error::Unsupported(why)) if why.contains("are kept for btree nodes") => {
+                    return None
+                }
+                Err(e) => panic!("file {i} of {} bytes: {e}", bytes.len()),
+            }
+            let now = window_start(&img);
+            if *start.get_or_insert(now) != now {
+                return Some((i, written));
+            }
         }
-    }
-    let (filling, written) = before.expect("forty files never filled the journal");
+        unreachable!("the volume fills")
+    };
+    let (bytes, filling, written) =
+        std::iter::successors(Some(1usize << 21), |n| Some(n / 2).filter(|&n| n >= extent))
+            .find_map(|len| {
+                let bytes: Vec<u8> = (0..len).map(|i| (i % 241) as u8).collect();
+                fill(&bytes).map(|(filling, written)| (bytes, filling, written))
+            })
+            .expect("no size of file filled the journal before the volume: no reclaim is reached");
+    let create =
+        |img: &std::path::Path, i: usize, writes_left: u64| create_of(img, i, &bytes, writes_left);
+    // The file's data is written first, one write an extent; the reclaim's
+    // writes follow it.
+    let data = bytes.len().div_ceil(extent) as u64;
+    assert!(
+        written > data + 6 + 12,
+        "{written} writes, {data} of them data: the reclaim is too short to stop in"
+    );
 
-    for k in [65, 66, 67, 70, written / 2, written - 12] {
+    for k in [
+        data + 1,
+        data + 2,
+        data + 3,
+        data + 6,
+        written / 2,
+        data + (written - data) / 2,
+        written - 12,
+    ] {
         let test = format!("local-reclaim-stop-{k}");
         let img = scratch("write-study/base.img", &test);
         for i in 0..filling {
@@ -2058,10 +2121,19 @@ fn a_reclaim_stopped_part_way_leaves_the_journal_to_replay() {
         }
         let (mut w, made, _) = create(&img, filling, k);
         assert!(made.is_err(), "{test}: its writes failed and it succeeded");
+        let after = w.create_file(dir, b"after", b"after", 0o644);
         assert!(
-            w.create_file(dir, b"after", b"after", 0o644).is_err(),
+            after.is_err(),
             "{test}: this writer committed after its reclaim stopped"
         );
+        // A stop past the data is a stop inside the reclaim.
+        if k > data {
+            let why = after.unwrap_err().to_string();
+            assert!(
+                why.contains("reclaim of the journal stopped part way"),
+                "{test}: no reclaim was stopped: {why}"
+            );
+        }
         drop(w);
         let sb = fs_bcachefs::superblock::Superblock::read(&FileDevice::open(&img).unwrap());
         assert!(
