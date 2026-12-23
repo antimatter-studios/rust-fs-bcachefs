@@ -299,8 +299,9 @@ fn after_the_reference_starts_it_the_listing_is_the_listers() {
 #[test]
 fn the_current_version_is_started_by_the_formatter_and_lists() {
     let image = format(&["--version=1.39"]);
+    common::reference_runs::assert_started(&image);
     assert_eq!(property(&image, "bcachefs.started"), "true");
-    assert_properties_are_the_printers(&image, "1.39");
+    assert_properties_are_the_printers(&image, "the current version");
     let out = fs_bcachefs(&image, &["ls"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert!(text(&out.stdout).contains("lost+found"));
