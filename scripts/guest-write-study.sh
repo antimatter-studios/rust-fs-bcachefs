@@ -117,6 +117,21 @@ run_owned() {
 bcachefs-ref() { run_owned bcachefs-ref "$@"; }
 cp() { run_owned cp "$@"; }
 
+# format_image LOG OPTION... IMAGE: format IMAGE with the formatter's output in
+# LOG. When it fails, its command, status and output go to the job's log too:
+# LOG stays in the guest's share, which goes with the runner (#943).
+format_image() {
+    local log="$1" status=0
+    shift
+    bcachefs-ref format "$@" >"$log" 2>&1 || status=$?
+    if [ "$status" != 0 ]; then
+        echo "write-study: command failed with status $status: bcachefs-ref format $*" >&2
+        echo "write-study: the tail of $log:" >&2
+        tail -n 60 -- "$log" >&2
+    fi
+    return "$status"
+}
+
 mkdir -p "$out" "$ROOT/var/tmp"
 scratch="$(mktemp -d "$ROOT/var/tmp/write-study.XXXXXXXX")"
 work="${scratch#"$ROOT"}"
@@ -175,7 +190,7 @@ dump() { # IMAGE NAME
 step "write-study: base"
 base="$work/base.img"
 truncate -s 64M "$ROOT$base"
-bcachefs-ref format -q "$base" >/dev/null
+format_image "$scratch/format.log" -q "$base"
 mount_rw "$base"
 mkdir "$ROOT$mnt/d"
 printf 'an existing file\n' >"$ROOT$mnt/d/existing"
@@ -190,7 +205,7 @@ step "write-study: base-bs4k"
 base4k="$work/base-bs4k.img"
 # 128M: the formatter refuses 256k nodes on anything smaller.
 truncate -s 128M "$ROOT$base4k"
-bcachefs-ref format -q --block_size=4096 --btree_node_size=256k "$base4k" >/dev/null
+format_image "$scratch/format.log" -q --block_size=4096 --btree_node_size=256k "$base4k"
 mount_rw "$base4k"
 mkdir "$ROOT$mnt/d"
 printf 'an existing file\n' >"$ROOT$mnt/d/existing"
@@ -205,8 +220,7 @@ cp --sparse=always "$ROOT$base4k" "$out/base-bs4k.img"
 step "write-study: base-small-nodes"
 small="$work/base-small-nodes.img"
 truncate -s 128M "$ROOT$small"
-bcachefs-ref format -q --btree_node_size=32k --bucket_size=128k "$small" \
-    >"$out/base-small-nodes.format.txt" 2>&1
+format_image "$out/base-small-nodes.format.txt" -q --btree_node_size=32k --bucket_size=128k "$small"
 mount_rw "$small"
 mkdir "$ROOT$mnt/d"
 printf 'an existing file\n' >"$ROOT$mnt/d/existing"
@@ -265,7 +279,7 @@ for variant in 'inline-default|' 'inline-bs4k|--block_size=4096'; do
     img="$work/$name.img"
     truncate -s 128M "$ROOT$img"
     # shellcheck disable=SC2086 # $opts is empty or one option
-    bcachefs-ref format -q $opts "$img" >"$out/$name.format.txt" 2>&1
+    format_image "$out/$name.format.txt" -q $opts "$img"
     mount_rw "$img"
     M="$ROOT$mnt"
     mkdir "$M/d"
@@ -294,7 +308,7 @@ COLLIDE="CAAAAAAAAAAAAAAA CBBF@MBKAAAAAAAA COA@GJOCFAAAAAAA CLBGFFLIFAAAAAAA"
 step "write-study: collide"
 img="$work/collide.img"
 truncate -s 64M "$ROOT$img"
-bcachefs-ref format -q --str_hash=crc32c "$img" >"$out/collide.format.txt" 2>&1
+format_image "$out/collide.format.txt" -q --str_hash=crc32c "$img"
 mount_rw "$img"
 mkdir "$ROOT$mnt/d"
 for n in $COLLIDE plain; do printf '%s\n' "$n" >"$ROOT$mnt/d/$n"; done
@@ -320,7 +334,7 @@ done
 step "write-study: options"
 img="$work/options.img"
 truncate -s 64M "$ROOT$img"
-bcachefs-ref format -q "$img" >"$out/options.format.txt" 2>&1
+format_image "$out/options.format.txt" -q "$img"
 mount_rw "$img"
 M="$ROOT$mnt"
 mkdir "$M/o"
@@ -362,7 +376,7 @@ cp --sparse=always "$ROOT$img" "$out/options.img"
 step "write-study: kvdb-options"
 img="$work/kvdb-options.img"
 truncate -s 64M "$ROOT$img"
-bcachefs-ref format -q "$img" >"$out/kvdb-options.format.txt" 2>&1
+format_image "$out/kvdb-options.format.txt" -q "$img"
 mount_rw "$img"
 printf 'a file to give an option\n' >"$ROOT$mnt/own"
 ino="$(stat -c %i "$ROOT$mnt/own")"
@@ -388,7 +402,7 @@ grep -v '^\(Using\|starting\|  with\|recovering\|Journal\|going\|clean\|.*\.\.\.
 SETX='import os,sys; os.setxattr(sys.argv[1], sys.argv[2], sys.argv[3].encode())'
 img="$work/xattr.img"
 truncate -s 64M "$ROOT$img"
-bcachefs-ref format -q "$img" >"$out/xattr.format.txt" 2>&1
+format_image "$out/xattr.format.txt" -q "$img"
 for step in \
     'xattr-first|mkdir "$M/x"; printf "one attribute" >"$M/x/one.txt"; python3 -c "$SETX" "$M/x/one.txt" user.greeting hello' \
     'xattr-dir|python3 -c "$SETX" "$M/x" user.on-a-directory dir' \
@@ -411,7 +425,7 @@ done
 # Then the second is removed, and set again, each step settled and dumped.
 img="$work/xcollide.img"
 truncate -s 64M "$ROOT$img"
-bcachefs-ref format -q --str_hash=crc32c "$img" >"$out/xcollide.format.txt" 2>&1
+format_image "$out/xcollide.format.txt" -q --str_hash=crc32c "$img"
 RMX='import os,sys; os.removexattr(sys.argv[1], sys.argv[2])'
 for step in \
     'xcollide|mkdir "$M/x"; printf "c" >"$M/x/f"; for n in $COLLIDE; do python3 -c "$SETX" "$M/x/f" "user.$n" "$n"; done; for n in $(seq 1 24); do python3 -c "$SETX" "$M/x/f" "user.$(head -c "$n" /dev/zero | tr "\\0" k)" v; done; python3 -c "$SETX" "$M/x" trusted.t d' \
