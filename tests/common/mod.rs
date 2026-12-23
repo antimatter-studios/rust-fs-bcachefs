@@ -21,6 +21,7 @@ pub mod key_field_bytes;
 #[cfg(feature = "write")]
 pub mod measured_keys;
 pub mod never_started;
+pub mod node_records;
 #[cfg(feature = "write")]
 pub mod nr_inodes;
 pub mod plant;

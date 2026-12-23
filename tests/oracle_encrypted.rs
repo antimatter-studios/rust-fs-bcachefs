@@ -17,13 +17,13 @@
 
 use crate::common;
 
-use common::{fixture, fixtures_dir, manifest, read_text, ScratchDir};
+use common::{fixture, fixtures_dir, manifest, node_records, read_text, ScratchDir};
 use fs_bcachefs::bkey::{self, BkeyFormat};
 use fs_bcachefs::btree::{self, NodePtr};
 use fs_bcachefs::extent::DataExtent;
 use fs_bcachefs::superblock::Superblock;
 use fs_bcachefs::{Error, Filesystem};
-use fs_core::FileDevice;
+use fs_core::{BlockRead, FileDevice};
 use sha2::{Digest, Sha256};
 
 /// Btree names in S1's order (11.3), each id its index, as the lister
@@ -212,10 +212,23 @@ fn refused_with_one_byte_changed(at: usize) -> String {
 
 /// A node whose MAC does not verify is refused by name: a byte of its
 /// encrypted keys, of its encrypted header (the key format), and of its
-/// bset header, which is stored in the clear but covered by the MAC.
+/// bset header, which is stored in the clear but covered by the MAC. The
+/// node's own headers say where its keys are and what each MAC covers (#961).
 #[test]
 fn a_node_whose_mac_does_not_verify_is_refused_as_a_bad_checksum() {
-    for (what, at) in [("a key", 200), ("the header", 90), ("the bset header", 144)] {
+    let dev = FileDevice::open(fixture("encrypted.img")).unwrap();
+    let sb = Superblock::read(&dev).unwrap();
+    let (node, len) = inodes_root(&sb);
+    let mut bytes = vec![0; len];
+    dev.read_at(node, &mut bytes).unwrap();
+    let block = sb.block_size as usize * 512;
+    let key = node_records::key_byte(&bytes, block).expect("a record with keys in the inodes root");
+    let records = node_records::records(&bytes, block);
+    for (what, at) in [("a key", key), ("the header", 90), ("the bset header", 144)] {
+        assert!(
+            records.iter().any(|r| r.covered.contains(&at)),
+            "{what} (byte {at}) is in no record a MAC covers"
+        );
         let refused = refused_with_one_byte_changed(at);
         assert!(
             refused.contains("MAC"),

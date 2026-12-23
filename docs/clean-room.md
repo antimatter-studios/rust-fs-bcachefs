@@ -201,6 +201,17 @@ all eight fixture sets.
   (S4: the XOR is constant across every fixture).
 - Checksum: from byte 16 of the record to the end of its keys; type 1
   standard crc32c, 2 CRC-64/WE, 7 XXH64 (S4, checked).
+- The first bset may be empty, and what follows it is then padding no
+  checksum covers. The formatter `1.40.2+git20261223145341.b25ace8dde4f`
+  writes every node so (#961, S4; the fixtures artifact of CI run
+  51384328166, 2026-12-23): in all 12 nodes of `default.img` and all 12 of
+  `encrypted.img`, the bset at 136 has u64s 0, its record ends at byte 160,
+  bytes 160..512 are zero, and the keys start in the record at 512. In
+  `default.img` the crc32c over bytes 16..160 is the stored one on all 12.
+  Earlier builds mix both kinds: 14 of the 33 nodes in the `default.img` of
+  CI run 49638124482 have an empty first bset, and 19 have keys in it. A
+  test that damages a node takes its byte from the node's headers
+  (`tests/common/node_records.rs`), not from a fixed offset.
 - btree_ptr_v2 value: mem_ptr u64 (unread), seq u64, sectors_written u16,
   flags u16, min_key, then extent pointers (S1 names; S4 layout).
 - Btree ids follow S1's list order: extents 0, inodes 1, dirents 2
