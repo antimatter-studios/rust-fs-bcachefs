@@ -175,8 +175,9 @@ jobs:
           set -euo pipefail
           name="$(grep -m1 '^name = ' Cargo.toml | sed 's/name = //; s/"//g')"
           version="$(grep -m1 '^version = ' Cargo.toml | sed 's/version = //; s/"//g')"
-          if curl -sf "https://crates.io/api/v1/crates/$name/$version" \
-               -H 'User-Agent: release-workflow' >/dev/null 2>&1; then
+          # Fails, rather than answering, when crates.io cannot be asked.
+          answer="$(bash scripts/crates-io-version.sh "$name" "$version" "$RUNNER_TEMP/crates-io.json")"
+          if [ "$answer" = 200 ]; then
             echo "$name $version is already published; nothing to do."
             echo "published=true" >> "$GITHUB_OUTPUT"
           else
@@ -233,8 +234,12 @@ jobs:
           local_sum="$(sha256sum "$crate" | cut -d' ' -f1)"
           remote_sum=""
           for _ in 1 2 3 4 5 6 7 8 9 10; do
-            remote_sum="$(curl -sf "https://crates.io/api/v1/crates/$name/$version" \
-              -H 'User-Agent: release-workflow' | jq -r '.version.checksum')" && break
+            # A 404 is the index trailing; a lookup that failed ends the step.
+            answer="$(bash scripts/crates-io-version.sh "$name" "$version" "$RUNNER_TEMP/crates-io.json")"
+            if [ "$answer" = 200 ]; then
+              remote_sum="$(jq -r '.version.checksum' "$RUNNER_TEMP/crates-io.json")"
+              break
+            fi
             sleep 6
           done
           if [ "$local_sum" != "$remote_sum" ]; then
