@@ -9,7 +9,7 @@
 #
 # So scripts/differential-fuzz.sh must start its container so the tool runs
 # there, and every other script that starts a long-lived reference container
-# must too.
+# must too. An install script that reaches docker late still installs (#957).
 #
 #   bash tests/scripts/reference-containers-run-without-seccomp.sh
 set -uo pipefail
@@ -27,7 +27,9 @@ cp "$REPO/scripts/differential-fuzz.sh" "$REPO/scripts/differential-reference-in
 cp "$REPO/scripts/oracle/bcachefs.pin" "$REPO/scripts/oracle/install-reference-debs.sh" "$tmp/repo/scripts/oracle/"
 
 # docker as podman answers it: the reference tool fails inside a container
-# that was started under the default seccomp profile.
+# that was started under the default seccomp profile. It reads its stdin to the
+# end first, as `docker exec -i ... bash -s` reads the script: exiting before
+# that kills the sender with SIGPIPE and fails a good install.
 cat >"$tmp/bin/docker" <<'STAND_IN'
 #!/usr/bin/env bash
 case "$1" in
@@ -37,6 +39,7 @@ case "$1" in
         esac
         ;;
     exec)
+        cat >/dev/null
         if [ ! -f "$STATE/unconfined" ]; then
             echo "io_getevents() error: Operation not permitted"
             exit 1
@@ -51,6 +54,23 @@ for tool in cargo timeout python3; do
 done
 chmod +x "$tmp/bin/"*
 
+# A cat that is slow to read the install script, so docker is running well
+# before anything is piped to it. It records that it held the script back.
+mkdir -p "$tmp/slow"
+cat >"$tmp/slow/cat" <<'SLOW_CAT'
+#!/usr/bin/env bash
+case "${1:-}" in
+*/install-reference-debs.sh)
+    echo late >>"$LATE"
+    sleep 0.5
+    ;;
+esac
+exec "$REAL_CAT" "$@"
+SLOW_CAT
+chmod +x "$tmp/slow/cat"
+REAL_CAT="$(command -v cat)"
+export REAL_CAT LATE="$tmp/late"
+
 PATH="$tmp/bin:$PATH" STATE="$tmp" BCACHEFS_FIXTURES="$tmp/fixtures" \
     DIFFERENTIAL_KEEP='' DIFFERENTIAL_LISTINGS='' DIFFERENTIAL_READ_EVIDENCE='' \
     DIFFERENTIAL_INSTALL_PAUSE=0 \
@@ -58,6 +78,19 @@ PATH="$tmp/bin:$PATH" STATE="$tmp" BCACHEFS_FIXTURES="$tmp/fixtures" \
 status=$?
 [ "$status" -eq 0 ] ||
     fail "the differential run did not install on a podman runner (status $status): $(tail -n 1 "$tmp/out")"
+
+# The same run with the install script arriving late. The container state is
+# cleared, so this run too must start its container unconfined.
+rm -f "$tmp/unconfined"
+: >"$LATE"
+PATH="$tmp/slow:$tmp/bin:$PATH" STATE="$tmp" BCACHEFS_FIXTURES="$tmp/fixtures" \
+    DIFFERENTIAL_KEEP='' DIFFERENTIAL_LISTINGS='' DIFFERENTIAL_READ_EVIDENCE='' \
+    DIFFERENTIAL_INSTALL_PAUSE=0 \
+    bash "$tmp/repo/scripts/differential-fuzz.sh" 1 0 >"$tmp/late-out" 2>&1
+status=$?
+[ -s "$LATE" ] || fail "the late script: the slow cat was never used, so nothing was late"
+[ "$status" -eq 0 ] ||
+    fail "the differential run did not install when its script arrives late (status $status): $(tail -n 1 "$tmp/late-out")"
 
 # Every `docker run -d` in scripts/, its continuation lines joined.
 started=0
