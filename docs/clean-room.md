@@ -4080,3 +4080,29 @@ its last write here, and reading it does not count as use. That the mark is
 made by a timer inside the reference is inferred. The `encrypted-unclean` set
 waited two seconds and listed the tree, so its image was clean. It now copies
 the image from the stopped daemon, straight after the last fsync.
+
+
+## The newest reference's format version 1.40 (#956, #960, #963, #969, 2026-12-24)
+
+Black-box observations against `1.40.2+git20261223211012.3841dcfc735c` made in
+the harness guest and recorded in the artifacts of run 51430467398:
+
+- The formatter and the checker accept incompatible version 1.40 in use
+  (`inline_data_csum`); the checker now allows up to 1.40 and counts key type
+  40, `inline_data_v2`, as inline data. Both inline forms are accepted by the
+  reader; type 17 is the 1.39 form and type 40 the 1.40 form.
+- A never-started superblock with minimum version 0.9 is reported by the
+  newest reference, so the minimum floor for both started and never-started
+  images is 0.14. Version rows in the tables are relative to the image's own
+  version and minimum.
+- The newest formatter leaves no `bucket_gens` or `need_discard` key on
+  `default`, `lz4` or `write-study/base` (0 of each), while `aged` holds 1 and
+  24, `kernel` 1 and 4 and `kernel-rootsnap` 1 and 2. An image with no
+  `bucket_gens` key is accepted clean by the reference, so it is complete;
+  the five alloc oracle tests take their key from `aged`.
+- The newest mount sets all five per-inode `bcachefs.*` options (observable in
+  `write-study/options.inodes.txt` as `has_inode_opts`), while the offline key
+  editor still refuses `bi_compression`, now saying `InodeUnpacked has no field
+  'bi_compression'` with exit 1.
+- The lister prints inode flag bits 0..24 only; bits 24..31 hold the number of
+  varint fields that follow and are checked against the decoder.

@@ -283,14 +283,15 @@ const MAX_SNAPSHOT_DEPTH: usize = 1024;
 /// journal sequence of the clean shutdown (src/superblock.rs).
 const FIELD_CLEAN: u32 = 6;
 /// The key types of the extents btree whose size an inode's sector count
-/// adds up: extent, reservation, reflink_p, inline_data (S3: the lister's
-/// `bi_sectors` against its extents, for every inode of every listed
-/// fixture, #221).
-const SECTOR_KEYS: [u8; 4] = [
+/// adds up: extent, reservation, reflink_p, inline_data and its 1.40 form,
+/// inline_data_v2 (S3: the lister's `bi_sectors` against its extents, for
+/// every inode of every listed fixture, #221).
+const SECTOR_KEYS: [u8; 5] = [
     key_type::EXTENT,
     key_type::RESERVATION,
     key_type::REFLINK_P,
     key_type::INLINE_DATA,
+    key_type::INLINE_DATA_V2,
 ];
 /// How far past the newest journal sequence written an inode's may be
 /// before it is in the future. The reference compares with the sequence
@@ -1485,6 +1486,7 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
             k.key_type,
             key_type::EXTENT
                 | key_type::INLINE_DATA
+                | key_type::INLINE_DATA_V2
                 | key_type::RESERVATION
                 | key_type::ERROR
                 | key_type::REFLINK_P
@@ -1504,7 +1506,7 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
             prev = Some((k.pos.inode, k.pos.snapshot, k.pos.offset));
         }
         match k.key_type {
-            key_type::EXTENT | key_type::INLINE_DATA => {}
+            key_type::EXTENT | key_type::INLINE_DATA | key_type::INLINE_DATA_V2 => {}
             _ => continue,
         }
         r.extents += 1;
@@ -2534,7 +2536,12 @@ fn check_snapshot_accounting(trees: &BTreeMap<u8, Vec<Bkey>>, r: &mut Report) {
             [0, 1, 2].map(|i| k.value.get(i * 8..i * 8 + 8).map_or(0, |w| le64(w, 0)));
         let have = [n, bytes];
         let no_data = want[0] != 0
-            && held().all(|x| matches!(x.key_type, key_type::INLINE_DATA | key_type::DIRENT));
+            && held().all(|x| {
+                matches!(
+                    x.key_type,
+                    key_type::INLINE_DATA | key_type::INLINE_DATA_V2 | key_type::DIRENT
+                )
+            });
         if no_data && sectors != 0 {
             r.add(
                 "accounting_mismatch",
@@ -2858,7 +2865,8 @@ fn check_key_fields(id: u8, k: &Bkey, r: &mut Report) {
     // measured on an inline_data key of the aged fixture with 1.39.7). Only
     // this pair is judged, and a value longer than the size is accepted by
     // the reference, so the value's length is not part of the rule.
-    if (id, k.key_type) == (btree_id::EXTENTS, key_type::INLINE_DATA)
+    if id == btree_id::EXTENTS
+        && matches!(k.key_type, key_type::INLINE_DATA | key_type::INLINE_DATA_V2)
         && u64::from(k.size) > k.pos.offset
     {
         r.add(

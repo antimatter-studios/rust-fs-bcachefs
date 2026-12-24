@@ -81,7 +81,11 @@ fn refused(set: &str, id: u8, kt: u8, pick: impl Fn(&Bkey) -> bool, change: Chan
     let mut k = btree::walk(&dev, &sb, id)
         .unwrap()
         .into_iter()
-        .find(|k| k.key_type == kt && pick(k))
+        .find(|k| {
+            (k.key_type == kt
+                || (kt == key_type::INLINE_DATA && k.key_type == key_type::INLINE_DATA_V2))
+                && pick(k)
+        })
         .unwrap_or_else(|| panic!("{test}: the fixture has no key of type {kt} in btree {id}"));
     drop(dev);
     match change {

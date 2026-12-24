@@ -31,6 +31,12 @@ fn keys(img: &std::path::Path, id: u8) -> Vec<Bkey> {
     btree::walk(&dev, &sb, id).unwrap()
 }
 
+/// Either form of inline data: the 1.39 `inline_data` and the 1.40
+/// `inline_data_v2` (#969).
+fn is_inline(k: &Bkey) -> bool {
+    matches!(k.key_type, key_type::INLINE_DATA | key_type::INLINE_DATA_V2)
+}
+
 fn insert(img: &std::path::Path, id: u8, key: Bkey) {
     let mut w = Writer::open(FileDevice::open_rw(img).unwrap()).unwrap();
     w.insert(id, vec![key]).unwrap();
@@ -69,7 +75,7 @@ fn overlapping_extents_are_refused_by_the_reader_and_named_by_the_checker() {
     let img = scratch("write-study/base.img", "overlap");
     let first = keys(&img, btree_id::EXTENTS)
         .into_iter()
-        .find(|k| k.key_type == key_type::INLINE_DATA)
+        .find(is_inline)
         .expect("an inline extent in the fixture");
     let ino = first.pos.inode;
     {
@@ -134,7 +140,7 @@ fn an_error_extent_reads_as_lost_data_and_is_named_by_the_checker() {
     let img = scratch("write-study/base.img", "error-extent");
     let first = keys(&img, btree_id::EXTENTS)
         .into_iter()
-        .find(|k| k.key_type == key_type::INLINE_DATA)
+        .find(is_inline)
         .expect("an inline extent in the fixture");
     let ino = first.pos.inode;
     // The same range, marked as permanently lost (a zero-byte value since
@@ -289,7 +295,7 @@ fn a_reflink_pointer_to_nothing_is_an_error_and_the_checker_and_the_writer_refus
     let img = scratch("write-study/base.img", "reflink-p");
     let inline = keys(&img, btree_id::EXTENTS)
         .into_iter()
-        .find(|k| k.key_type == key_type::INLINE_DATA)
+        .find(is_inline)
         .expect("an inline extent in the fixture");
     let ino = inline.pos.inode;
     // The same range as a reflink copy leaves it (S1 9.1.6.2): a pointer

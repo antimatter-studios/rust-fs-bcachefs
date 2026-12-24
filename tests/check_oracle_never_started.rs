@@ -229,6 +229,7 @@ fn both_checkers_accept_smaller_devices() {
 fn both_checkers_agree_on_every_superblock_edit() {
     let formatted = format(DEVICE_BYTES, &["--version=1.38"]);
     let sb = superblock_bytes(&formatted);
+    let base = sb.clone();
     // The table's images are this image, byte for byte, unedited.
     let unedited = written(&never_started::image(&sb, On::All, |_| {}));
     common::assert_files_equal(
@@ -238,18 +239,19 @@ fn both_checkers_agree_on_every_superblock_edit() {
     );
     let mut mismatches = Vec::new();
     for case in CASES {
+        let expected = case.expected(&base, false);
         let image = written(&never_started::image(&sb, case.on, case.edit));
-        let (status, _) = if case.reported {
+        let (status, _) = if expected {
             reference(&image)
         } else {
             reference_expecting_acceptance(&image)
         };
         // An `Err` is a filesystem the checker cannot check: not a clean verdict.
         let reports = checker_reports(&image).unwrap_or(true);
-        if (status != 0) != case.reported || reports != case.reported {
+        if (status != 0) != expected || reports != expected {
             mismatches.push(format!(
-                "{}: table reported={}, reference {status}, checker reports={reports}",
-                case.name, case.reported
+                "{}: table reported={expected}, reference {status}, checker reports={reports}",
+                case.name
             ));
         }
     }

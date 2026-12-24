@@ -73,7 +73,9 @@ for set in default zstd block4k aged; do
     # The superblock's "Time of last write" as the reference printed it, in
     # seconds since the epoch (UTC, the guest's zone being unknown here).
     last="$(sed -n 's/^Time of last write: *//p' "$FIXTURES/$set.super.txt" 2>/dev/null |
-        jq -Rr 'gsub(" +"; " ") | strptime("%a %b %d %H:%M:%S %Y") | mktime' 2>/dev/null)"
+        jq -Rr 'gsub(" +"; " ") | if test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$")
+            then . + "Z" | fromdateiso8601
+            else strptime("%a %b %d %H:%M:%S %Y") | mktime end' 2>/dev/null)"
     ints "${last:-}" || fail "$set: no time of last write in $FIXTURES/$set.super.txt -- build the fixtures with \`chore fixtures\`"
 
     for verb in 'ls --recursive' tree; do
