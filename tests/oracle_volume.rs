@@ -6,7 +6,7 @@
 
 use crate::common;
 
-use common::{fixture, ImageFile, ScratchDir};
+use common::{fixture, node_records, ImageFile, ScratchDir};
 use fs_bcachefs::volume::{Volume, FORMAT};
 use fs_bcachefs::Error;
 use fs_core::layers::file::{FileAPI, NodeKind};
@@ -308,12 +308,13 @@ fn shared_layer_errors_keep_their_meaning() {
 /// that stops after the first record ends the report there.
 #[test]
 fn the_damage_report_names_each_broken_structure_and_stops_when_asked() {
-    use fs_bcachefs::primitive::survey_journal;
+    use fs_bcachefs::primitive::{survey_journal, NodeContext};
     use fs_bcachefs::salvage::{DamageSource, Salvage};
     use std::ops::ControlFlow;
 
     let img = copy("default.img", "volume-damage-report");
-    let (salvage, journal_entry, leaf) = {
+    let file = ImageFile::open(&img);
+    let (salvage, journal_entry, leaf, leaf_key) = {
         let dev = open(&img);
         let s = Salvage::open(&dev).unwrap();
         let clean = s.report_damage(&dev, |d| panic!("a fresh fixture reports {d:?}"));
@@ -326,21 +327,26 @@ fn the_damage_report_names_each_broken_structure_and_stops_when_asked() {
             .find(|e| e.verdict.is_valid() && e.bytes > 512)
             .expect("a valid journal entry")
             .sector;
-        let leaf = *s
+        // The leaf's own headers say which of its bytes are keys, and so
+        // under a checksum: the first bset may hold none (#961).
+        let node = NodeContext::from_superblock(s.superblock());
+        let (leaf, key) = s
             .live_nodes()
             .nodes
             .iter()
-            .find(|(_, n)| n.level == 0)
-            .expect("a live leaf")
-            .0;
-        (s, entry, leaf)
+            .filter(|(_, n)| n.level == 0)
+            .find_map(|(&at, _)| {
+                let bytes = file.read(at, node.node_bytes);
+                Some((at, node_records::key_byte(&bytes, node.block_bytes)?))
+            })
+            .expect("a live leaf with a key in a checksummed bset");
+        (s, entry, leaf, key as u64)
     };
 
-    let file = ImageFile::open(&img);
     file.xor(7 * 512, 0xff); // the layout's magic
     break_checksum(&file, 8); // the primary superblock
     file.xor(journal_entry * 512 + 300, 0x5a); // inside a journal entry
-    file.xor(leaf + 300, 0x5a); // inside a live leaf's first bset
+    file.xor(leaf + leaf_key, 0x5a); // inside a key of a live leaf
 
     let dev = open(&img);
     let mut seen = Vec::new();

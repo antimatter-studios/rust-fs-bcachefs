@@ -19,12 +19,17 @@ from bounded_output import bounded_run  # noqa: E402
 
 
 def main():
+    if len(sys.argv) != 3:
+        raise SystemExit(
+            "usage: differential-read-classification-controls.py OUT REFERENCE_VERSION"
+        )
     root = Path(sys.argv[1]).resolve()
+    version = sys.argv[2]
     script = Path(__file__).with_name("differential-fuzz.py")
     spec = importlib.util.spec_from_file_location("differential", script)
     d = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(d)
-    proof = d.load_read_proof(root, "1.39.7")
+    proof = d.load_read_proof(root, version)
     if not proof:
         raise SystemExit("the live independent proof was not accepted")
     case = json.loads((root / "kept/default-206/case.json").read_text())
@@ -134,7 +139,7 @@ def main():
             # refused by the strict grader, not merely by a digest mismatch.
             manifest["observations"] = d.proof_files(evidence)
             if special == "reference":
-                manifest["binding"]["reference"] = "1.39.8"
+                manifest["binding"]["reference"] = version + "-mismatch"
             if special == "digest":
                 manifest["observations"]["evidence.txt"] = "0" * 64
             (evidence / "read-proof.json").write_text(json.dumps(manifest))
@@ -188,7 +193,7 @@ def main():
                     "--report",
                     str(out / "report.md"),
                     "--version",
-                    "unknown" if special == "version" else "1.39.7",
+                    "unknown" if special == "version" else version,
                     "--read-evidence",
                     str(out / "absent") if special == "absent" else str(evidence),
                 ],

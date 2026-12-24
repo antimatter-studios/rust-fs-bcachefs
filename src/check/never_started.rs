@@ -19,7 +19,7 @@ use fs_core::BlockRead;
 /// `metadata_replicas` is 1: above that the reference cannot start one device,
 /// even at a durability of 2.
 const BOUNDS: Bounds = Bounds {
-    minimum_floor: 9,
+    minimum_floor: 14,
     feature_bits_end: 21,
     metadata_replicas_max: 1,
     shard_inode_numbers_bits_max: 8,

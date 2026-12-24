@@ -166,6 +166,9 @@ pub mod key_type {
     /// refcount, then the entries of an extent (S1 9.1.6).
     pub const REFLINK_V: u8 = 16;
     pub const INLINE_DATA: u8 = 17;
+    /// Inline data behind a checksum of its own, written since 1.40
+    /// (docs/clean-room.md, "Checksummed inline data").
+    pub const INLINE_DATA_V2: u8 = 40;
     pub const BTREE_PTR_V2: u8 = 18;
     /// Per-bucket allocation metadata, current form (S1 11.5; layout in
     /// docs/clean-room.md, "Allocating space").

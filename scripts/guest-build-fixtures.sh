@@ -136,6 +136,23 @@ cp() { run_owned cp "$@"; }
 python3() { run_owned python3 "$@"; }
 timeout() { run_owned timeout "$@"; }
 
+# run_logged LOG COMMAND...: run COMMAND with its output in LOG, and when it
+# fails name it and print what it wrote. A reference tool's stderr is in that
+# file (the step redirected it there), so an abort that only wrote to the file
+# is named and printed in the job's log. The command's exit status is returned
+# unchanged; nothing a step checks changes.
+run_logged() { # LOG COMMAND...
+    local log="$1" status=0
+    shift
+    run_owned "$@" >"$log" 2>&1 || status=$?
+    if [ "$status" != 0 ]; then
+        echo "guest-build-fixtures: command failed with status $status: $*" >&2
+        echo "guest-build-fixtures: the tail of $log:" >&2
+        tail -n 60 -- "$log" >&2
+    fi
+    return "$status"
+}
+
 # Both host and chroot see this invocation's files, without binding or
 # sweeping shared paths. Published fixtures are deliberately outside it.
 mkdir -p "$out" "$ROOT/var/tmp"
@@ -253,11 +270,11 @@ for entry in "${sets[@]}"; do
     step "$name ($opts)"
     truncate -s 64M "$img"
     # shellcheck disable=SC2086
-    bcachefs-ref format -q $opts --source="${src#"$ROOT"}" "$img" > "$out/$name.format.txt" 2>&1
+    run_logged "$out/$name.format.txt" bcachefs-ref format -q $opts --source="${src#"$ROOT"}" "$img"
     manifest "$src" "$out/$name.json"
-    bcachefs-ref show-super "$img" > "$out/$name.super.txt" 2>&1
+    run_logged "$out/$name.super.txt" bcachefs-ref show-super "$img"
     for b in inodes dirents extents freespace; do
-        bcachefs-ref list -b "$b" "$img" > "$out/$name.$b.txt" 2>&1
+        run_logged "$out/$name.$b.txt" bcachefs-ref list -b "$b" "$img"
     done
     if ! bcachefs-ref fsck -n "$img" > "$out/$name.fsck.txt" 2>&1; then
         echo "the reference checker did not pass $name:" >&2
@@ -692,18 +709,30 @@ cp --sparse=always "$ROOT$img" "$out/poison.img"
 # files are written through the mount and while the checker replays the
 # journal, so the work is never done. A build whose image still holds no key
 # in either btree fails here, by name.
+# The mount is killed, not unmounted, so the image holds only what the daemon
+# had written out. Measured on the reference, all four files were there after
+# a `sync` in 3 builds of 5, after a `sync` and two seconds more in 3 of 5,
+# and after an fsync of each file in 9 of 9. So each file is fsynced.
+# The reference writes reconcile_work_phys keys only on an image recorded as
+# rotational, and takes that from the disk under the image unless told (#911).
 step "reconcile (background compression, written with reconcile off)"
 img="$age_dir/reconcile.img"
 rm -f "$ROOT$img"
 truncate -s 64M "$ROOT$img"
-bcachefs-ref format -q --background_compression=lz4 "$img" >"$out/reconcile.format.txt" 2>&1
+bcachefs-ref format -q --rotational=1 --background_compression=lz4 "$img" >"$out/reconcile.format.txt" 2>&1
 fuse_mount "$img" rw,noatime,reconcile_enabled=0 "$work/fuse-reconcile.log"
 python3 - "$ROOT$mnt" <<'PY'
 import os, sys
 m = sys.argv[1]
 for i in range(4):
-    with open(os.path.join(m, "file%d" % i), "wb") as f:
+    path = os.path.join(m, "file%d" % i)
+    with open(path, "wb") as f:
         f.write(b"".join(b"%08d a line that waits to be compressed\n" % j for j in range(4000)))
+        try:
+            f.flush()
+            os.fsync(f.fileno())
+        except OSError as e:
+            sys.exit("reconcile: %s could not be made durable: %s" % (path, e))
 PY
 sync
 fuse_kill
@@ -950,14 +979,21 @@ sed 's/^/encrypted-wide-macs: /' "$out/encrypted-wide-macs.txt"
 # The unclean encrypted image (#337, part of #277): aged-unclean is the
 # only image left without a clean shutdown, and its journal is plaintext.
 # An encrypted image formatted from the fixture tree has files written
-# through the mount with journal reclaim held off, and the daemon is
-# killed as it is for aged-unclean, so the newest keys are in encrypted
-# journal entries only. The image is copied out unreplayed with the
-# journal lister's view, then the checker replays the scratch copy and a
-# read-only mount of it records the manifest the replay is compared with.
-# encrypted-unclean.txt records the steps; nothing here fails the build,
-# and tests/oracle_encrypted_unclean.rs fails, printing that record, if
-# the image is not unclean or the reference did not replay it.
+# through the mount with journal reclaim held off, so the newest keys are
+# in encrypted journal entries only.
+#
+# THE IMAGE IS TAKEN FROM A STOPPED DAEMON, right after the last fsync
+# (#962). The newest reference marks a mounted filesystem clean once it has
+# been idle for a second or two, whether or not it is being read, so nothing
+# may wait or list the tree first (docs/clean-room.md). What the stopped
+# daemon had written is what a crash at that moment leaves. The daemon then
+# goes on, only for the manifest of the mounted tree.
+#
+# The image is published unreplayed with the journal lister's view, then the
+# checker replays the scratch copy and a read-only mount of it records the
+# manifest the replay is compared with. encrypted-unclean.txt records the
+# steps, and the build stops if the reference does not call the image
+# unclean, lists no key to replay, or cannot replay it.
 step "encrypted-unclean (--encrypted --no_passphrase, left unclean by the reference mount)"
 img="$age_dir/encrypted-unclean.img"
 rm -f "$out/encrypted-unclean.img" "$out/encrypted-unclean.json" "$out/encrypted-unclean.mounted.json"
@@ -977,11 +1013,12 @@ for i in range(8):
         f.flush()
         os.fsync(f.fileno())
 PY
-        sync
-        sleep 2
+        kill -STOP -- "-$fuse_pid"
+        cp --sparse=always "$ROOT$img" "$out/encrypted-unclean.img"
+        kill -CONT -- "-$fuse_pid"
         manifest "$ROOT$mnt" "$out/encrypted-unclean.mounted.json" live
         fuse_kill
-        cp --sparse=always "$ROOT$img" "$out/encrypted-unclean.img"
+        cp --sparse=always "$out/encrypted-unclean.img" "$ROOT$img"
         bcachefs-ref show-super "$img" >"$out/encrypted-unclean.super.txt" 2>&1 || true
         bcachefs-ref list_journal -a -H "$img" >"$out/encrypted-unclean.journal-headers.txt" 2>&1 ||
             echo "list_journal headers: exit $?"
@@ -1001,6 +1038,18 @@ PY
     rm -f "$ROOT$img"
 } >"$out/encrypted-unclean.txt" 2>&1 || echo "the steps stopped: exit $?" >>"$out/encrypted-unclean.txt"
 sed 's/^/encrypted-unclean: /' "$out/encrypted-unclean.txt"
+grep -q '^Clean: *0' "$out/encrypted-unclean.super.txt" || {
+    echo "encrypted-unclean: the image is marked clean; it was meant to be the unreplayed one" >&2
+    exit 1
+}
+grep -q 'btree_keys: btree=' "$out/encrypted-unclean.journal-dirty.txt" || {
+    echo "encrypted-unclean: the image has no journal key the reference would replay" >&2
+    exit 1
+}
+if grep -E '^(replay: exit|mount: failed|the steps stopped)' "$out/encrypted-unclean.txt" >&2; then
+    echo "encrypted-unclean: the image was not replayed and mounted by the reference" >&2
+    exit 1
+fi
 # The same tree under a known passphrase (#270), so its master key is
 # sealed: the reader tells the two kinds apart, and the passphrase unlock
 # (#273) is learned from this image. The passphrase file holds exactly the
@@ -1369,4 +1418,13 @@ bcachefs-ref version > "$out/reference-version.txt" 2>&1 || true
         bcachefs-ref $cmd --help
     done
 } >"$out/reference-help.txt" 2>&1 || true
+# The formatter takes the rotational flag from the disk under an image unless
+# told, and it changes what reconcile writes. So the value every published
+# image was formatted with is recorded (#911).
+for img in "$out"/*.img "$out"/write-study/*.img; do
+    [ -e "$img" ] || continue
+    super="$(bcachefs-ref show-super "$img" </dev/null 2>/dev/null)" || super=
+    value="$(awk '$1 == "Rotational:" { print $2 }' <<<"$super" | sort -u | paste -sd, -)"
+    echo "${img#"$out"/} ${value:-not printed}"
+done >"$out/rotational.txt"
 ls -l "$out"

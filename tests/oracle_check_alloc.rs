@@ -53,13 +53,21 @@ const BUCKET_GENS_KEY: u8 = 30;
 /// An alloc_v4 key's data type: byte 6 of its second word; 3 btree, 4 user
 /// (docs/clean-room.md, "Allocating space").
 const ALLOC_DATA_TYPE: usize = 14;
+/// An alloc_v4 key's flags word: bit 7 is the need_discard flag
+/// (docs/clean-room.md, "Allocating space").
+const ALLOC_FLAGS: usize = 32;
+const NEED_DISCARD_FLAG: u16 = 0x80;
 const DATA_BTREE: u8 = 3;
 const DATA_USER: u8 = 4;
 const DATA_NEED_DISCARD: u8 = 9;
 
 fn scratch(test: &str) -> common::ScratchImage {
+    scratch_of("default", test)
+}
+
+fn scratch_of(set: &str, test: &str) -> common::ScratchImage {
     let img = common::ScratchDir::new("check-alloc").into_image(format!("{test}.img"));
-    common::copy_sparse(fixture("default.img"), &img);
+    common::copy_sparse(fixture(&format!("{set}.img")), &img);
     img
 }
 
@@ -123,7 +131,7 @@ fn keys(img: &std::path::Path, id: u8) -> Vec<Bkey> {
 
 #[test]
 fn a_bucket_whose_generation_bucket_gens_and_its_alloc_key_disagree_on_is_reported() {
-    let img = scratch("bucket-gens");
+    let img = scratch_of("aged", "bucket-gens");
     let report = check::check(&FileDevice::open(&img).unwrap()).unwrap();
     assert!(
         report.clean(),
@@ -547,7 +555,7 @@ fn a_piece_of_a_checksummed_region_whose_backpointer_is_gone_is_reported() {
 /// key (docs/clean-room.md, "Allocating space"; every need_discard bucket of
 /// the reference's fixtures has one there).
 fn waiting_bucket(test: &str) -> (common::ScratchImage, u64, Bpos) {
-    let img = scratch(test);
+    let img = scratch_of("aged", test);
     let report = check::check(&FileDevice::open(&img).unwrap()).unwrap();
     assert!(
         report.clean(),
@@ -556,8 +564,14 @@ fn waiting_bucket(test: &str) -> (common::ScratchImage, u64, Bpos) {
     );
     let alloc = keys(&img, ALLOC)
         .into_iter()
-        .find(|k| k.key_type == ALLOC_V4 && k.value[ALLOC_DATA_TYPE] == DATA_NEED_DISCARD)
-        .expect("default has a bucket waiting for discard");
+        .find(|k| {
+            k.key_type == ALLOC_V4
+                && k.value[ALLOC_DATA_TYPE] == DATA_NEED_DISCARD
+                && k.value
+                    .get(ALLOC_FLAGS..ALLOC_FLAGS + 2)
+                    .is_some_and(|f| u16::from_le_bytes([f[0], f[1]]) & NEED_DISCARD_FLAG != 0)
+        })
+        .expect("aged has a bucket waiting for discard");
     let seq = u64::from_le_bytes(alloc.value[48..56].try_into().unwrap());
     let at = Bpos {
         inode: seq,
@@ -684,7 +698,7 @@ fn an_unclean_filesystem_whose_bucket_gens_runs_ahead_of_its_alloc_keys_is_not_j
     // data in its recovery (S1 1.3.1). Here one bucket's bucket_gens is put
     // a generation ahead on a copy of `default`, and a journalled session
     // then leaves the filesystem unclean.
-    let img = scratch("unclean-bucket-gens");
+    let img = scratch_of("aged", "unclean-bucket-gens");
     let alloc = keys(&img, ALLOC)
         .into_iter()
         .find(|k| k.key_type == ALLOC_V4 && k.value.len() > 12)
@@ -729,7 +743,7 @@ fn an_unclean_filesystem_whose_bucket_gens_runs_ahead_of_its_alloc_keys_is_not_j
 /// bucket_gens key with a nonzero size ("size != 0", `bkey_size_nonzero`).
 #[test]
 fn a_sized_bucket_gens_key_is_reported() {
-    let img = scratch("bucket-gens-size");
+    let img = scratch_of("aged", "bucket-gens-size");
     let report = check::check(&FileDevice::open(&img).unwrap()).unwrap();
     assert!(
         !report

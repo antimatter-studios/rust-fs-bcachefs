@@ -12,9 +12,9 @@ use fs_core::BlockRead;
 const MAJOR_MAX: u16 = 1;
 /// The oldest version the reference reads: 0.9.
 const VERSION_FLOOR: u16 = 9;
-/// The newest incompatible version the reference allows to be in use, 1.39.
+/// The newest incompatible version the reference allows to be in use, 1.40.
 /// Reference tools of a later format version will allow more.
-const INCOMPAT_IN_USE_MAX: u64 = (1 << 10) | 39;
+const INCOMPAT_IN_USE_MAX: u64 = (1 << 10) | 40;
 const TIME_PRECISION_MAX: u32 = 1_000_000_000;
 const BLOCK_SIZE_MAX: u64 = 64;
 const LAYOUT_SIZE_BITS_MAX: u8 = 19;

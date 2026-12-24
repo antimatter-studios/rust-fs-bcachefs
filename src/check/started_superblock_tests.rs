@@ -53,17 +53,20 @@ fn the_image_is_clean_as_the_formatter_left_it() {
 
 #[test]
 fn every_superblock_edit_of_a_started_image_has_the_reference_verdict() {
+    let base_ranges = Ranges(formatted());
+    let mut base = vec![0u8; 0x2f0];
+    base_ranges.read_at(8 * 512, &mut base).unwrap();
     let mismatches: Vec<_> = cases::CASES
         .iter()
         .filter_map(|case| {
+            let expected = case.expected(&base, true);
             let result = check(&edited(case.on, case.edit));
             // `Err` is a filesystem the checker cannot check: not a clean verdict.
             let reported = result.as_ref().map_or(true, |report| !report.clean());
-            (reported != case.reported).then(|| {
+            (reported != expected).then(|| {
                 format!(
-                    "{}: expected reported={}, got {:?}",
+                    "{}: expected reported={expected}, got {:?}",
                     case.name,
-                    case.reported,
                     result.map(|report| report.problems)
                 )
             })

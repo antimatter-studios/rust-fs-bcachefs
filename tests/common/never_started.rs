@@ -38,12 +38,62 @@ pub enum On {
     Copy(usize),
 }
 
+/// How a version row's verdict follows the image the reference made (#956).
+#[derive(Clone, Copy, Debug)]
+pub enum Rule {
+    /// Fixed verdict, independent of the image's own version.
+    Exact,
+    /// Edits the version to this value.
+    Version(u16),
+    /// Edits the minimum version to this value.
+    Minimum(u16),
+    /// Edits the version and minimum to this value.
+    Lowered(u16),
+    /// Edits the incompatible version in use to this value.
+    InUse(u16),
+}
+
 pub struct Case {
     pub name: &'static str,
     pub on: On,
     pub edit: Edit,
     /// Whether the reference checker reports a problem.
     pub reported: bool,
+    pub rule: Rule,
+}
+
+fn word(b: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([b[at], b[at + 1]])
+}
+
+impl Case {
+    /// The verdict on an unedited image whose superblock is `base`.
+    pub fn expected(&self, base: &[u8], started: bool) -> bool {
+        let version = u64::from(word(base, 0x10));
+        let minimum = u64::from(word(base, 0x12));
+        let in_use = u64::from(word(base, 0xbc));
+        const FLOOR: u64 = 14;
+        const INCOMPAT_IN_USE_MAX: u64 = (1 << 10) | 40;
+        match self.rule {
+            Rule::Exact => self.reported,
+            Rule::Version(v) => {
+                let v = u64::from(v);
+                v >> 10 > 1 || v < 9 || v < minimum
+            }
+            Rule::Minimum(v) => {
+                let v = u64::from(v);
+                v < FLOOR || v > version
+            }
+            Rule::Lowered(v) => {
+                let v = u64::from(v);
+                v < FLOOR || (started && in_use > v)
+            }
+            Rule::InUse(v) => {
+                let v = u64::from(v);
+                v > INCOMPAT_IN_USE_MAX || (started && v > version)
+            }
+        }
+    }
 }
 
 const fn all(name: &'static str, reported: bool, edit: Edit) -> Case {
@@ -52,6 +102,7 @@ const fn all(name: &'static str, reported: bool, edit: Edit) -> Case {
         on: On::All,
         edit,
         reported,
+        rule: Rule::Exact,
     }
 }
 
@@ -61,6 +112,7 @@ const fn one(name: &'static str, copy: usize, reported: bool, edit: Edit) -> Cas
         on: On::Copy(copy),
         edit,
         reported,
+        rule: Rule::Exact,
     }
 }
 
@@ -207,13 +259,15 @@ pub const CASES: &[Case] = &[
     all("version below its minimum", true, |b| {
         u16_at(b, 0x10, 0x0425)
     }),
-    all("minimum 0.9", false, |b| u16_at(b, 0x12, 9)),
+    all("minimum 0.9", true, |b| u16_at(b, 0x12, 9)),
+    all("minimum 0.13", true, |b| u16_at(b, 0x12, 13)),
+    all("minimum 0.14", false, |b| u16_at(b, 0x12, 14)),
     all("minimum 0.8", true, |b| u16_at(b, 0x12, 8)),
     all("minimum above the version", true, |b| {
         u16_at(b, 0x12, 0x0427)
     }),
     all("incompat in use 1.39", false, |b| u16_at(b, 0xbc, 0x0427)),
-    all("incompat in use 1.40", true, |b| u16_at(b, 0xbc, 0x0428)),
+    all("incompat in use 1.40", false, |b| u16_at(b, 0xbc, 0x0428)),
     all("incompat in use 2.0", true, |b| u16_at(b, 0xbc, 0x0800)),
     all("oldest on disk 2.0", false, |b| u16_at(b, 0xbe, 0x0800)),
     // The header.

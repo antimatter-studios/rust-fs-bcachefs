@@ -103,6 +103,7 @@ pub const VERSION_NAMES_1X: &[&str] = &[
     "erasure_coding",
     "need_discard_by_journal_seq",
     "per_dev_fragmentation_lru",
+    "inline_data_csum",
 ];
 
 /// Incompatible-feature bit names. INFERRED: the reference printer lists

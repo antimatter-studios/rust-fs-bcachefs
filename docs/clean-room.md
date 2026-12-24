@@ -34,8 +34,8 @@ be learned this way is an **open question**, not a guess.
 | S6 | Published check values: CRC-32C of "123456789" (0xe3069283), CRC-64/WE of "123456789" (0x62ec59e3f1a4f00a), XXH64 of the empty input with seed 0 (0xef46db3751d8e999) | public reference values | Unit-test anchors for the checksum implementations. |
 | S8 | The reference implementation mounted through FUSE in the test VM (tools v1.39.7 built with `BCACHEFS_FUSE=1`, per S2), driven by ordinary file operations (`scripts/guest-age.py`) | black-box oracle | The `aged` and `aged-unclean` fixtures: what a running filesystem writes (inline data, narrow key formats, nodes of many bsets, link counts, an unclean shutdown), with the inode numbers and link counts the mount reported. |
 | S9 | J.-P. Aumasson and D. J. Bernstein, "SipHash: a fast short-input PRF" (2012), https://www.aumasson.jp/siphash/siphash.pdf, and its published test vector | prose documentation | The SipHash-2-4 algorithm `src/siphash.rs` is written from. |
-| S10 | The package repository index at https://apt.bcachefs.org/ and its `Packages` metadata (package names, versions, dependencies), fetched 2026-10-07 | metadata | That the reference kernel module is packaged for DKMS and needs kernel headers 6.16 or newer, and (fetched again 2026-10-09) that the `trixie` suite carries `bcachefs-kernel-dkms` 1:1.39.7, the tools' pinned version. Since #110 a Debian 13 container on the CI runner installs that package, as an oracle at arm's length: DKMS builds the module in the container, which is discarded with its source, and the module runs in a VM QEMU boots there (`scripts/kernel-oracle.sh`). Since #825 the pinned files come from the repository's pool, checked against the SHA-256 its index recorded for them (the index names only the newest release, and dropped 1:1.39.7 when 1:1.40.0 came out on 2026-12-12). No package was opened on a workstation. |
-| S7 | `bcachefs-tools` GitHub API metadata (tag list, `Cargo.toml` `rust-version` field only) | metadata | Which release to pin (v1.39.7) and the minimum Rust to build it with in the VM. No source file was opened. |
+| S10 | The package repository index at https://apt.bcachefs.org/ and its `Packages` metadata (package names, versions, dependencies), fetched 2026-10-07 | metadata | That the reference kernel module is packaged for DKMS and needs kernel headers 6.16 or newer, and (fetched again 2026-10-09) that the `trixie` suite carries `bcachefs-kernel-dkms` 1:1.39.7, the tools' pinned version. Since #110 a Debian 13 container on the CI runner installs that package, as an oracle at arm's length: DKMS builds the module in the container, which is discarded with its source, and the module runs in a VM QEMU boots there (`scripts/kernel-oracle.sh`). Since #825 the pinned files come from the repository's pool, checked against the SHA-256 its index recorded for them (the index names only the newest release, and dropped 1:1.39.7 when 1:1.40.0 came out on 2026-12-12). When the pool stopped serving those files (#874), the reference stopped being pinned at all: every run reads the indexes of the `bcachefs-tools-release` and `bcachefs-tools-snapshot` suites (`scripts/oracle/reference-version.sh`), takes the newest version across them, downloads each package from the path the index names and checks it against the SHA-256 the index records (`scripts/oracle/install-reference-debs.sh`), and prints the version and digest it used. No package was opened on a workstation. |
+| S7 | `bcachefs-tools` GitHub API metadata (tag list, `Cargo.toml` `rust-version` field only) | metadata | Which release to pin (v1.39.7) and the minimum Rust to build it with in the VM. Read again 2026-12-16 for #874, the `rust-version` field only: 1.85.0 at v1.39.7, 1.89.0 at v1.40.2,; the oracle image installs the package since #897 and builds nothing. No source file was opened. |
 | S11 | Y. Nir and A. Langley, "ChaCha20 and Poly1305 for IETF Protocols", RFC 8439 (2018), https://www.rfc-editor.org/rfc/rfc8439 | public specification | The ChaCha20 state (constants, key, 32-bit block counter in word 12, 96-bit nonce in words 13..15), the Poly1305 MAC, and its one-time key as the first 32 bytes of a ChaCha20 block; test vectors 2.4.2 and 2.6.2 anchor `src/crypt.rs`. See "Encryption: btree nodes". |
 | S12 | OpenSSL 3.6.5 (2026-09-29), `enc -chacha20`, run 2026-10-17 | independent cipher oracle | The final two ChaCha20 blocks for a zero key and IV `feffffff4433221188776655ccbbaa99`, encrypting 128 zero bytes, anchor the counter-boundary regression in `src/crypt.rs` (#318). Only cipher output was used; no filesystem format fact was inferred. |
 
@@ -201,6 +201,17 @@ all eight fixture sets.
   (S4: the XOR is constant across every fixture).
 - Checksum: from byte 16 of the record to the end of its keys; type 1
   standard crc32c, 2 CRC-64/WE, 7 XXH64 (S4, checked).
+- The first bset may be empty, and what follows it is then padding no
+  checksum covers. The formatter `1.40.2+git20261223145341.b25ace8dde4f`
+  writes every node so (#961, S4; the fixtures artifact of CI run
+  51384328166, 2026-12-23): in all 12 nodes of `default.img` and all 12 of
+  `encrypted.img`, the bset at 136 has u64s 0, its record ends at byte 160,
+  bytes 160..512 are zero, and the keys start in the record at 512. In
+  `default.img` the crc32c over bytes 16..160 is the stored one on all 12.
+  Earlier builds mix both kinds: 14 of the 33 nodes in the `default.img` of
+  CI run 49638124482 have an empty first bset, and 19 have keys in it. A
+  test that damages a node takes its byte from the node's headers
+  (`tests/common/node_records.rs`), not from a fixed offset.
 - btree_ptr_v2 value: mem_ptr u64 (unread), seq u64, sectors_written u16,
   flags u16, min_key, then extent pointers (S1 names; S4 layout).
 - Btree ids follow S1's list order: extents 0, inodes 1, dirents 2
@@ -359,6 +370,26 @@ all eight fixture sets.
   the inode's `bi_sectors` counts it with the extents' sectors (S8,
   checked for every size by tests/oracle_inline_limit.rs). A file grown
   from 100 to 3000 bytes holds no inline data afterwards (S8).
+
+### Checksummed inline data (key type 40, #959)
+
+Measured on fixtures built by reference `1.40.2+git20261223145341.b25ace8dde4f`
+(CI run 51384328166), from the lister's print and the bytes of the same keys
+(S3, S4). That reference's format version is 1.40, printed as
+`inline_data_csum`, and every inline key of its images is of type 40, printed
+as `inline_data_v2`. The value is:
+
+- byte 0: the checksum type, 5 in every key, printed as `crc32c`;
+- bytes 1..8: zero in every key. The lister prints `offset 0` for each; which
+  bytes hold an offset is an open question, so a nonzero one is refused;
+- bytes 8..24: the checksum, little-endian, the unused high bytes zero;
+- bytes 24 on: the data, zero-padded to a whole u64. The lister's `datalen` is
+  this padded length.
+
+The checksum is this crate's type 5 (crc32c from zero, not inverted) over the
+padded data: it held for 3613 of 3613 keys of `kernel`, `aged`, `probe` and
+`write-study/inline-default`. No other checksum type and no encrypted key was
+looked at.
 
 ### What an aged filesystem added (`aged`, S8)
 
@@ -3975,3 +4006,103 @@ and this way of unbalancing a bucket does not reach them. The run is no
 evidence that the reference is wrong, and none that the changes are valid.
 **Open question:** which side is right for these four changes. The
 checker's rules are unchanged, and no baseline line is added.
+
+## The reference formatter 1.40.2 aborts on lz4 compression (#897)
+
+Observed in the fixtures job of CI run 49810279916 (job 153466350110) on #875
+at 38251f6: the reference formatter 1.40.2, run as
+`format -q --compression=lz4 --source=<tree> <image>` on a fresh 64 MiB image,
+printed the following and exited 134 (S3, black box; no GPL source was read):
+
+    compression opt lz4 set but not marked in superblock, fixing
+
+    thread 'events_unbound/0' (17571) panicked at fs/data/compress.rs:546:57:
+    bcachefs_kernel::util::mempool::Mempool<bcachefs_kernel::data::compress::Compress> used before it was made
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+    bcachefs: fatal SIGABRT
+
+The same abort was seen for `--background_compression=lz4`, under 1.40.1 and
+1.40.2 (#874). The reference formatter 1.39.7 formatted both sets cleanly.
+The `lz4` and `bgcompress` fixture sets stay as they are; neither is skipped
+or dropped.
+
+Snapshot `1.40.2+git20261222064108.bb3d65943e74` of the same repository does
+not abort. Measured 2026-12-22 in a Debian 13 container, on a source tree of
+1 MiB of zeros, `seq 1 200000` and a two-letter file: `format --source` with
+`--compression=lz4`, `gzip`, `zstd`, `--background_compression=lz4` and no
+option all exited 0, and `fsck -n` exited 0 on each image. The reference lister
+shows 8 extents `compress lz4` in the lz4 image and 11 `compress gzip` in the
+gzip one. So the reference is the newest version across the release and the
+snapshot suite.
+
+Two more things the newest reference printed or did, black box, 2026-12-22:
+
+- Its FUSE mount refuses a kernel older than Linux 6.7 ("FUSE mounts need
+  io_uring with IORING_OP_FUTEX_WAIT", CI run 51074583134), so the guest is the
+  harness's Debian 13, kernel 6.12.
+- Asked for a sealed image's superblock with no terminal, it runs
+  `systemd-ask-password --timeout=0` where that is installed, and waits. Where
+  it is not, it exits 1 with "error reading passphrase: nothing on stdin to
+  answer, and no systemd password agent". The oracle chroot has no systemd.
+
+## The reconcile fixture's fsyncs were rewritten (#874, #891, 2026-12-23)
+
+The first version of this fix was dropped, because its author had seen the
+diff of a pull request whose author had read GPL source. An agent that had seen
+neither that diff nor the dropped fix wrote the present one from the failing
+test `tests/scripts/reconcile-fixture-fsyncs-before-the-kill.sh`,
+`scripts/guest-age.py`, and black-box counts of the images that held all four
+files after the reference's FUSE mount was killed: 3 of 5 with `sync`, 3 of 5
+with `sync` and two seconds more, 9 of 9 with an fsync of each file (S8).
+
+## The newest reference marks an idle mount clean (#962, 2026-12-23)
+
+Measured black box (S8) with `1.40.2+git20261223145341.b25ace8dde4f`, in a
+Debian 13 container on x86_64: eight files are written and fsynced through the
+FUSE mount of an encrypted image (`journal_reclaim_delay=60000`), then the
+daemon is killed after a wait. Two images per case; `Clean` is the superblock
+printer's, the keys are the journal lister's `list_journal -d`.
+
+| between the last fsync and the kill | `Clean` | keys to replay |
+|---|---|---|
+| idle 0.25 s | 0, 0 | 32, 20 |
+| idle 1 s | 0, 0 | 0, 20 |
+| idle 1.5 s, 2 s or 4 s | 1 in all six | none |
+| `sync -f`, then no wait | 0, 0 | 20, 20 |
+| `sync -f`, then 2 s | 1, 1 | none |
+| 2 s of reading the whole tree | 1, 1 | none |
+| 2 s or 4 s of one small fsynced write every 50 ms | 0 in all four | 4 to 11 |
+| no wait, image copied from the stopped daemon | 0, 0 | 21, 21 |
+
+So a mount that writes nothing is marked clean between 1 and 1.5 seconds after
+its last write here, and reading it does not count as use. That the mark is
+made by a timer inside the reference is inferred. The `encrypted-unclean` set
+waited two seconds and listed the tree, so its image was clean. It now copies
+the image from the stopped daemon, straight after the last fsync.
+
+
+## The newest reference's format version 1.40 (#956, #960, #963, #969, 2026-12-24)
+
+Black-box observations against `1.40.2+git20261223211012.3841dcfc735c` made in
+the harness guest and recorded in the artifacts of run 51430467398:
+
+- The formatter and the checker accept incompatible version 1.40 in use
+  (`inline_data_csum`); the checker now allows up to 1.40 and counts key type
+  40, `inline_data_v2`, as inline data. Both inline forms are accepted by the
+  reader; type 17 is the 1.39 form and type 40 the 1.40 form.
+- A never-started superblock with minimum version 0.9 is reported by the
+  newest reference, so the minimum floor for both started and never-started
+  images is 0.14. Version rows in the tables are relative to the image's own
+  version and minimum.
+- The newest formatter leaves no `bucket_gens` or `need_discard` key on
+  `default`, `lz4` or `write-study/base` (0 of each), while `aged` holds 1 and
+  24, `kernel` 1 and 4 and `kernel-rootsnap` 1 and 2. An image with no
+  `bucket_gens` key is accepted clean by the reference, so it is complete;
+  the five alloc oracle tests take their key from `aged`.
+- The newest mount sets all five per-inode `bcachefs.*` options (observable in
+  `write-study/options.inodes.txt` as `has_inode_opts`), while the offline key
+  editor still refuses `bi_compression`, now saying `InodeUnpacked has no field
+  'bi_compression'` with exit 1.
+- The lister prints inode flag bits 0..24 only; bits 24..31 hold the number of
+  varint fields that follow and are checked against the decoder.

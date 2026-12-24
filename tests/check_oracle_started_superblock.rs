@@ -111,6 +111,18 @@ fn edited(formatted: &Path, case: &Case) -> ScratchImage {
     image
 }
 
+fn superblock_bytes(image: &Path) -> Vec<u8> {
+    let mut file = std::fs::File::open(image).unwrap();
+    let mut head = vec![0; 0x2f0];
+    file.seek(SeekFrom::Start(8 * 512)).unwrap();
+    file.read_exact(&mut head).unwrap();
+    let u64s = u32::from_le_bytes(head[0x7c..0x80].try_into().unwrap()) as usize;
+    let mut bytes = vec![0; 0x2f0 + u64s * 8];
+    file.seek(SeekFrom::Start(8 * 512)).unwrap();
+    file.read_exact(&mut bytes).unwrap();
+    bytes
+}
+
 /// An `Err` is a filesystem the checker cannot check: not a clean verdict.
 fn checker_reports(image: &Path) -> bool {
     check(&FileDevice::open(image).unwrap()).map_or(true, |report| !report.clean())
@@ -119,15 +131,17 @@ fn checker_reports(image: &Path) -> bool {
 #[test]
 fn both_checkers_agree_on_every_superblock_edit_of_a_started_image() {
     let formatted = format(&[]);
+    let base = superblock_bytes(&formatted);
     let mut mismatches = Vec::new();
     for case in CASES {
+        let expected = case.expected(&base, true);
         let image = edited(&formatted, case);
-        let reference = reference_reports(&image, case.reported);
+        let reference = reference_reports(&image, expected);
         let checker = checker_reports(&image);
-        if reference != case.reported || checker != case.reported {
+        if reference != expected || checker != expected {
             mismatches.push(format!(
-                "{}: table reported={}, reference reports={reference}, checker reports={checker}",
-                case.name, case.reported
+                "{}: table reported={expected}, reference reports={reference}, checker reports={checker}",
+                case.name
             ));
         }
     }

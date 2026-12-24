@@ -70,6 +70,7 @@ NORMAL = [
         r"^Using encoding defined by superblock: \S+$",
         r"^starting version \S+ \(\d+\.\d+\)$",
         r"^\s*with options: \S*$",
+        r"^\s*Doing compatible version upgrade from \S+ \(\d+\.\d+\) to \S+ \(\d+\.\d+\)$",
         r"^recovering from clean shutdown, journal seq \d+$",
         r"^Journal keys: \d+ read, \d+ after sorting and compacting$",
         r"^going read-write$",
@@ -131,7 +132,6 @@ def read_cases(out):
 # One independently observed read, not a baseline allowance. Every byte of
 # the physical images and every field of the finding must match this proof.
 READ_BINDING = {
-    "reference": "1.39.7",
     "fixture_pin": "sha256:6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7",
     "control_sha256": "8491aab7096a1986c6d69e5809a279aece9892875aeac394e716bc08f81ba83e",
     "mutated_sha256": "d162eb63af5d9f0a2ca7cc1753c8c7d9169ad87dbb163766f42520a5f349156f",
@@ -172,7 +172,7 @@ def proof_files(root):
     return {str(p.relative_to(root)): sha256(p) for p in sorted(files)}
 
 
-def grade_native_read(root):
+def grade_native_read(root, version):
     # The strict live grader appends its verdict. Grade a copy so revalidation
     # cannot alter the observations or invalidate their manifest digests.
     with tempfile.TemporaryDirectory(prefix="native-read-grade-") as temporary:
@@ -188,6 +188,7 @@ def grade_native_read(root):
                 "--grade-read-evidence",
                 str(copy),
                 READ_BINDING["inode"],
+                version,
             ],
             30,
         )
@@ -197,7 +198,7 @@ def grade_native_read(root):
 
 def export_read_proof(args):
     root = Path(args.out)
-    grade_native_read(root)
+    grade_native_read(root, args.version)
     if (sha256(args.control), sha256(args.mutated)) != (
         READ_BINDING["control_sha256"],
         READ_BINDING["mutated_sha256"],
@@ -206,7 +207,7 @@ def export_read_proof(args):
     proof = {
         "schema": 1,
         "context": proof_context(),
-        "binding": READ_BINDING,
+        "binding": dict(READ_BINDING, reference=args.version),
         "observations": proof_files(root),
     }
     (root / "read-proof.json").write_text(json.dumps(proof, indent=2) + "\n")
@@ -222,12 +223,11 @@ def load_read_proof(directory, version):
         if (
             proof["schema"] != 1
             or proof["context"] != proof_context()
-            or proof["binding"] != READ_BINDING
-            or version != READ_BINDING["reference"]
+            or proof["binding"] != dict(READ_BINDING, reference=version)
             or proof["observations"] != proof_files(root)
         ):
             raise ValueError("stale or mismatched native read manifest")
-        grade_native_read(root)
+        grade_native_read(root, version)
         return proof
     except (
         OSError,
@@ -1036,6 +1036,7 @@ def main():
     e.add_argument("out")
     e.add_argument("control")
     e.add_argument("mutated")
+    e.add_argument("--version", required=True)
     r = sub.add_parser("replay")
     r.add_argument("out", nargs="?", default="")
     r.add_argument("--expect", required=True)

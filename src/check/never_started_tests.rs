@@ -9,7 +9,7 @@ use super::*;
 #[path = "../../tests/common/never_started.rs"]
 pub(super) mod cases;
 
-use cases::{Case, On, CLAIMS_A_START, DEVICE_BYTES};
+use cases::{On, CLAIMS_A_START, DEVICE_BYTES};
 
 const SUPERBLOCK: &[u8] = include_bytes!("../../tests/data/never-started-superblock-1.38.bin");
 
@@ -64,23 +64,18 @@ fn every_superblock_edit_has_the_reference_verdict() {
     let mismatches: Vec<_> = cases::CASES
         .iter()
         .chain(cases::REFERENCE_VARIES)
-        .filter_map(
-            |Case {
-                 name,
-                 on,
-                 edit,
-                 reported: expected,
-             }| {
-                let ranges = cases::image(SUPERBLOCK, *on, *edit);
-                let got = reported(ranges.clone());
-                (got != *expected).then(|| {
-                    format!(
-                        "{name}: expected reported={expected}, got {:?}",
-                        verdict(ranges).map(|r| r.problems)
-                    )
-                })
-            },
-        )
+        .filter_map(|case| {
+            let expected = case.expected(SUPERBLOCK, false);
+            let ranges = cases::image(SUPERBLOCK, case.on, case.edit);
+            let got = reported(ranges.clone());
+            (got != expected).then(|| {
+                format!(
+                    "{}: expected reported={expected}, got {:?}",
+                    case.name,
+                    verdict(ranges).map(|r| r.problems)
+                )
+            })
+        })
         .collect();
     assert!(mismatches.is_empty(), "{mismatches:#?}");
 }

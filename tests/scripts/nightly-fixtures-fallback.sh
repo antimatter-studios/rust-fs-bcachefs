@@ -13,6 +13,8 @@ mkdir -p "$sandbox/source/fixtures" "$sandbox/bin"
 printf 'fixture contents\n' > "$sandbox/source/fixtures/test.img"
 tar -czf "$sandbox/fixtures.tar.gz" -C "$sandbox/source" fixtures
 digest="$(shasum -a 256 "$sandbox/fixtures.tar.gz" | cut -d' ' -f1)"
+# One version for every key below, and no question to upstream.
+export REFERENCE_VERSION=1.40.2
 key="$(bash scripts/fixture-key.sh)"
 export FIXTURE_TEST_TAG="fixtures-${key:0:16}"
 export FIXTURE_TEST_DIGEST="$digest" FIXTURE_TEST_TARBALL="$sandbox/fixtures.tar.gz"

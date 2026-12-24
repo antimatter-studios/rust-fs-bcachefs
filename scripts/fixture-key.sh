@@ -2,6 +2,7 @@
 # fixture-key.sh [TREE]              print the key of TREE's fixtures (default HEAD)
 # fixture-key.sh --manifest [TREE]   print what that key is a hash of
 # fixture-key.sh --harness-sha       resolve the configured harness tag for HEAD
+# fixture-key.sh --reference-version resolve the reference version the key holds
 # fixture-key.sh --files             print the files the key reads, one a line
 # fixture-key.sh --changed-from BASE print changed=true or changed=false, for HEAD
 #
@@ -11,8 +12,8 @@
 # kept build answers it and the run builds fresh:
 #
 # - the fixture scripts: every script `chore fixtures` runs;
-# - the reference pin: the reference tools' version (scripts/vm-setup.sh,
-#   scripts/kernel-oracle.sh), the harness's config and its pinned ref;
+# - the reference tools: the version resolved for the build, and the scripts that
+#   resolve and install it; the harness's config and its pinned ref;
 # - this crate's writer: `chore fixtures` builds the tools and the reference
 #   kernel module judges a file they write (scripts/kernel-oracle.sh, #141), so
 #   every source file the write verb reaches, and what it is compiled with;
@@ -23,8 +24,9 @@
 # tests/scripts/fixture-key-covers-its-inputs.sh fails if a script the fixture
 # build reaches, or a source file the writer reaches, is missing below.
 #
-# Read repository inputs by blob. Resolve the moving harness tag unless CI
-# supplies the commit it is building or the commit recorded with an artifact.
+# Read repository inputs by blob. Resolve the moving harness tag and the newest
+# reference version unless CI supplies what it is building with, in
+# LINUX_HARNESS_SHA and REFERENCE_VERSION, or what was recorded with an artifact.
 set -euo pipefail
 
 # Raise this to ask for a new build when no input changed: a fresh build differs
@@ -54,7 +56,7 @@ FILES=(
     # the reference module's container installs the pinned packages.
     scripts/oracle/build.sh
     scripts/oracle/Dockerfile.bcachefs
-    scripts/oracle/bcachefs.pin
+    scripts/oracle/reference-version.sh
     scripts/oracle/install-reference-debs.sh
     # This crate's writer, and what it is compiled with.
     Cargo.toml
@@ -121,6 +123,12 @@ harness_sha() {
     printf '%s\n' "$sha"
 }
 
+# The architecture the fixtures job builds on, so every machine asks for the same
+# build. scripts/oracle/reference-version.sh answers REFERENCE_VERSION when set.
+reference_version() {
+    bash "$here/oracle/reference-version.sh" amd64 || die "cannot resolve the reference version"
+}
+
 manifest() {
     local tree="$1" file listed text sha
     git rev-parse --verify --quiet "$tree^{tree}" >/dev/null || die "$tree is not a tree"
@@ -139,6 +147,8 @@ manifest() {
         text="$(printf '%s\n' "$text" | sed "s/LINUX_HARNESS_REF: latest/LINUX_HARNESS_SHA: $sha/")"
     fi
     printf '%s\n' "$text"
+    text="$(reference_version)" || return
+    printf 'REFERENCE_VERSION: %s\n' "$text"
     text="$(block chores.yml "$tree" fixtures)"
     [ -n "$text" ] || die "chores.yml has no fixtures task"
     printf '%s\n' "$text"
@@ -151,9 +161,11 @@ sha256() {
     if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1
 }
 
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$here/.."
 case "${1:-}" in
     --harness-sha) harness_sha HEAD ;;
+    --reference-version) reference_version ;;
     --files) printf '%s\n' "${FILES[@]}" ;;
     --manifest) manifest "${2:-HEAD}" ;;
     --changed-from)
@@ -162,6 +174,8 @@ case "${1:-}" in
         if git show HEAD:chores.yml | grep -Fx '  LINUX_HARNESS_REF: latest' >/dev/null; then
             LINUX_HARNESS_SHA="$(harness_sha HEAD)"
         fi
+        REFERENCE_VERSION="$(reference_version)"
+        export REFERENCE_VERSION
         head="$(manifest HEAD)"
         if base="$(manifest "${2:?--changed-from needs a base}" 2>/dev/null)" && [ "$base" = "$head" ]; then
             echo "changed=false"

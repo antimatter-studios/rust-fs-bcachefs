@@ -59,7 +59,13 @@ fn key_types(image: &str) -> BTreeMap<u64, BTreeSet<String>> {
         // u64s N type T INODE:OFFSET:SNAPSHOT len L ...
         let w: Vec<&str> = l.split_whitespace().collect();
         let ino = w[4].split(':').next().unwrap().parse().unwrap();
-        out.entry(ino).or_default().insert(w[3].to_string());
+        // Inline data has two key types; a filesystem of 1.40 writes the
+        // checksummed one (#959). Both are inline data here.
+        let kind = match w[3] {
+            "inline_data_v2" => "inline_data",
+            t => t,
+        };
+        out.entry(ino).or_default().insert(kind.to_string());
     }
     out
 }

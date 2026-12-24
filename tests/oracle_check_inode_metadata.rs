@@ -35,7 +35,7 @@ const COUNTED: [u8; 4] = [
     key_type::EXTENT,
     key_type::RESERVATION,
     key_type::REFLINK_P,
-    key_type::INLINE_DATA,
+    key_type::INLINE_DATA_V2,
 ];
 
 /// The measured cases' inodes, by path: their numbers differ from one

@@ -13,7 +13,7 @@
 
 use super::never_started::{
     add_field, drop_fields, ext, field_at, member, set_field, u16_at, u32_at, u64_at, Case, Edit,
-    On, COPIES, FIELD_EXT, FIELD_MEMBERS_V1, FIELD_MEMBERS_V2,
+    On, Rule, COPIES, FIELD_EXT, FIELD_MEMBERS_V1, FIELD_MEMBERS_V2,
 };
 
 const HEADER: usize = 0x2f0;
@@ -32,6 +32,7 @@ const fn all(name: &'static str, reported: bool, edit: Edit) -> Case {
         on: On::All,
         edit,
         reported,
+        rule: Rule::Exact,
     }
 }
 
@@ -41,6 +42,7 @@ const fn one(name: &'static str, copy: usize, reported: bool, edit: Edit) -> Cas
         on: On::Copy(copy),
         edit,
         reported,
+        rule: Rule::Exact,
     }
 }
 
@@ -51,22 +53,40 @@ const fn v(major: u16, minor: u16) -> u16 {
 
 macro_rules! version {
     ($name:literal, $reported:literal, $value:expr) => {
-        all($name, $reported, |b| u16_at(b, VERSION, $value))
+        Case {
+            name: $name,
+            on: On::All,
+            edit: |b| u16_at(b, VERSION, $value),
+            reported: $reported,
+            rule: Rule::Version($value),
+        }
     };
 }
 
 macro_rules! minimum {
     ($name:literal, $reported:literal, $value:expr) => {
-        all($name, $reported, |b| u16_at(b, VERSION_MIN, $value))
+        Case {
+            name: $name,
+            on: On::All,
+            edit: |b| u16_at(b, VERSION_MIN, $value),
+            reported: $reported,
+            rule: Rule::Minimum($value),
+        }
     };
 }
 
 macro_rules! lowered {
     ($name:literal, $reported:literal, $value:expr) => {
-        all($name, $reported, |b| {
-            u16_at(b, VERSION, $value);
-            u16_at(b, VERSION_MIN, $value);
-        })
+        Case {
+            name: $name,
+            on: On::All,
+            edit: |b| {
+                u16_at(b, VERSION, $value);
+                u16_at(b, VERSION_MIN, $value);
+            },
+            reported: $reported,
+            rule: Rule::Lowered($value),
+        }
     };
 }
 
@@ -82,7 +102,13 @@ macro_rules! lowered_with_use {
 
 macro_rules! in_use {
     ($name:literal, $reported:literal, $value:expr) => {
-        all($name, $reported, |b| u16_at(b, INCOMPAT_IN_USE, $value))
+        Case {
+            name: $name,
+            on: On::All,
+            edit: |b| u16_at(b, INCOMPAT_IN_USE, $value),
+            reported: $reported,
+            rule: Rule::InUse($value),
+        }
     };
 }
 

@@ -80,6 +80,12 @@ jobs:
           sha="$(cat "$RUNNER_TEMP/fresh/fixture-harness-sha")"
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           printf 'LINUX_HARNESS_SHA=%s\n' "$sha" >> "$GITHUB_ENV"
+      - name: Use the reference version recorded with the fresh build
+        run: |
+          set -euo pipefail
+          version="$(cat "$RUNNER_TEMP/fresh/fixture-reference-version")"
+          version="$(REFERENCE_VERSION="$version" bash scripts/oracle/reference-version.sh)"
+          printf 'REFERENCE_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
       - name: The kept build for this tree
         id: source
         env:

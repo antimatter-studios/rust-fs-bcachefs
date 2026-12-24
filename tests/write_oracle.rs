@@ -2077,7 +2077,7 @@ fn a_session_longer_than_its_journal_is_read_by_the_reference() {
 }
 
 /// Hundreds of operations on two geometries (#109): 4096-byte blocks with
-/// 32 KiB nodes, and 32 KiB nodes in 128 KiB buckets. The reference
+/// 32 KiB nodes, and 64 KiB nodes in 128 KiB buckets. The reference
 /// checker passes each image and the reference mount reads every file.
 #[test]
 fn nodes_split_on_other_geometries_pass_the_reference() {
@@ -2086,7 +2086,8 @@ fn nodes_split_on_other_geometries_pass_the_reference() {
     // checker's own journal stuck ("journal full", CI run 37994531102).
     for (set, dir, n) in [
         ("block4k.img", "/", 80),
-        ("write-study/base-small-nodes.img", "/d", 400),
+        // 800: at 400 no dirents node of 64 KiB splits (#943).
+        ("write-study/base-small-nodes.img", "/d", 800),
     ] {
         let img = scratch(set, &format!("many-{}", set.replace('/', "-")));
         let d = Filesystem::open(FileDevice::open(&img).unwrap())
