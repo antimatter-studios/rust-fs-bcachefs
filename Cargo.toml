@@ -50,7 +50,8 @@ pinned-fixtures = ["write"]
 # never by path, so another repository can pin this crate by git revision.
 # Local development against an unreleased rust-fs-core overrides it in an
 # untracked .cargo/config.toml (README, "Building").
-rust-fs-core = { version = "0.5", features = ["layers"] }
+# core 0.7 makes its `ffi` module opt-in; the C ABI (src/capi.rs) uses it.
+rust-fs-core = { version = "0.7", features = ["layers", "ffi"] }
 # The shared layers' evidence types are plain serde data, and so is this
 # driver's candidate detail. MIT OR Apache-2.0.
 serde = { version = "1", features = ["derive"] }
@@ -85,7 +86,7 @@ clap = { version = "4.5", optional = true, default-features = false, features = 
 # The salvage conformance set's file-backed form (`SourceDriver`,
 # `run_sources`), which needs no image in memory: tests only, so the
 # library's own requirement stays as it is.
-rust-fs-core = { version = "0.5.2", features = ["layers"] }
+rust-fs-core = { version = "0.7", features = ["layers"] }
 # Test-only: file contents are compared with the SHA-256 the reference
 # tools' guest computed. MIT OR Apache-2.0.
 sha2 = "0.10"
