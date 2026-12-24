@@ -341,6 +341,12 @@ filesystem trees for the free-space count.
 
 The latest releases; every release, with the reasoning behind each change, is in [CHANGELOG.md](CHANGELOG.md).
 
+### v0.5.0 — 2026-12-15
+
+- `fs.bcachefs` supports verified file import and recursive import and
+  export. Namespace operations refused by the volume's state exit 4,
+  and missing paths report the JSON error kind `not_found`.
+
 ### v0.4.2 — 2026-10-14
 
 - Writes: a file with preallocated space keeps it reading as zeros, a reflinked file and one the reference split into pieces of checksummed regions can be rewritten, and truncating up leaves the new range a hole.
