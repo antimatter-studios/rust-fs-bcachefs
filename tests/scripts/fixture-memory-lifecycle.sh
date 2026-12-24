@@ -31,4 +31,16 @@ cmp "$tmp/expected" "$tmp/events"
 bash "$tmp/repo/scripts/build-fixtures.sh" >/dev/null
 printf 'begin\nrun\nend\ncli\noracle\n' > "$tmp/expected"
 cmp "$tmp/expected" "$tmp/events"
+# A failed CLI install removes the CLI-backed checks from this build, but
+# independent reference work still runs and records its result.
+: > "$tmp/events"
+printf 'exit 17\n' >> "$tmp/repo/scripts/cli-install.sh"
+bash "$tmp/repo/scripts/build-fixtures.sh" >"$tmp/stdout" 2>"$tmp/stderr"
+cmp "$tmp/expected" "$tmp/events"
+grep -q 'scripts/cli-install.sh (chore cli:install) failed with status 17' "$tmp/stderr" || {
+    echo 'FAIL fixture build lost the CLI installer command or status' >&2
+    cat "$tmp/stderr" >&2
+    exit 1
+}
+grep -q '1 images in ' "$tmp/stdout"
 echo 'PASS fixture guest session ends before the kernel oracle'

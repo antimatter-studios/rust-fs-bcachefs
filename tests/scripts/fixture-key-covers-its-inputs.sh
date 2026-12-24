@@ -312,7 +312,15 @@ case "$1 $2" in
         case "${FAKE_API:-miss}" in
             hit) echo "sha256:$FAKE_DIGEST" ;;
             miss) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
-            *) echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1 ;;
+            race)
+                if grep -q '^release create ' "$FAKE/calls"; then
+                    echo "sha256:$FAKE_DIGEST"
+                else
+                    echo "gh: Not Found (HTTP 404)" >&2
+                    exit 1
+                fi
+                ;;
+            *) echo "gh: Bad Gateway (HTTP 502)" >&2; exit 7 ;;
         esac
         ;;
     "release download")
@@ -323,10 +331,10 @@ case "$1 $2" in
         done
         cp "$FAKE/asset" "$dir/fixtures.tar.gz"
         ;;
-    "release create") [ "${FAKE_CREATE:-ok}" = ok ] || exit 1 ;;
+    "release create") [ "${FAKE_CREATE:-ok}" = ok ] || exit 4 ;;
     "run list") printf '%s\n' "${FAKE_RUN:-}" ;;
     "run download")
-        [ "${FAKE_ARTIFACT:-yes}" = yes ] || { echo "no artifact" >&2; exit 1; }
+        [ "${FAKE_ARTIFACT:-yes}" = yes ] || { echo "no artifact" >&2; exit 6; }
         while [ "$#" -gt 0 ]; do
             if [ "$1" = --dir ]; then dir="$2"; fi
             shift
@@ -394,6 +402,13 @@ esac
     check(r.returncode != 0, "a failed create with no release left was not a failure")
     check("release create" in r.stderr,
           f"a failed publication did not name its command: {r.stderr!r}")
+    check(r.returncode == 4 and f"gh release create {tag} failed with status 4" in r.stderr,
+          f"publication lost the create status: {r.returncode}, {r.stderr!r}")
+    r, _ = kept("publish", str(scratch / "asset"), "123", FAKE_API="race", FAKE_CREATE="fail")
+    check(r.returncode == 0 and "was published by another run" in r.stderr,
+          f"publication did not recognize a competing publisher: {r.returncode}, {r.stderr!r}")
+    check(f"gh release create {tag} failed with status 4" in r.stderr,
+          f"a competing publication hid the failed create: {r.stderr!r}")
     r, _ = kept("publish", str(scratch / "absent"), "123", FAKE_API="miss")
     check(r.returncode != 0, "an absent tarball was published")
 
@@ -421,6 +436,19 @@ esac
     check(r.returncode != 0, "a green queue run with no artifact was not a failure")
     check("gh run download" in r.stderr,
           f"a failed promotion did not name its command: {r.stderr!r}")
+
+    check(r.returncode == 6 and "gh run download 555 failed with status 6" in r.stderr,
+          f"promotion lost the download status: {r.returncode}, {r.stderr!r}")
+
+    for operation, args, forbidden in [
+        ("publish", [str(scratch / "asset"), "123"], "release create"),
+        ("promote", [base], "run list"),
+    ]:
+        r, calls = kept(operation, *args, FAKE_API="down", FAKE_RUN="555")
+        check(r.returncode == 7 and f"gh api repos/owner/name/releases/tags/{tag}" in r.stderr
+              and "status 7" in r.stderr,
+              f"{operation} lost the failed lookup's command and status: {r.returncode}, {r.stderr!r}")
+        check(forbidden not in calls, f"{operation} carried on after a failed lookup: {calls}")
 
 # --- The workflows ask for what the key cannot see. --------------------------
 # A change to the key is a code change, so the changes job's path answer

@@ -925,9 +925,26 @@ def replay(args):
         print("listings=" + settings.get("listings", ""))
         return 0
     out = args.out
-    cases = {c["id"]: c for c in read_cases(out)}
+    try:
+        cases = {c["id"]: c for c in read_cases(out)}
+    except FileNotFoundError:
+        print(
+            "differential replay: FAILED: cases.tsv is missing; "
+            f"0 of {len(expect)} pinned classes verified"
+        )
+        return 1
+    # The emitter writes cases.tsv before reference installation starts.
+    if os.path.isfile(os.path.join(out, "reference-install.log")) and not os.path.isdir(
+        os.path.join(out, "ref")
+    ):
+        print(
+            "differential replay: FAILED: reference judging did not start; "
+            f"0 of {len(expect)} pinned classes verified"
+        )
+        return 1
     normal = controls(out, list(cases.values()))
     failed = []
+    unavailable = 0
     # Clean is exit 0 *and* nothing printed beyond a clean image's lines:
     # under -n the reference exits 0 after a repair it made in memory.
     for fixture in settings.get("control_clean", "").split():
@@ -944,7 +961,8 @@ def replay(args):
             os.path.isfile(os.path.join(kept, n))
             for n in ("mutation.patch", "case.json", "reference.txt")
         ):
-            failed.append(f"{cid}: not kept (crashed, hung or never judged?)")
+            # Absence may be a reference crash. Report only the count.
+            unavailable += 1
             continue
         listed = [
             f"{image}.{name}.txt"
@@ -959,7 +977,7 @@ def replay(args):
             continue
         ref = judged(out, case, normal.get(case["fixture"]))
         if ref is None or ref["verdict"] == "crashed":
-            failed.append(f"{cid}: the reference did not judge it")
+            unavailable += 1
             continue
         got_cls = verdict_class(case, ref)
         got_sig = ref["signature"] if got_cls == "ref-only" else case["signature"]
@@ -985,6 +1003,8 @@ def replay(args):
                 f"differential replay: {cid}: the reference's listings show the backpointer missing"
             )
         print(f"differential replay: {cid} is {cls} / {structure}: {sig}")
+    if unavailable:
+        failed.append(f"{unavailable} pinned case(s) have no retained reference verdict")
     if failed:
         print("differential replay: FAILED: " + "; ".join(failed))
         return 1
