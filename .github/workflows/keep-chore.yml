@@ -1,0 +1,20 @@
+name: keep-chore
+
+# A verified copy of chore stays on main for when its release host is down.
+# install-chore falls back on the copy it last verified, but GitHub serves a
+# cache entry to every branch only when a run on main saved it, and drops one
+# nothing has used for seven days; pushes to main here have been 8.9 days
+# apart, and none installs chore on macOS (rust-fs-core#658). Tuesday and
+# Friday leave no gap over four days. The job, one per platform, is
+# rust-fs-core's (keep-chore.yml).
+on:
+  schedule:
+    - cron: "41 5 * * 2,5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keep:
+    uses: antimatter-studios/rust-fs-core/.github/workflows/keep-chore.yml@latest
