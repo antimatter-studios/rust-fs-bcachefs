@@ -136,7 +136,9 @@ for set in default zstd block4k aged; do
         # fixture's time precision is 1, so a stored time counts
         # nanoseconds: btime is mtime moved by the lister's otime - mtime.
         inode="$(jq -r '.inode' "$j")"
-        read -r _ otime mtime_raw generation sectors flags < <(awk -v i="$inode" '$1 == i' "$SANDBOX/lister.txt")
+        # Compare as strings: an inode above 2^53 loses its low bits as a
+        # number to awk, and two inodes can then compare equal.
+        read -r _ otime mtime_raw generation sectors flags < <(awk -v i="$inode" '($1 "") == i' "$SANDBOX/lister.txt")
         read -r bs bn ms mn < <(jq -r '"\(.btime) \(.btime_nsec) \(.mtime) \(.mtime_nsec)"' "$j")
         if ints "${otime:-}" "${mtime_raw:-}" "${generation:-}" "${sectors:-}" "${bs:-}" "${bn:-}" "${ms:-}" "${mn:-}" &&
             [[ "${flags:-}" =~ ^[0-9a-f]+$ ]]; then

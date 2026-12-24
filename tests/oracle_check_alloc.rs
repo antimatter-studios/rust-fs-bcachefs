@@ -53,6 +53,10 @@ const BUCKET_GENS_KEY: u8 = 30;
 /// An alloc_v4 key's data type: byte 6 of its second word; 3 btree, 4 user
 /// (docs/clean-room.md, "Allocating space").
 const ALLOC_DATA_TYPE: usize = 14;
+/// An alloc_v4 key's flags word: bit 7 is the need_discard flag
+/// (docs/clean-room.md, "Allocating space").
+const ALLOC_FLAGS: usize = 32;
+const NEED_DISCARD_FLAG: u16 = 0x80;
 const DATA_BTREE: u8 = 3;
 const DATA_USER: u8 = 4;
 const DATA_NEED_DISCARD: u8 = 9;
@@ -560,7 +564,13 @@ fn waiting_bucket(test: &str) -> (common::ScratchImage, u64, Bpos) {
     );
     let alloc = keys(&img, ALLOC)
         .into_iter()
-        .find(|k| k.key_type == ALLOC_V4 && k.value[ALLOC_DATA_TYPE] == DATA_NEED_DISCARD)
+        .find(|k| {
+            k.key_type == ALLOC_V4
+                && k.value[ALLOC_DATA_TYPE] == DATA_NEED_DISCARD
+                && k.value
+                    .get(ALLOC_FLAGS..ALLOC_FLAGS + 2)
+                    .is_some_and(|f| u16::from_le_bytes([f[0], f[1]]) & NEED_DISCARD_FLAG != 0)
+        })
         .expect("aged has a bucket waiting for discard");
     let seq = u64::from_le_bytes(alloc.value[48..56].try_into().unwrap());
     let at = Bpos {

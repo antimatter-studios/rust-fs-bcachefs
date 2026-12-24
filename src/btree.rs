@@ -824,7 +824,10 @@ fn clean_roots_read(
 }
 
 /// A btree's root: from the replay's newest flush entry, or the clean
-/// field. `None` when none is recorded, which is a btree holding nothing:
+/// field. A flush entry records a btree's root each time the btree is
+/// written within it, and the last one is the newest (1.40's entry 31 of
+/// an unclean image records the inodes root twice, the first missing a
+/// file the second holds). `None` when none is recorded, which is a btree holding nothing:
 /// the reference formatter records no xattrs root on a new filesystem, and
 /// the reference lister lists such a btree as empty, without an error (S3:
 /// every formatter-made fixture, and `write-study/base.xattrs.txt`). The
@@ -838,6 +841,7 @@ fn root_of(
         Some(r) => Ok(r
             .roots
             .iter()
+            .rev()
             .find(|(b, _, _)| *b == id)
             .map(|(_, level, k)| (*level, k.clone()))),
         None => {
