@@ -4411,11 +4411,21 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
                     }
                 }
             }
+            // The reference reports whiteout and error keys on some runs and
+            // exits 0 on others over identical bytes (ten runs each in the
+            // clean-room record, #891), so its clean verdict there is not a
+            // disagreement with this checker's report. Deleted, cookie and
+            // type-40 keys are refused on every measured run, so a stable
+            // clean verdict for those is a disagreement. A finding by the
+            // reference is always a disagreement if this checker calls it
+            // clean (already caught by the assertion above).
+            let reference_sometimes_clean = matches!(name, "whiteout" | "error");
             // aged, deleted: the reference exits 9 for a bucket whose flag is
             // cleared and this checker calls it clean; open, not judged.
             if stable
                 && ours.clean() != (status == Some(0))
                 && !(set == "aged" && name == "deleted")
+                && !(reference_sometimes_clean && status == Some(0))
             {
                 disagreements.push(format!("{set}, {name}"));
             }
