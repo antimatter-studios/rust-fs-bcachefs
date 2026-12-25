@@ -8,10 +8,14 @@ it that way, the on-disk format is learned only from:
 2. **black-box observation**: hexdumps of images the reference tools made, and
    the reference tools' own printed output about those images.
 
-No GPL source was read, in any form (repository, crate, search snippet), by
-anyone writing this crate. The reference tools are built and run only inside
-the disposable Linux test VM (`scripts/vm-setup.sh`), are never linked or
-copied here, and are named by role: the **reference formatter**
+This record originally claimed that no GPL source was read by anyone writing
+this crate. That claim was false: the audit recorded in "The clean-room
+incident (#891)" below found that agents had read GPL source on five tasks,
+and that one change on `main` came from an exposed agent. That change has
+been reverted and the rule is now enforced as a strict clean room. The
+reference tools are built and run only inside the disposable Linux test VM
+(`scripts/vm-setup.sh`), are never linked or copied here, and are named by
+role: the **reference formatter**
 (`format`), the **reference superblock printer** (`show-super`), the
 **reference lister** (`list`), the **reference checker** (`fsck`), the
 **reference key editor** (`kvdb`, which reads and sets btree keys by field
@@ -3686,13 +3690,88 @@ establish a cross-bucket case.
 
 ## Confirmation
 
-No GPL source code (kernel `fs/bcachefs`, `bcachefs-tools`, or any crate or
-snippet derived from them) was read while writing this crate. The only file
-from the tools' repository that was opened is `INSTALL.md` (build
-instructions, S2); the only other access was GitHub API metadata (S7) and
-the package repository's index and dependency metadata (S10). The
-reference kernel module is built by DKMS in a throwaway container on the CI
-runner and its source discarded with it, unread (#110).
+This section previously stated that no GPL source code was read while writing
+this crate. That statement was not true, as "The clean-room incident (#891)"
+records: agents read GPL source on five tasks, and the `src/check.rs` hunk of
+commit `0b38b30` came from an agent exposed to one of those comments. That
+hunk has been reverted. No GPL source is read now by anyone working here;
+the reference tools remain black-box oracles only. The only file from the
+tools' repository that was opened for the documented format facts is
+`INSTALL.md` (build instructions, S2); the other documented access was
+GitHub API metadata (S7) and the package repository's index and dependency
+metadata (S10). The reference kernel module is built by DKMS in a throwaway
+container on the CI runner and its source discarded with it, unread (#110).
+
+## The clean-room incident (#891, audit of 2026-12-16)
+
+The owner ruled on 2026-12-25: **full clean room, route 1** of #891. The audit
+of recorded commands found five tasks in which agents read GPL source:
+
+| When (UTC) | Task | What was read |
+|---|---|---|
+| 2026-12-12 18:41 | #700 worker | `fs/alloc/check.c` at bcachefs-tools v1.39.7, fetched and printed by line range. |
+| 2026-12-12 23:42 | #700 worker | A sparse checkout of bcachefs-tools v1.39.7, `fs/alloc/check.c` lines 105-260. |
+| 2026-12-15 09:20 | #857 oracle investigation | About 30 files under `fs/alloc`, `fs/btree`, `fs/init`, `fs/journal` and `fs/sb` at v1.39.7 read by line range, and stepped through in gdb. |
+| 2026-12-15 20:37 | #706 journal scan finding | Searched for the kernel's `journal_io.c`; the #868 body then described its behaviour. |
+| 2026-12-16 09:13 | #872 + #858 fixture verification | Linux v6.12 `fs/fuse/inode.c` and `fs/fuse/virtio_fs.c`, and bcachefs-tools `src/commands/fusemount.rs`. |
+| 2026-12-16 09:15 | #741 nightly differential | `fs/alloc/background.c` and `.h` and `fs/btree/bkey*.h` at v1.39.7. That agent stopped and wrote no code. |
+
+The orchestrator's briefs for #857 and #741 had told agents to decide from
+the v1.39.7 source. The affected code and its disposition:
+
+- **`main`, `0b38b30` (#829), `src/check.rs`:** `accepted_need_discard_type`,
+  and the `placed` set that stopped the checker reporting a missing
+  need_discard entry when a whiteout, error key or type 40 sat at a waiting
+  bucket's position. The agent that wrote it ran no source-reading command
+  itself, but just before editing `src/check.rs` it read the last four
+  comments on #700, one of which cited `fs/alloc/check.c`. Under the strict
+  clean room that author was exposed, so the change is not clean. Its hunk
+  is reverted on branch `fix/891-clean-room`, with a failing test commit
+  before the revert.
+- **#881 (draft):** closed under the ruling and never merged. Its fixture
+  script was written by an exposed agent; the reconcile fsync work exists
+  cleanly on #875, rewritten by an unexposed agent from the failing test and
+  black-box counts (see "The reconcile fixture's fsyncs were rewritten").
+- **#879 (draft, #857):** closed under the ruling. It held tests only, by an
+  exposed author, and must not carry checker work.
+- **#875:** commit `9c86a77` was dropped and replaced by `eebb34d` by an
+  unexposed agent; no open pull request carries `9c86a77`.
+- **#880:** found by a black-box nightly disagreement and correctly had no
+  code written by the exposed agent.
+
+### The need_discard rule, re-derived black box
+
+After reverting the hunk, the question was re-derived only from the reference
+checker's printed output and exit status over on-disk bytes. The newest
+reference resolved at runtime on 2026-12-25 was `1.40.2` (`bcachefs version`).
+The fixture was `aged.img` (SHA-256
+`094b99a65ff0ac24068ab3ab71b11903a36d6374031613fadb3696b8626f93d7`), which
+holds a waiting bucket at `journal_seq_empty : bucket` = `32:54:0` with a
+`set` key there. Its key was changed in turn to each type at `32:54:0` with
+this crate's writer on a copy of the image; each mutated image was then
+checked ten times by the reference checker, and its SHA-256 was unchanged
+before and after the ten runs. The reference printed no finding and exited 0
+when it accepted a case; when it reported, the finding was
+`need_discard_key_wrong` (for deleted, whiteout or error) or an invalid key
+type (for cookie or type 40):
+
+| Changed key type | Mutated image SHA-256 | Reference exit / finding over 10 runs | Checker after revert |
+|---|---|---|---|
+| deleted | `995052a9209160cf6c1d3e658f433aadee3f8d5787e28d08360fcea7ebd7b6` | 10 of 10 exit 1, `need_discard_key_wrong` | reports `missing_need_discard_entry` |
+| whiteout | `ed34394c970219a441afeeffc9342559adeb3581bb6597a43cf2204dd69c08ce` | 2 of 10 exit 1 with `need_discard_key_wrong`; 8 of 10 exit 0 (same bytes) | reports `missing_need_discard_entry` |
+| error | `1083f931f4bb1ea2dda35bf2f71c372d89502647338c91e6dd2c9ef502b6efd7` | 6 of 10 exit 1 with `need_discard_key_wrong`; 4 of 10 exit 0 (same bytes) | reports `missing_need_discard_entry` and `incorrect_need_discard_entry` |
+| cookie (3) | `60588cefcbe82e2074be9b0f233c76da84298c986002a79c89113b54b2f25835` | 10 of 10 exit 1, `invalid bkey ... type cookie` | reports missing and incorrect |
+| type 40 (1.40 `inline_data_v2`) | `50518fec22fc76a9d28aa978cfe74fbffb55c3a9d5baa8a70940bc36f71447c4` | 10 of 10 exit 1, `invalid key type for btree need_discard (inline_data_v2)` | reports missing and incorrect |
+
+The bytes were identical across each case's ten repeats; the exit status
+changed on identical bytes for whiteout and error. On `main` before the
+revert this checker called the whiteout, error and type-40 images clean; the
+reference reports `need_discard_key_wrong` on some runs for the first two and
+always rejects type 40. That does not support treating any of the three as a
+present key, so the reverted rule stands: a waiting bucket needs a `set` key,
+and a whiteout, error key, cookie or type 40 there is reported. The full
+trial outputs were produced from the reference checker's stdout/stderr and
+exit status only; no reference source was read.
 
 ## Observations bound to fixtures that expired
 
