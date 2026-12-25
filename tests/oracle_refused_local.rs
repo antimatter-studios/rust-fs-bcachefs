@@ -388,6 +388,44 @@ fn a_wrong_refcount_and_a_dangling_reflink_pointer_are_named_by_the_checker() {
 /// data behind a checksum of its own (#959).
 const INLINE_DATA_V2: u8 = 40;
 
+/// OBSERVED (#969): the 1.39 reference and this crate's writer still use the
+/// plain `inline_data` key type 17, while the newest reference writes type 40.
+/// A planted type 17 file reads back, is clean, and its key is judged like
+/// type 40 when its size runs past its offset.
+#[test]
+fn a_planted_inline_data_key_of_type_17_is_still_read_and_judged() {
+    let img = scratch("write-study/base.img", "inline-v1");
+    let data = b"a 1.39 inline file\n";
+    let root = Filesystem::open(FileDevice::open(&img).unwrap())
+        .unwrap()
+        .lookup("/")
+        .unwrap();
+    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    let ino = w.create_file(root, b"inline-v1", data, 0o644).unwrap();
+    drop(w);
+    let mut v1 = keys(&img, btree_id::EXTENTS)
+        .into_iter()
+        .find(|k| k.pos.inode == ino && k.key_type == key_type::INLINE_DATA)
+        .expect("the writer stores a small file as key type 17");
+    let fs = Filesystem::open(FileDevice::open(&img).unwrap()).unwrap();
+    assert_eq!(fs.read(ino).unwrap(), data);
+    drop(fs);
+    let report = check::check(&FileDevice::open(&img).unwrap()).unwrap();
+    assert!(report.clean(), "{:?}", report.problems);
+
+    v1.size = u32::try_from(v1.pos.offset + 1).unwrap();
+    insert(&img, btree_id::EXTENTS, v1);
+    let report = check::check(&FileDevice::open(&img).unwrap()).unwrap();
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|p| p.kind == "bkey_size_exceeds_offset"),
+        "the checker did not judge the type 17 key: {:?}",
+        report.problems
+    );
+}
+
 /// The file as the reference wrote it reads back; with one bit of its data or
 /// of its stored checksum changed it is refused, never returned.
 #[test]
