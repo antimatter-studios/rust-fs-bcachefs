@@ -81,11 +81,16 @@ if name == 'bcachefs-ref':
         (case / 'mount.new').rename(state)
         time.sleep(float(os.environ['FIXTURE_LIMIT']))
     elif op == 'show-super':
-        unclean = args[-1].endswith('/aged.img') and not (case / 'replayed').exists()
+        replayed = case / ('replayed-' + Path(args[-1]).name)
+        unclean = args[-1].endswith(('/aged.img', '/encrypted-unclean.img')) \
+            and not replayed.exists()
         print('Clean: ', 0 if unclean else 1)
         print('Bucket size: 32k')
-    elif op == 'fsck' and '-y' in args and args[-1].endswith('/aged.img'):
-        (case / 'replayed').touch()
+    elif op == 'fsck' and '-y' in args \
+            and args[-1].endswith(('/aged.img', '/encrypted-unclean.img')):
+        (case / ('replayed-' + Path(args[-1]).name)).touch()
+    elif op == 'list_journal' and '-d' in args and args[-1].endswith('/encrypted-unclean.img'):
+        print('btree_keys: btree=inodes')
     elif op == 'list' and args[-1].endswith('/crc128-overwrite.img') and 'extents' in args:
         print('  crc128: c_size 1024 size 1024 offset 16 nonce 0 csum crc32c 0:0  compress none')
     elif op == 'list' and len(args) > 2 and args[2].startswith('reconcile_work'):
