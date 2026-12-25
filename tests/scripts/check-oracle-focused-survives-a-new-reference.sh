@@ -237,7 +237,9 @@ refused() {
     fi
 }
 refused wrong-digest 'not sha256:incorrect' KEPT_DIGEST=incorrect
-refused unreadable-release 'cannot read release' GH_DOWN=1
+refused unreadable-release \
+    "kept-fixtures: gh api repos/owner/repo/releases/tags/$KEPT_TAG failed with status 1 after 1 attempts" \
+    GH_DOWN=1
 
 [ "$fails" = 0 ] || exit 1
 echo "$name: all checks passed"
