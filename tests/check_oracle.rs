@@ -4299,12 +4299,16 @@ fn image_digest(img: &Path) -> u64 {
     }
 }
 
-/// #743: aged.img seed 1662769 changed the type of a waiting bucket's
-/// need_discard key, and the reference checker called the image clean where
-/// this checker reported the key missing. The key is deleted, or given each
-/// type every btree may hold, on a copy of two reference-made images. Both
-/// checkers must give the same verdict on every case. A failure prints every
-/// case's verdicts, so one run records what the reference does with each.
+/// #743 and #891: a waiting bucket whose need_discard key is deleted, or
+/// changed to a whiteout, error key, cookie or the unnamed type 40, is not a
+/// clean filesystem. The reference checker reports `need_discard_key_wrong`
+/// for a deleted, whiteout or error key and rejects a cookie or type 40 as an
+/// invalid key; it is only inconsistent in whether it always prints that, so
+/// this checker must never call those bytes clean. The mutation is made on
+/// two reference-made images that hold a waiting bucket, aged and kernel (the
+/// newest formatter leaves no need_discard key on default). A failure prints
+/// every case's verdicts, so one run records what the reference does with
+/// each.
 #[cfg(feature = "write")]
 #[test]
 fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
@@ -4329,7 +4333,7 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
     );
     let mut rows = Vec::new();
     let mut disagreements = Vec::new();
-    for set in ["default", "aged"] {
+    for set in ["aged", "kernel"] {
         let source = fixture(&format!("{set}.img"));
         let dev = FileDevice::open(&source).unwrap();
         let sb = Superblock::read(&dev).unwrap();
@@ -4385,6 +4389,10 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
                 "{set}, {name}: the reference changed the image"
             );
             let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+            assert!(
+                !ours.clean(),
+                "{set}, {name}: the damaged need_discard bytes were called clean by this checker"
+            );
             let row = format!(
                 "{set}, {name} at {at}: image {bytes:016x}, reference status {status:?} then {repeats:?}, this checker {:?}\n{text}",
                 ours.problems
