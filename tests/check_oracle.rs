@@ -4319,6 +4319,11 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
     const NEED_DISCARD: u8 = 12;
     const DATA_NEED_DISCARD: u8 = 9;
     const KEY_SET: u8 = 25;
+    // A bucket waits for discard only while its alloc key keeps the flag: the
+    // newest reference leaves some keys with the data type and the flag
+    // cleared, so the first data-type-only key is not necessarily waiting.
+    const ALLOC_FLAGS: usize = 32;
+    const NEED_DISCARD_FLAG: u16 = 0x80;
     // The nightly's change was to whiteout; the others bound the rule.
     const TYPES: [(&str, u8); 5] = [
         ("deleted", key_type::DELETED),
@@ -4340,7 +4345,13 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
         let alloc = btree::walk(&dev, &sb, btree_id::ALLOC)
             .unwrap()
             .into_iter()
-            .find(|k| k.key_type == key_type::ALLOC_V4 && k.value[14] == DATA_NEED_DISCARD)
+            .find(|k| {
+                k.key_type == key_type::ALLOC_V4
+                    && k.value[14] == DATA_NEED_DISCARD
+                    && k.value
+                        .get(ALLOC_FLAGS..ALLOC_FLAGS + 2)
+                        .is_some_and(|f| u16::from_le_bytes([f[0], f[1]]) & NEED_DISCARD_FLAG != 0)
+            })
             .unwrap_or_else(|| panic!("{set}.img has a bucket waiting for discard"));
         let at = Bpos {
             inode: u64::from_le_bytes(alloc.value[48..56].try_into().unwrap()),
