@@ -4299,12 +4299,16 @@ fn image_digest(img: &Path) -> u64 {
     }
 }
 
-/// #743: aged.img seed 1662769 changed the type of a waiting bucket's
-/// need_discard key, and the reference checker called the image clean where
-/// this checker reported the key missing. The key is deleted, or given each
-/// type every btree may hold, on a copy of two reference-made images. Both
-/// checkers must give the same verdict on every case. A failure prints every
-/// case's verdicts, so one run records what the reference does with each.
+/// #743 and #891: a waiting bucket whose need_discard key is deleted, or
+/// changed to a whiteout, error key, cookie or the unnamed type 40, is not a
+/// clean filesystem. The reference checker reports `need_discard_key_wrong`
+/// for a deleted, whiteout or error key and rejects a cookie or type 40 as an
+/// invalid key; it is only inconsistent in whether it always prints that, so
+/// this checker must never call those bytes clean. The mutation is made on
+/// two reference-made images that hold a waiting bucket, aged and kernel (the
+/// newest formatter leaves no need_discard key on default). A failure prints
+/// every case's verdicts, so one run records what the reference does with
+/// each.
 #[cfg(feature = "write")]
 #[test]
 fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
@@ -4315,6 +4319,11 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
     const NEED_DISCARD: u8 = 12;
     const DATA_NEED_DISCARD: u8 = 9;
     const KEY_SET: u8 = 25;
+    // A bucket waits for discard only while its alloc key keeps the flag: the
+    // newest reference leaves some keys with the data type and the flag
+    // cleared, so the first data-type-only key is not necessarily waiting.
+    const ALLOC_FLAGS: usize = 32;
+    const NEED_DISCARD_FLAG: u16 = 0x80;
     // The nightly's change was to whiteout; the others bound the rule.
     const TYPES: [(&str, u8); 5] = [
         ("deleted", key_type::DELETED),
@@ -4329,14 +4338,20 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
     );
     let mut rows = Vec::new();
     let mut disagreements = Vec::new();
-    for set in ["default", "aged"] {
+    for set in ["aged", "kernel"] {
         let source = fixture(&format!("{set}.img"));
         let dev = FileDevice::open(&source).unwrap();
         let sb = Superblock::read(&dev).unwrap();
         let alloc = btree::walk(&dev, &sb, btree_id::ALLOC)
             .unwrap()
             .into_iter()
-            .find(|k| k.key_type == key_type::ALLOC_V4 && k.value[14] == DATA_NEED_DISCARD)
+            .find(|k| {
+                k.key_type == key_type::ALLOC_V4
+                    && k.value[14] == DATA_NEED_DISCARD
+                    && k.value
+                        .get(ALLOC_FLAGS..ALLOC_FLAGS + 2)
+                        .is_some_and(|f| u16::from_le_bytes([f[0], f[1]]) & NEED_DISCARD_FLAG != 0)
+            })
             .unwrap_or_else(|| panic!("{set}.img has a bucket waiting for discard"));
         let at = Bpos {
             inode: u64::from_le_bytes(alloc.value[48..56].try_into().unwrap()),
@@ -4385,6 +4400,10 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
                 "{set}, {name}: the reference changed the image"
             );
             let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+            assert!(
+                !ours.clean(),
+                "{set}, {name}: the damaged need_discard bytes were called clean by this checker"
+            );
             let row = format!(
                 "{set}, {name} at {at}: image {bytes:016x}, reference status {status:?} then {repeats:?}, this checker {:?}\n{text}",
                 ours.problems
@@ -4403,11 +4422,21 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
                     }
                 }
             }
+            // The reference reports whiteout and error keys on some runs and
+            // exits 0 on others over identical bytes (ten runs each in the
+            // clean-room record, #891), so its clean verdict there is not a
+            // disagreement with this checker's report. Deleted, cookie and
+            // type-40 keys are refused on every measured run, so a stable
+            // clean verdict for those is a disagreement. A finding by the
+            // reference is always a disagreement if this checker calls it
+            // clean (already caught by the assertion above).
+            let reference_sometimes_clean = matches!(name, "whiteout" | "error");
             // aged, deleted: the reference exits 9 for a bucket whose flag is
             // cleared and this checker calls it clean; open, not judged.
             if stable
                 && ours.clean() != (status == Some(0))
                 && !(set == "aged" && name == "deleted")
+                && !(reference_sometimes_clean && status == Some(0))
             {
                 disagreements.push(format!("{set}, {name}"));
             }
