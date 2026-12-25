@@ -74,6 +74,9 @@ elif name == 'bcachefs-ref':
         if mode == 'format-fail':
             print('the stand-in reference formatter aborted', file=sys.stderr)
             sys.exit(31)
+        if mode == 'aged-format-fail' and args[-1].endswith('/aged.img'):
+            print('the stand-in reference formatter aborted', file=sys.stderr)
+            sys.exit(31)
         if mode == 'format-descendant-hold':
             # A child of the tool that ignores TERM and is not the supervisor's
             # to name: only the tool's session's process group can reach it.
@@ -404,8 +407,8 @@ with tempfile.TemporaryDirectory(prefix='guest-fixture-cleanup-test.') as tmp:
             (again / 'release').touch()
             finish(retry, again, 0)
             assert (partial / 'default.img').exists(), 'the build after the cleanup published nothing'
-        for mode, status in [('format-fail', 31), ('check-fail', 1),
-                             ('mount-fail', 1), ('copy-fail', 34)]:
+        for mode, status in [('format-fail', 31), ('aged-format-fail', 31),
+                             ('check-fail', 1), ('mount-fail', 1), ('copy-fail', 34)]:
             if not wanted(mode): continue
             proc, case = start(mode, mode)
             finish(proc, case, status)
@@ -414,6 +417,10 @@ with tempfile.TemporaryDirectory(prefix='guest-fixture-cleanup-test.') as tmp:
                 assert 'guest-build-fixtures: command failed with status 31: bcachefs-ref format' in log, log
                 assert 'the stand-in reference formatter aborted' in log, log
                 assert 'the tail of ' in log and 'format.txt' in log, log
+            elif mode == 'aged-format-fail':
+                log = (case / 'log').read_text()
+                assert 'fixtures: command failed with status 31: bcachefs-ref format' in log, log
+                assert 'aged.img' in log, log
         for mode, native_status in [('mount-refuse', 42), ('mount-dead', 43)]:
             if not wanted(mode): continue
             proc, case = start(mode, mode)
@@ -489,7 +496,7 @@ with tempfile.TemporaryDirectory(prefix='guest-fixture-cleanup-test.') as tmp:
             proc, case = start('busy-unmount', 'unmount-fail')
             finish(proc, case, 1, retained=True)
         if not selected:
-            assert ran == dict(status=11, signal=16, descendant=3), ('cases that ran', ran)
+            assert ran == dict(status=12, signal=16, descendant=3), ('cases that ran', ran)
         passed = True
     finally:
         for proc in processes:
