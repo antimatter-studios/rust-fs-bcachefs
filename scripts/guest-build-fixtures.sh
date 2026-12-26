@@ -545,7 +545,7 @@ fi
 # default). So this set raises encoded_extent_max to 1M, and is made on an
 # image large enough that the formatter picks buckets above 256k (it gave
 # 32k on 64M and 128k on 256M), so an extent can outgrow crc64.
-echo "== crc128 (--encoded_extent_max=1M --compression=lz4, 1G)"
+step "crc128 (--encoded_extent_max=1M --compression=lz4, 1G)" shared
 truncate -s 1G "$out/crc128.img"
 bcachefs-ref format -q --encoded_extent_max=1M --compression=lz4 --source="${src#"$ROOT"}" \
     "$out/crc128.img" >"$out/crc128.format.txt" 2>&1
@@ -577,7 +577,7 @@ fi
 # listed before anything reads the file, and the manifest is read through a
 # read-only mount of a copy. A build without the entry fails here, because
 # every later job that reads the fixtures would fail on it.
-echo "== crc128-overwrite (a crc128 extent partly overwritten, through the mount)"
+step "crc128-overwrite (a crc128 extent partly overwritten, through the mount)" shared
 # Says why on its output and returns 1 when the step did not make what
 # tests/oracle_extent_entries.rs reads.
 crc128_overwrite_judge() {
@@ -674,7 +674,7 @@ fi
 # which background compression gives work to. poison.txt records each
 # step's outcome, poison.<step>.extents.txt the lister's view after it,
 # and poison.img is the image after the last.
-echo "== poison (a corrupted data sector, read and then moved by the reference)"
+step "poison (a corrupted data sector, read and then moved by the reference)" shared
 img="$age_dir/poison.img"
 rm -f "$ROOT$img"
 truncate -s 64M "$ROOT$img"
@@ -810,7 +810,7 @@ cp --sparse=always "$ROOT$img" "$out/reconcile.img"
 # which takes several devices; a reader of one device never meets one.
 # Tried once on three devices so the lister shows whether, and how, the
 # reference writes one. No test reads these images.
-echo "== probe: erasure coding on three devices"
+step "probe: erasure coding on three devices" shared
 ec="$age_dir/ec"
 {
     for i in 0 1 2; do
@@ -1217,7 +1217,7 @@ done
 # another case. casefold.txt holds every step's outcome; nothing here
 # fails the build, and tests/oracle_casefold.rs fails if the set does not
 # hold a casefolded directory.
-echo "== casefold (--casefold)"
+step "casefold (--casefold)" shared
 cf_src="$work/casefold-src"
 python3 - "$cf_src" <<'PY'
 import os, sys

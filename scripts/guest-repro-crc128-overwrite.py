@@ -30,7 +30,7 @@ def program(source):
     )
     experiment = section(
         source,
-        'echo "== crc128-overwrite (a crc128 extent partly overwritten, through the mount)"\n',
+        'step "crc128-overwrite (a crc128 extent partly overwritten, through the mount)" shared\n',
         "# POISONED EXTENTS.",
     )
     # Rename only the shell entry points so diagnostics surround the exact
