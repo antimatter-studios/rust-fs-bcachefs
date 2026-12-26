@@ -86,3 +86,49 @@ fn a_started_superblock_without_a_journal_is_reported_as_damage() {
         Err(error) => panic!("missing journal returned an unrelated error: {error}"),
     }
 }
+
+/// A started filesystem on one device holds as many metadata replicas as the
+/// device's durability counts for, and no more (#949). A durability that was
+/// never set counts for one. The reference's verdicts are held in the guest by
+/// `a_started_device_holds_as_many_metadata_replicas_as_its_durability`.
+#[test]
+fn metadata_replicas_of_a_started_image_are_judged_against_the_durability() {
+    let edits: [(&str, Edit, bool); 13] = [
+        ("no durability, replicas 1", |b| replicas_on(b, 0, 1), false),
+        ("no durability, replicas 2", |b| replicas_on(b, 0, 2), true),
+        ("durability 0, replicas 2", |b| replicas_on(b, 1, 2), true),
+        ("durability 1, replicas 1", |b| replicas_on(b, 2, 1), false),
+        ("durability 1, replicas 2", |b| replicas_on(b, 2, 2), true),
+        ("durability 1, replicas 3", |b| replicas_on(b, 2, 3), true),
+        ("durability 1, replicas 4", |b| replicas_on(b, 2, 4), true),
+        ("durability 2, replicas 0", |b| replicas_on(b, 3, 0), true),
+        ("durability 2, replicas 1", |b| replicas_on(b, 3, 1), false),
+        ("durability 2, replicas 2", |b| replicas_on(b, 3, 2), false),
+        ("durability 2, replicas 3", |b| replicas_on(b, 3, 3), true),
+        ("durability 2, replicas 4", |b| replicas_on(b, 3, 4), true),
+        ("durability 2, replicas 5", |b| replicas_on(b, 3, 5), true),
+    ];
+    let mismatches: Vec<_> = edits
+        .into_iter()
+        .filter_map(|(name, edit, expected)| {
+            let report = check(&edited(On::All, edit)).unwrap();
+            // Accepted means read to the end, not stopped at the superblock.
+            let right = report.clean() != expected && (expected || report.inodes > 0);
+            (!right).then(|| {
+                format!(
+                    "{name}: expected reported={expected}, got {} inodes, {:?}",
+                    report.inodes, report.problems
+                )
+            })
+        })
+        .collect();
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
+
+/// The member keeps its durability plus one in bits 4 and 5 of byte 43, and 0
+/// there for one that was never set.
+fn replicas_on(b: &mut [u8], stored_durability: u8, metadata_replicas: u64) {
+    let at = never_started::member(b) + 43;
+    b[at] = (b[at] & !0x30) | (stored_durability << 4);
+    never_started::set_field(b, 0, 48, 4, metadata_replicas);
+}

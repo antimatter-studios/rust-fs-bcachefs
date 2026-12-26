@@ -222,3 +222,52 @@ fn both_checkers_accept_what_every_formatter_option_leaves_started() {
     }
     assert!(mismatches.is_empty(), "{mismatches:#?}");
 }
+
+/// A device of durability 2 counts for two replicas, whether the formatter set
+/// them or they were changed after the start (#949). Above the durability the
+/// reference reports what the option left, and so must this checker.
+#[test]
+fn a_started_device_holds_as_many_metadata_replicas_as_its_durability() {
+    // The newest reference leaves the start to the first run that may write (#950).
+    let started = |args: &[&str]| {
+        let image = format(args);
+        let start = common::reference_runs::output(&["fsck", "-y"], &image);
+        assert!(start.status.success(), "{args:?} could not be started");
+        image
+    };
+    let mut mismatches = Vec::new();
+    let mut hold = |name: String, image: &Path, expected: bool| {
+        let reference = reference_reports(image, expected);
+        let report = check(&FileDevice::open(image).unwrap());
+        // Accepted means read to the end, not stopped at the superblock.
+        let checker = !report.as_ref().is_ok_and(|r| r.clean() && r.inodes > 0);
+        if reference != expected || checker != expected {
+            mismatches.push(format!(
+                "{name}: expected reported={expected}, reference reports={reference}, checker {:?}",
+                report.map(|r| r.problems).map_err(|e| e.to_string())
+            ));
+        }
+    };
+    let image = started(&["--durability=2", "--metadata_replicas=2"]);
+    hold(
+        "formatted with durability 2, replicas 2".into(),
+        &image,
+        false,
+    );
+    for durability in [1, 2] {
+        for replicas in 1..=4 {
+            let image = started(&[&format!("--durability={durability}")]);
+            let set = common::reference_runs::output(
+                &["set-fs-option", &format!("--metadata_replicas={replicas}")],
+                &image,
+            );
+            assert!(set.status.success(), "the option could not be set");
+            hold(
+                format!("started with durability {durability}, then replicas {replicas}"),
+                &image,
+                replicas > durability,
+            );
+        }
+    }
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
