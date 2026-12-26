@@ -122,6 +122,10 @@ fn the_reference_offline_editor_cannot_set_per_inode_options_either() {
         update.contains("InodeUnpacked has no field 'bi_compression'"),
         "kvdb-options.txt:\n{text}"
     );
+    assert!(
+        update.lines().any(|l| l.trim() == "exit 1"),
+        "the editor did not refuse with exit 1:\n{text}"
+    );
 }
 
 #[test]

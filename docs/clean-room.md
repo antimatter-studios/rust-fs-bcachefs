@@ -4169,7 +4169,9 @@ the harness guest and recorded in the artifacts of run 51430467398:
 - The formatter and the checker accept incompatible version 1.40 in use
   (`inline_data_csum`); the checker now allows up to 1.40 and counts key type
   40, `inline_data_v2`, as inline data. Both inline forms are accepted by the
-  reader; type 17 is the 1.39 form and type 40 the 1.40 form.
+  reader; type 17 is the 1.39 form and type 40 the 1.40 form. The writer
+  still writes type 17, and `tests/oracle_refused_local.rs` plants and judges
+  one so type 17 coverage stays after the reference stopped writing it.
 - A never-started superblock with minimum version 0.9 is reported by the
   newest reference, so the minimum floor for both started and never-started
   images is 0.14. Version rows in the tables are relative to the image's own
@@ -4182,6 +4184,7 @@ the harness guest and recorded in the artifacts of run 51430467398:
 - The newest mount sets all five per-inode `bcachefs.*` options (observable in
   `write-study/options.inodes.txt` as `has_inode_opts`), while the offline key
   editor still refuses `bi_compression`, now saying `InodeUnpacked has no field
-  'bi_compression'` with exit 1.
+  'bi_compression'` with exit 1. The oracle compares every option field of the
+  options image with the lister and requires that exit 1.
 - The lister prints inode flag bits 0..24 only; bits 24..31 hold the number of
   varint fields that follow and are checked against the decoder.
