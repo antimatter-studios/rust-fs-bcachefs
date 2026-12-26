@@ -122,6 +122,8 @@ mod oracle_refused_local;
 mod oracle_salvage;
 #[path = "oracle_strhash.rs"]
 mod oracle_strhash;
+#[path = "oracle_subvolume_dirent.rs"]
+mod oracle_subvolume_dirent;
 #[path = "oracle_subvolume_states.rs"]
 mod oracle_subvolume_states;
 #[path = "oracle_superblock.rs"]
