@@ -9,6 +9,7 @@
 
 use super::superblock_rules::{self, incompat_in_use, Bounds};
 use super::Report;
+use crate::btree::{root_of, NodePtr};
 use crate::superblock::Superblock;
 use fs_core::BlockRead;
 
@@ -51,5 +52,48 @@ pub(super) fn judge(sb: &Superblock, sector: u64, dev: &dyn BlockRead, r: &mut R
                 sb.version.0
             ),
         );
+    }
+    roots_past_last_bucket(sb, r);
+}
+
+/// A clean section's btree root whose pointer names a bucket the device does
+/// not have. OBSERVED (#622, nightly 42819634457, `aged.img` seed 1661423, and
+/// `check_oracle::both_checkers_reject_a_superblock_root_pointing_past_the_last_bucket`):
+/// the reference refuses the superblock with "pointer past last bucket" and
+/// exit 9, and reads no further; it does not fall back to the journal's copy.
+fn roots_past_last_bucket(sb: &Superblock, r: &mut Report) {
+    if !sb.is_clean() {
+        return;
+    }
+    let (Ok(roots), Ok(members)) = (sb.btree_roots(), sb.members()) else {
+        return;
+    };
+    for root in roots {
+        let Ok(Some((_, key))) = root_of(sb, root.btree_id, None) else {
+            continue;
+        };
+        let Ok(node) = NodePtr::from_key(&key) else {
+            continue;
+        };
+        for ptr in &node.ptrs {
+            let Some(m) = members.get(usize::from(ptr.dev)) else {
+                continue;
+            };
+            if m.bucket_size == 0 {
+                continue;
+            }
+            let bucket = ptr.offset / u64::from(m.bucket_size);
+            if bucket >= m.nbuckets {
+                r.add(
+                    "btree_root_ptr_past_last_bucket",
+                    format!(
+                        "btree {}: the clean section's root points at bucket {bucket} of device {}, which has {} buckets",
+                        crate::journal::btree_name(root.btree_id),
+                        ptr.dev,
+                        m.nbuckets
+                    ),
+                );
+            }
+        }
     }
 }
