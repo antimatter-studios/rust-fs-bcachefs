@@ -93,6 +93,42 @@ pub fn output(args: &[&str], image: &Path) -> Output {
     output_under(WRAPPER, args, image)
 }
 
+/// The minor version the reference printer shows for this image, as `40` in
+/// `Version: name (1.40)`. On an image formatted with no `--version` it is the
+/// reference's current version: the one version its formatter starts itself,
+/// which moves with the reference (docs/clean-room.md, "Images formatted and
+/// never started").
+pub fn minor_version(image: &Path) -> u32 {
+    let out = output(&["show-super"], image);
+    assert!(out.status.success(), "the reference printer refused it");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix("Version:"))
+        .and_then(|version| version.rsplit_once("(1."))
+        .and_then(|(_, minor)| minor.trim_end().strip_suffix(')'))
+        .and_then(|minor| minor.parse().ok())
+        .expect("the reference printer shows a version 1.N")
+}
+
+/// Fails unless the reference printer shows that this image was started: a
+/// formatted image nothing has started has sequence 0 (docs/clean-room.md,
+/// "Images formatted and never started"). A test of a started filesystem that
+/// gets the other kind checks less than its name says (#950).
+pub fn assert_started(image: &Path) {
+    let out = output(&["show-super"], image);
+    assert!(out.status.success(), "the reference printer refused it");
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let sequence = text
+        .lines()
+        .find_map(|line| line.strip_prefix("Sequence number:"))
+        .expect("the reference printer shows the sequence number")
+        .trim();
+    assert_ne!(
+        sequence, "0",
+        "the reference formatter did not start this image"
+    );
+}
+
 /// [`output`], under [`SLOW_WRAPPER`]'s deadline: only for a case measured to
 /// be slow, never to make a hang pass.
 pub fn slow_output(args: &[&str], image: &Path) -> Output {

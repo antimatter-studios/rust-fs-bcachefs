@@ -186,7 +186,8 @@ fn assert_refused(image: &ScratchImage, what: &str) {
 
 #[test]
 fn every_version_the_formatter_leaves_to_its_first_start_reads_as_the_printer_says() {
-    for minor in (0..=38).chain([40]) {
+    let current = common::reference_runs::minor_version(&format(&[]));
+    for minor in (0..current).chain([current + 1]) {
         let what = format!("1.{minor}");
         let image = format(&[&format!("--version=1.{minor}")]);
         assert_never_started_by_the_printer(&image, &what);
@@ -298,9 +299,11 @@ fn after_the_reference_starts_it_the_listing_is_the_listers() {
 /// The formatter starts the current version itself: it is no such image.
 #[test]
 fn the_current_version_is_started_by_the_formatter_and_lists() {
-    let image = format(&["--version=1.39"]);
+    let current = common::reference_runs::minor_version(&format(&[]));
+    let image = format(&[&format!("--version=1.{current}")]);
+    common::reference_runs::assert_started(&image);
     assert_eq!(property(&image, "bcachefs.started"), "true");
-    assert_properties_are_the_printers(&image, "1.39");
+    assert_properties_are_the_printers(&image, "the current version");
     let out = fs_bcachefs(&image, &["ls"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert!(text(&out.stdout).contains("lost+found"));

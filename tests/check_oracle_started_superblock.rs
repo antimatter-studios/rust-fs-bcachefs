@@ -62,6 +62,8 @@ fn reference_reports(image: &Path, expected: bool) -> bool {
     status != 0
 }
 
+/// An image the reference formatter started: it starts its current version
+/// itself, which is the one it formats when no version is asked for (#950).
 fn format(args: &[&str]) -> ScratchImage {
     assert!(
         Path::new(REFERENCE).exists(),
@@ -75,13 +77,14 @@ fn format(args: &[&str]) -> ScratchImage {
     let out = common::reference_runs::finished(|| {
         common::reference_runs::bounded_output(
             common::reference_runs::deadline("bcachefs-ref", common::reference_runs::TOOL_LIMIT)
-                .args(["format", "-q", "--version=1.39"])
+                .args(["format", "-q"])
                 .args(args)
                 .arg(image.as_path()),
         )
         .expect("chore test:vm provides the reference formatter")
     });
     assert!(out.status.success(), "format {args:?} failed");
+    common::reference_runs::assert_started(&image);
     image
 }
 
