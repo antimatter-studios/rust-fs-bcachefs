@@ -178,6 +178,7 @@ fn both_checkers_agree_on_what_every_formatter_option_leaves() {
         &["--label=a.b"],
         &["--label=a", "--foreground_target=a"],
         &["--durability=2"],
+        &["--durability=2", "--metadata_replicas=2"],
         &["--failure_domain=z"],
         &["--data_replicas=2"],
         &["--write_error_timeout=60"],
@@ -188,7 +189,7 @@ fn both_checkers_agree_on_what_every_formatter_option_leaves() {
         &["--state=ro"],
         &["--durability=0"],
         &["--metadata_replicas=2"],
-        &["--durability=2", "--metadata_replicas=2"],
+        &["--durability=2", "--metadata_replicas=3"],
         &["--replicas=2"],
     ];
     let mut mismatches = Vec::new();
@@ -210,6 +211,39 @@ fn both_checkers_agree_on_what_every_formatter_option_leaves() {
             let reports = checker_reports(&image);
             if status != expected || reports != Ok(expected != 0) {
                 mismatches.push(format!("{all:?}: reference {status}, checker {reports:?}"));
+            }
+        }
+    }
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
+
+/// A device of durability 2 counts for two replicas (#946). Above the
+/// durability the reference cannot start the filesystem, and both report it.
+#[test]
+fn one_device_holds_as_many_metadata_replicas_as_its_durability() {
+    let mut mismatches = Vec::new();
+    for version in ["--version=1.38", "--version=1.0"] {
+        for (durability, replicas) in [(1, 1), (1, 2), (2, 1), (2, 2), (2, 3), (2, 4)] {
+            let expected = replicas > durability;
+            let image = format(
+                DEVICE_BYTES,
+                &[
+                    version,
+                    &format!("--durability={durability}"),
+                    &format!("--metadata_replicas={replicas}"),
+                ],
+            );
+            let (status, _) = if expected {
+                reference(&image)
+            } else {
+                reference_expecting_acceptance(&image)
+            };
+            let reports = checker_reports(&image);
+            if (status != 0) != expected || reports != Ok(expected) {
+                mismatches.push(format!(
+                    "{version}, durability {durability}, replicas {replicas}: \
+                     reference {status}, checker {reports:?}"
+                ));
             }
         }
     }
