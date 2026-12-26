@@ -100,6 +100,36 @@ find_own_files() {
         return 0
     fi
     own_files=("$machine" "$state/tmp" "$share")
+    identity="$(printf '%s\n' "$config" | sed -n 's/^identity=//p')"
+}
+
+# Kilobytes allocated to files under the guest's own directories that QEMU holds
+# open after their names were removed. The harness unlinks the run's overlay once
+# QEMU has it open, so du never sees it: run 49776881206 (#702) reported 34 MB
+# while QEMU held a deleted 3726148 KiB `<hash>-run.qcow2` in the overlay
+# directory. Read from /proc; a host without it (macOS) adds nothing here, and
+# its figure leaves the overlay out.
+unlinked_kb() {
+    local process pid fd target path own blocks unit total=0
+    process="$(qemu_process "$identity" 2>/dev/null)" || { echo 0; return 0; }
+    # ps right-aligns the pid, so the line can start with spaces.
+    pid="$(printf '%s\n' "$process" | awk '{ print $1; exit }')"
+    [ -n "$pid" ] || { echo 0; return 0; }
+    [ -d "/proc/$pid/fd" ] || { echo 0; return 0; }
+    for fd in /proc/"$pid"/fd/*; do
+        target="$(readlink "$fd" 2>/dev/null)" || continue
+        case "$target" in *" (deleted)") ;; *) continue ;; esac
+        path="${target% (deleted)}"
+        for own in "${own_files[@]}"; do
+            case "$path" in "$own"/*)
+                read -r blocks unit < <(stat -L -c '%b %B' "$fd" 2>/dev/null) || break
+                total=$((total + blocks * unit / 1024))
+                break
+                ;;
+            esac
+        done
+    done
+    echo "$total"
 }
 
 # Kilobytes the guest's files hold on the host now, by their allocated blocks. One du
@@ -115,7 +145,11 @@ held_kb() {
         echo 0
         return 0
     fi
-    du -skc -- "${existing[@]}" 2>/dev/null | awk 'END { if ($1 ~ /^[0-9]+$/) print $1 }'
+    local listed unlinked
+    listed="$(du -skc -- "${existing[@]}" 2>/dev/null | awk 'END { if ($1 ~ /^[0-9]+$/) print $1 }')"
+    [ -n "$listed" ] || return 0
+    unlinked="$(unlinked_kb)"
+    echo $((listed + ${unlinked:-0}))
 }
 
 # In the background for as long as COMMAND runs: keeps the most the guest's files
@@ -348,6 +382,7 @@ not_judged=
 used_mb=
 held_mb=
 own_files=()
+identity=
 held_before=
 
 if [ -n "${FLTH_SHARED_ROOT:-}" ]; then
@@ -400,6 +435,15 @@ elif [ "$status" -eq 0 ]; then
         status=66
     else
         say "this run used $used_mb MB of the host's disk; its budget is $DISK_BUDGET_MB MB. It held $held_mb MB when it ended."
+    fi
+else
+    # A failed test is the run's verdict and stays its status. What it used is
+    # still worth reading: a whole suite with one failing case used the disk a
+    # passing one would, and run 49762186872 (#702) ended with no number at all.
+    if [ -n "$used_mb" ]; then
+        say "this run used $used_mb MB of the host's disk; its budget is $DISK_BUDGET_MB MB. It held $held_mb MB when it ended."
+    else
+        say "this run's use of the host's disk could not be judged: $not_judged."
     fi
 fi
 exit "$status"
