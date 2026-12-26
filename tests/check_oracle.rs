@@ -724,7 +724,12 @@ fn the_reference_reports_an_oversized_stale_journal_entry() {
             assert!(!text.contains("invalid journal entry"), "{text}");
         }
         let r = check(&FileDevice::open(&img).unwrap()).unwrap();
-        assert_eq!(r.clean(), !oversized, "{:?}", r.problems);
+        assert_eq!(
+            r.clean(),
+            !(oversized || unknown_version),
+            "{:?}",
+            r.problems
+        );
     }
 }
 
