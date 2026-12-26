@@ -3091,6 +3091,111 @@ fn where_the_reference_finds_inode_damage_this_checker_names_it() {
     }
 }
 
+/// An inode's journal sequence moved past its own by a range of distances, on
+/// `aged-unclean` (written through the journal, so the image stays unclean)
+/// and on its clean twin `aged` (#571, SRC-24 of #700). Nightly 41447579088
+/// re-stamped a node of `aged-unclean.img` (seed 1660731) and left an inode
+/// at journal sequence 1046 where the newest written was 301: this checker
+/// reported `inode_journal_seq_in_future` and the reference called the image
+/// clean. Every verdict pair is printed with the reference's "currently at"
+/// sequence, so the run records where the reference's bound lies on each
+/// kind of image. Wherever this checker names the finding the reference
+/// must print "inode journal seq in future", and neither checker may find
+/// anything else on the changed image. The other direction, a far
+/// future sequence on a clean image, is held by
+/// `where_the_reference_finds_inode_damage_this_checker_names_it`'s lz4
+/// case.
+#[cfg(feature = "write")]
+#[test]
+fn both_checkers_agree_on_an_inode_journal_seq_past_the_journal() {
+    use fs_bcachefs::bkey::key_type;
+    use fs_bcachefs::btree;
+    use fs_bcachefs::inode::InodeV3Raw;
+    use fs_bcachefs::write::Writer;
+
+    const DISTANCES: &[u64] = &[64, 129, 200, 500, 745, 1000, 4096, 1 << 20];
+    let dir = ScratchDir::new("inode-journal-seq");
+    assert_seen_by_reference(&dir);
+    let mut verdicts = Vec::new();
+    let mut disagreements = Vec::new();
+    for set in ["aged-unclean", "aged"] {
+        let control = dir.path().join(format!("{set}.img"));
+        common::copy_sparse(fixture(&format!("{set}.img")), &control);
+        let (status, text) = reference_on_key_field(&control);
+        assert!(
+            status == 0 && check(&FileDevice::open(&control).unwrap()).unwrap().clean(),
+            "unchanged {set}: reference exit {status}\n{text}"
+        );
+        let dev = FileDevice::open(&control).unwrap();
+        let sb = Superblock::read(&dev).unwrap();
+        // The unclean image's newest keys are in its journal: walk them
+        // replayed, as the checker reads them.
+        let replay = btree::journal_for(&dev, &sb).unwrap();
+        let original = btree::walk_replayed(&dev, &sb, btree_id::INODES, replay.as_ref())
+            .unwrap()
+            .into_iter()
+            .filter(|k| k.key_type == key_type::INODE_V3 && k.pos.inode == 0)
+            .max_by_key(|k| InodeV3Raw::parse(&k.value).map_or(0, |raw| raw.journal_seq))
+            .unwrap_or_else(|| panic!("{set} has no inode_v3 key"));
+        drop(dev);
+        let base = InodeV3Raw::parse(&original.value).unwrap().journal_seq;
+        for &distance in DISTANCES {
+            let img = dir.path().join(format!("{set}-{distance}.img"));
+            common::copy_sparse(fixture(&format!("{set}.img")), &img);
+            let mut key = original.clone();
+            let mut raw = InodeV3Raw::parse(&key.value).unwrap();
+            raw.journal_seq = base + distance;
+            key.value = raw.encode();
+            let device = FileDevice::open_rw(&img).unwrap();
+            let mut writer = if set == "aged" {
+                Writer::open(device).unwrap()
+            } else {
+                Writer::open_journalled(device).unwrap()
+            };
+            writer.insert(btree_id::INODES, vec![key]).unwrap();
+            drop(writer);
+            let (status, text) = reference_on_key_field(&img);
+            let ours = check(&FileDevice::open(&img).unwrap()).unwrap();
+            let printed = text
+                .lines()
+                .find(|l| l.contains("inode journal seq in future"))
+                .map(str::to_owned);
+            let named = ours
+                .problems
+                .iter()
+                .find(|p| p.kind == "inode_journal_seq_in_future")
+                .map(|p| p.detail.clone());
+            let line = format!(
+                "{set} inode {} at journal seq {} ({base} + {distance}): reference exit {status} \
+                 {printed:?}; ours {named:?}, all {:?}",
+                original.pos,
+                base + distance,
+                ours.problems.iter().map(|p| p.kind).collect::<Vec<_>>()
+            );
+            // Nothing but the changed sequence may be found, by either
+            // checker: an image the write itself damaged records nothing
+            // about the bound (#893).
+            let only_this = ours
+                .problems
+                .iter()
+                .all(|p| p.kind == "inode_journal_seq_in_future")
+                && (status == 0) == printed.is_none();
+            if !only_this || (named.is_some() && printed.is_none()) {
+                disagreements.push(format!("{line}\n{text}"));
+            }
+            verdicts.push(line);
+        }
+    }
+    // The verdicts are the record SRC-24 asks for, so they are printed on a
+    // pass too (the focused run shows them with --nocapture).
+    eprintln!("inode journal sequence verdicts:\n{}", verdicts.join("\n"));
+    assert!(
+        disagreements.is_empty(),
+        "every verdict:\n{}\n\ndisagreements: {disagreements:#?}",
+        verdicts.join("\n")
+    );
+}
+
 /// The dirent damage `tests/oracle_check_dirent_hash.rs` makes (#221),
 /// judged by the reference checker itself. Differential run 38752704728
 /// (job 116482951023, kernel seed 45) grounds the class: the reference

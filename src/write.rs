@@ -289,13 +289,14 @@ impl<D: BlockDevice> Writer<D> {
         let own = if level == 0 {
             keys.to_vec()
         } else {
-            let node = btree::read_node(&self.dev, &self.sb, &ptr)?;
+            let replay = self.session.as_ref().map(|s| &s.replay);
+            let (_node, node_keys) =
+                btree::read_node_replayed(&self.dev, &self.sb, id, level, &ptr, replay)?;
             // Each key goes to the first child whose pointer position (its
             // max key) is at or after it.
             let mut updated = Vec::new();
             let mut rest = keys;
-            for child in node
-                .keys
+            for child in node_keys
                 .iter()
                 .filter(|k| k.key_type == key_type::BTREE_PTR_V2)
             {
@@ -416,6 +417,11 @@ impl<D: BlockDevice> Writer<D> {
         // The entry's level byte: u16 u64s, btree id, level.
         self.sb_raw[off - 8 + 3] = level;
         self.sb = Superblock::parse_unchecked(&self.sb_raw)?;
+        if self.session.is_some() {
+            // Every journal entry records the root as it stands: this one
+            // changed, so the session must carry the new pointer.
+            self.session_add_root(id, level, key.clone());
+        }
         Ok(())
     }
 

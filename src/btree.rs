@@ -976,6 +976,39 @@ impl Walk<'_> {
 const ACCOUNTING: u8 = 20;
 const ACCOUNTING_KEY: u8 = 34;
 
+/// Read the node `ptr` of btree `id` at `level` with the journal replay
+/// applied to its keys: each replayed key replaces the key at its position,
+/// and a deleted key or whiteout removes one. Returns the node and those
+/// keys.
+#[cfg(feature = "write")]
+pub(crate) fn read_node_replayed(
+    dev: &dyn BlockRead,
+    sb: &Superblock,
+    id: u8,
+    level: u8,
+    ptr: &NodePtr,
+    replay: Option<&crate::journal::Replay>,
+) -> Result<(Node, Vec<Bkey>)> {
+    let max_seq = replay.map(|r| r.seq).unwrap_or(u64::MAX);
+    let blacklist = sb.journal_seq_blacklist()?;
+    let mut node = read_node_upto(dev, sb, ptr, max_seq, &blacklist)?;
+    let walk = Walk {
+        dev,
+        sb,
+        id,
+        replay,
+        max_seq,
+        blacklist,
+    };
+    let keys = walk.apply(
+        std::mem::take(&mut node.keys),
+        level,
+        node.min_key,
+        node.max_key,
+    );
+    Ok((node, keys))
+}
+
 /// A node read through the pointer `ptr`, in btree `id` at `level`, where
 /// the pointer's key places its last position at `max`: its header must
 /// say the same of it. The reference checks a node against its parent and
