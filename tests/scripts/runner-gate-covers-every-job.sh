@@ -34,6 +34,7 @@ EXPECTED = {
     "release.yml": {"verify-tag": X64, "publish": X64},
     "s1-watch.yml": {"watch": X64},
     "branch-reap.yml": {},
+    "clear-draft-verdict.yml": {"clear": X64},
 }
 # Calls into other repositories: their runners are chosen there.
 EXTERNAL = {

@@ -1,0 +1,53 @@
+name: clear draft verdict
+
+# A push to a draft and its promotion in the same second start two CI runs of
+# one commit, and the draft's failed ci-ok can block the pull request after the
+# full run has passed (#971). Concurrency cannot settle it: the runs are created
+# in either order, and the promoted one must never be cancelled (#896). So when
+# a CI run finishes, scripts/clear-draft-verdict.py removes the draft's run from
+# a head whose full run passed. It writes no verdict, and a draft's failure
+# stays until then. tests/scripts/ci-promoted-verdict-stands.sh holds this.
+#
+# Either run may finish last, so a failed run is looked at too. A workflow_run
+# workflow is main's copy, checked out from main: no pull request's code runs
+# with this token.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clear-draft-verdict-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  clear-gate:
+    if: github.event.workflow_run.event == 'pull_request' && (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure')
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick linux-x64
+
+  clear:
+    if: github.event.workflow_run.event == 'pull_request' && (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure')
+    name: a passed head keeps no draft verdict
+    needs: clear-gate
+    runs-on: ${{ needs.clear-gate.outputs.runner }}
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Remove a draft's run from a head that passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: python3 scripts/clear-draft-verdict.py
