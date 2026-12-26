@@ -103,11 +103,65 @@ env:
   # a test or a script below is bound to these bytes and to no other build.
   KEPT_TAG: differential-fixtures-1
   KEPT_TARBALL: 6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7
+  KEPT_READ_PROOF: 33232537b5b1862123aca61ce9a75d34c4fdaa588d1f9a969338932cef5a43b6
+  # Where a fetched asset's verified copy is kept for when the release host is
+  # down (#908). actions/cache carries it; keep-release-assets in
+  # differential.yml saves it on main, where every branch can read it, so the
+  # paths and keys are the same in both workflows.
+  KEPT_ASSETS: tmp/kept-assets
   REPLAY_FILE: ${{ inputs.replay_file || 'fuzz/differential-replay.tsv' }}
   CARGO_TERM_COLOR: always
   CHORE_VERSION: "0.11.0"
 
 jobs:
+  # A cache saved by a pull request is readable from that pull request alone,
+  # so main saves the kept release's assets each night for every branch. The
+  # differential job does not need this one, and judges nothing it fetches.
+  keep-release-assets-gate:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick linux-x64
+
+  keep-release-assets:
+    name: keep the kept release's assets for an outage
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    needs: keep-release-assets-gate
+    runs-on: ${{ needs.keep-release-assets-gate.outputs.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: clone rust-fs-core sibling
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin() { sed -n "s/^  $1: *//p" chores.yml | tr -d '\r'; }
+          git clone --quiet --depth 1 --branch "$(pin FS_CORE_SCRIPTS_REF)" "$(pin FS_CORE_URL)" ../rust-fs-core
+      - name: gh for the gated runner
+        if: runner.environment == 'self-hosted'
+        run: command -v gh >/dev/null || bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" gh
+      - name: Keep the verified fixtures for when their host is down
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.KEPT_ASSETS }}/fixtures.tar.gz
+          key: kept-asset-${{ env.KEPT_TARBALL }}
+      - name: Keep the verified read observations for when their host is down
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.KEPT_ASSETS }}/default206-reference.zip
+          key: kept-asset-${{ env.KEPT_READ_PROOF }}
+      - name: Fetch and verify both
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash scripts/kept-fixtures.sh fetch "$KEPT_TAG" "$KEPT_TARBALL" "$RUNNER_TEMP/kept"
+          bash scripts/kept-fixtures.sh fetch "$KEPT_TAG" "$KEPT_READ_PROOF" "$RUNNER_TEMP/kept" default206-reference.zip
+
   default74-read-controls-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'pull_request' || inputs.fixture_run == 'kept')
     runs-on: antimatter-vps-gate
@@ -143,14 +197,17 @@ jobs:
         # (directly, or through scripts/kept-fixtures.sh).
         if: runner.environment == 'self-hosted'
         run: command -v gh >/dev/null || bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" gh
+      - name: Keep the verified read observations for when their host is down
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.KEPT_ASSETS }}/default206-reference.zip
+          key: kept-asset-${{ env.KEPT_READ_PROOF }}
       - name: Fetch the digest-pinned independent read observations
         env:
           GH_TOKEN: ${{ github.token }}
-          DIGEST: 33232537b5b1862123aca61ce9a75d34c4fdaa588d1f9a969338932cef5a43b6
         run: |
           set -euo pipefail
-          gh release download "$KEPT_TAG" --repo "$GITHUB_REPOSITORY" --pattern default206-reference.zip --dir "$RUNNER_TEMP"
-          echo "$DIGEST  $RUNNER_TEMP/default206-reference.zip" | sha256sum --check
+          bash scripts/kept-fixtures.sh fetch "$KEPT_TAG" "$KEPT_READ_PROOF" "$RUNNER_TEMP" default206-reference.zip
           unzip -q "$RUNNER_TEMP/default206-reference.zip" -d "$RUNNER_TEMP/default74-read"
       - name: The live evidence grader accepts the recorded EIO and rejects invalid observations
         run: python3 scripts/pinned-default74-read-controls.py "$RUNNER_TEMP/default74-read"
@@ -204,6 +261,11 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.95.0
+      - name: Keep the verified fixtures for when their host is down
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.KEPT_ASSETS }}/fixtures.tar.gz
+          key: kept-asset-${{ env.KEPT_TARBALL }}
       - name: Fetch the kept fixtures
         env:
           GH_TOKEN: ${{ github.token }}
@@ -400,6 +462,12 @@ jobs:
             esac
           done <"$RUNNER_TEMP/replay.env" >>"$GITHUB_ENV"
 
+      - name: Keep the verified fixtures for when their host is down
+        if: github.event_name == 'pull_request' || inputs.fixture_run == 'kept'
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.KEPT_ASSETS }}/fixtures.tar.gz
+          key: kept-asset-${{ env.KEPT_TARBALL }}
       - name: Fetch the fixtures
         id: fetch-fixtures
         env:
