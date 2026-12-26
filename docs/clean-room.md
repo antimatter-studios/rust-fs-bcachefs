@@ -3148,6 +3148,31 @@ allocation-pass prefix and without one. A value-size check cannot report
 those clock-field refusals. Both measured signatures therefore remain in
 the baseline; their disappearance is still unfinished work for #452.
 
+## Inline backpointers in an alloc key (#920)
+
+Black-box runs of `fsck -n` on 2026-12-22, in containers and not the harness
+guest, over the kept fixtures `fixtures-b1aa304871e3314a`. The images are the
+plants of `tests/common/alloc_v4.rs` on `default` and `lz4`. Only the printed
+output and the exit status were consulted.
+
+For the five cases whose nonzero backpointer count fits the value (starts
+8, 8, 6, 3 and 4), reference 1.39.7 exited 0. References 1.40.1, 1.40.2 and
+the five snapshots after 1.40.2 published that day, the newest being
+`1.40.2+git20261222164309.e4dc76a128a0`, exited 1 and counted
+`alloc_v4_inline_backpointers  1`, printing "backpointers inline, from before
+they moved to the backpointers btree, deleting". The controls with a zero
+count exited 0 on all eight versions.
+
+On the newest version, counts of 2 and 5 and a start of 0 were reported alike.
+A count that does not fit was reported as a value size only. The key was also
+reported on `default` with its recorded version lowered to 1.0, 1.9, 1.20,
+1.33 and 1.38, so the verdict does not depend on the recorded version. The
+checker therefore names every nonzero count that fits.
+
+**Open question:** those lowered images are current ones with only the version
+words changed. No volume written by an old version was examined, so whether
+one still holds such keys is not known.
+
 ## Snapshot and subvolume fixed-field value sizes (#506)
 
 Black-box probes on 2026-11-03 used reference checker 1.39.7 inside the
