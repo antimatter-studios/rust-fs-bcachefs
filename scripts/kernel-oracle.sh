@@ -52,9 +52,13 @@ source "$here/scripts/kernel-oracle-boot.sh"
 # 120 s limit even if a guest tool cannot be killed.
 # The module build took about 100 s in green run 41579678461 (#502), mostly
 # network and DKMS, and about 3 minutes on the loaded Ryzen with DKMS using all
-# 32 of its CPUs. It now compiles with four jobs in a 4-CPU container (#759),
-# so the limit is 600 s: still inside the job's 45 minutes with its removals.
-BUILD_LIMIT="${KERNEL_ORACLE_BUILD_LIMIT:-600}"
+# 32 of its CPUs. It now compiles with four jobs in a 4-CPU container (#759).
+# The self-hosted homelab run 51894293193 took 3 m 43 s; the GitHub-hosted
+# ubuntu-24.04 fallback runner, picked when the homelab pool is busy, was
+# stopped at the old 600 s limit twice (runs 51845075544 at 06:40 and 07:30
+# UTC), so the limit is 1200 s: still inside the job's 45 minutes with its
+# removals.
+BUILD_LIMIT="${KERNEL_ORACLE_BUILD_LIMIT:-1200}"
 TOOL_LIMIT="${KERNEL_ORACLE_TOOL_LIMIT:-60}"
 CLEANUP_LIMIT="${KERNEL_ORACLE_CLEANUP_LIMIT:-30}"
 KILL_AFTER="${KERNEL_ORACLE_KILL_AFTER:-15}"
