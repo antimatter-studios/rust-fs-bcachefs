@@ -8,7 +8,7 @@ name: write oracle focused
 # only in there. This does not replace any full gate.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled, unlabeled]
     paths:
       - .github/workflows/write-oracle-focused.yml
       - scripts/guest-write-oracle-focused.sh
@@ -50,7 +50,7 @@ env:
 
 jobs:
   write-oracle-focused-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -60,7 +60,7 @@ jobs:
         run: runner-gate pick linux-x64-kvm
 
   write-oracle-focused:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')
     needs: write-oracle-focused-gate
     runs-on: ${{ needs.write-oracle-focused-gate.outputs.runner }}
     timeout-minutes: 150

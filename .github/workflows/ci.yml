@@ -7,7 +7,7 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled, unlabeled]
   # The merge queue's run on main plus the queued pull requests: the run
   # that decides whether they land.
   merge_group:
@@ -87,7 +87,7 @@ env:
 
 jobs:
   guest-write-study-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'workflow_dispatch' && inputs.reproducer == 'write-study-lifecycle')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')) && (github.event_name == 'workflow_dispatch' && inputs.reproducer == 'write-study-lifecycle')
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -97,7 +97,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   guest-write-study:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'workflow_dispatch' && inputs.reproducer == 'write-study-lifecycle')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')) && (github.event_name == 'workflow_dispatch' && inputs.reproducer == 'write-study-lifecycle')
     name: guest write-study lifecycle (isolated, no fixtures or VM)
     needs: guest-write-study-gate
     runs-on: ${{ needs.guest-write-study-gate.outputs.runner }}
@@ -142,11 +142,11 @@ jobs:
           scripts/job-memory.sh report 2>&1 | tee tmp/logs/job-memory.txt
 
   crc128-native:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'workflow_dispatch' && inputs.reproducer == 'crc128-native')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')) && (github.event_name == 'workflow_dispatch' && inputs.reproducer == 'crc128-native')
     uses: ./.github/workflows/crc128-native-repro.yml
 
   changes-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -176,7 +176,7 @@ jobs:
   # A red: pull request changes code, so the answer above already runs the
   # full pipeline; its title is kept only to key its own untouchable run.
   changes:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     name: changes (does this need the full pipeline?)
     needs: changes-gate
     runs-on: ${{ needs.changes-gate.outputs.runner }}
@@ -239,7 +239,7 @@ jobs:
           scripts/job-memory.sh report 2>&1 | tee tmp/logs/job-memory.txt
 
   unit-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     needs: changes
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -250,7 +250,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   unit:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     name: unit (no tools, no fixtures)
     needs: [changes, unit-gate]
     runs-on: ${{ needs.unit-gate.outputs.runner }}
@@ -340,7 +340,7 @@ jobs:
           scripts/job-memory.sh report 2>&1 | tee tmp/logs/job-memory.txt
 
   lint-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     needs: changes
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -351,7 +351,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   lint:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     name: lint (fmt, clippy, family-check, agents-core, ci-gate, licences)
     needs: [changes, lint-gate]
     runs-on: ${{ needs.lint-gate.outputs.runner }}
@@ -418,7 +418,7 @@ jobs:
           scripts/job-memory.sh report 2>&1 | tee tmp/logs/job-memory.txt
 
   fixtures-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')) && (needs.changes.outputs.code == 'true')
     needs: changes
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -438,7 +438,7 @@ jobs:
   # up and 14m13s generating fixtures, then hit 35m while packing. The 45m
   # limit leaves 10m for packing and upload; #94's runs hung until 90m.
   fixtures:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')) && (needs.changes.outputs.code == 'true')
     name: fixtures (kept, or built in the harness VM, x86_64 KVM)
     needs: [changes, fixtures-gate]
     runs-on: ${{ needs.fixtures-gate.outputs.runner }}
@@ -580,7 +580,7 @@ jobs:
           scripts/job-memory.sh report 2>&1 | tee tmp/logs/job-memory.txt
 
   oracle-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')
     needs: [changes, fixtures]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -593,7 +593,7 @@ jobs:
   # This crate reads every fixture and must agree with what the reference
   # tools recorded about it, field by field and byte by byte.
   oracle:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')
     name: oracle (fixtures vs the reference tools' record)
     needs: [changes, fixtures, oracle-gate]
     runs-on: ${{ needs.oracle-gate.outputs.runner }}
@@ -682,7 +682,7 @@ jobs:
           scripts/job-memory.sh report 2>&1 | tee tmp/logs/job-memory.txt
 
   test-arm64-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')
     needs: fixtures
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -697,7 +697,7 @@ jobs:
   # tools' recorded view of them, which are the same bytes on every
   # architecture.
   test-arm64:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')
     name: test (aarch64, no KVM on this runner)
     needs: [fixtures, test-arm64-gate]
     runs-on: ${{ needs.test-arm64-gate.outputs.runner }}
@@ -806,7 +806,7 @@ jobs:
           scripts/job-memory.sh report 2>&1 | tee tmp/logs/job-memory.txt
 
   guest-smoke-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')) && (needs.changes.outputs.code == 'true')
     needs: changes
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -824,7 +824,7 @@ jobs:
   # them. A developer on a Mac runs it themselves, and this one job is what
   # notices the in-guest path itself rotting.
   guest-smoke:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (needs.changes.outputs.code == 'true')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')) && (needs.changes.outputs.code == 'true')
     name: guest smoke (the guest boots and its guest tooling answers)
     needs: [changes, guest-smoke-gate]
     runs-on: ${{ needs.guest-smoke-gate.outputs.runner }}
@@ -874,7 +874,7 @@ jobs:
           scripts/job-memory.sh report 2>&1 | tee tmp/logs/job-memory.txt
 
   cli-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')
     needs: [changes, fixtures]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -885,7 +885,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   cli:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')
     name: cli (the installed tools, on PATH)
     needs: [changes, fixtures, cli-gate]
     runs-on: ${{ needs.cli-gate.outputs.runner }}
@@ -972,7 +972,7 @@ jobs:
           scripts/job-memory.sh report 2>&1 | tee tmp/logs/job-memory.txt
 
   semver-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     needs: changes
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -983,7 +983,7 @@ jobs:
         run: runner-gate pick linux-x64
 
   semver:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     # `chore check:semver`: this tree's public API against its baseline,
     # refusing a break the version in Cargo.toml does not declare. See
     # scripts/check-semver.sh for which baseline, and why.
@@ -1038,7 +1038,7 @@ jobs:
           scripts/job-memory.sh report 2>&1 | tee tmp/logs/job-memory.txt
 
   coverage-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')
     needs: [changes, fixtures]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -1051,7 +1051,7 @@ jobs:
   # Line coverage of the unit and oracle tiers, failing under a measured
   # floor (chores.yml, task `coverage`).
   coverage:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')
     name: coverage (unit and oracle tiers)
     needs: [changes, fixtures, coverage-gate]
     runs-on: ${{ needs.coverage-gate.outputs.runner }}
@@ -1142,7 +1142,7 @@ jobs:
           scripts/job-memory.sh report 2>&1 | tee tmp/logs/job-memory.txt
 
   ci-ok-gate:
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')) && always()
     needs: [changes-gate, changes, unit-gate, unit, lint-gate, lint, fixtures-gate, fixtures, oracle-gate, oracle, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, coverage-gate, coverage, guest-write-study-gate, guest-write-study, crc128-native]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
@@ -1154,9 +1154,10 @@ jobs:
 
   # The required verdict does not carry the draft guard: a skipped required
   # check reads as satisfied, so a draft's head would read CLEAN with no
-  # non-skipped ci-ok ever reported (#896). ci-ok runs on the hosted
-  # fallback while ci-ok-gate skips, and refuses the draft without running
-  # any pipeline job.
+  # non-skipped ci-ok ever reported (#896). On a draft without the label
+  # run-pipeline:true, ci-ok runs on the hosted fallback while ci-ok-gate
+  # skips, and refuses the draft without running any pipeline job. With the
+  # label the pipeline runs and is judged like a ready pull request's (#913).
   ci-ok:
     if: always()
     name: ci-ok
@@ -1176,6 +1177,7 @@ jobs:
           REPRODUCER: ${{ inputs.reproducer }}
           TITLE: ${{ github.event.pull_request.title }}
           DRAFT: ${{ github.event.pull_request.draft }}
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'run-pipeline:true') }}
           # Retained as an independently checked declaration for ci-depth.
           FULL_JOBS: '["fixtures", "fixtures-gate", "oracle", "oracle-gate", "test-arm64", "test-arm64-gate", "guest-smoke", "guest-smoke-gate", "cli", "cli-gate", "coverage", "coverage-gate"]'
         run: python3 scripts/ci-verdict.py

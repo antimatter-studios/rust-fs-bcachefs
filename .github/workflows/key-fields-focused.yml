@@ -3,7 +3,7 @@ name: key fields focused
 # One bounded route for #226; this does not replace any full CI gate.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled, unlabeled]
     paths:
       - .github/workflows/key-fields-focused.yml
       - scripts/guest-key-fields-focused.sh
@@ -30,7 +30,7 @@ env:
 
 jobs:
   key-fields-focused-gate:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -40,7 +40,7 @@ jobs:
         run: runner-gate pick linux-x64-kvm
 
   key-fields-focused:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')
     needs: key-fields-focused-gate
     runs-on: ${{ needs.key-fields-focused-gate.outputs.runner }}
     timeout-minutes: 150
