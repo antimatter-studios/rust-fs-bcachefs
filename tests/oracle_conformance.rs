@@ -47,6 +47,9 @@ fn limits() -> Limits {
 fn expected(set: &str, volume: &Volume<FileDevice>) -> Vec<Expected> {
     let mut out = vec![Expected::absent("/no-such-entry-here")];
     for e in manifest(set) {
+        if e.path_hex.is_some() {
+            continue;
+        }
         match e.kind.as_str() {
             "dir" => out.push(Expected::directory(&e.path)),
             "file" => {
@@ -371,4 +374,79 @@ fn a_damage_report_locates_the_flipped_checksum() {
             .any(|d| { d.location.offset <= at && at < d.location.offset + d.location.length }),
         "no finding covers byte {at}: {findings:?}"
     );
+}
+
+/// The reference formatter wrote names whose bytes are not UTF-8, including
+/// two names with the same lossy display and a lossy directory. The shared
+/// helpers walk them as lossy entries and resolve each by its raw bytes, and
+/// the driver reads each one's bytes back as the formatter was fed them.
+#[test]
+fn a_reference_made_fixture_with_opaque_names_passes_the_shared_helpers() {
+    fn raw(h: &str) -> Vec<u8> {
+        (0..h.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap())
+            .collect()
+    }
+    let volume = Volume::open(FileDevice::open(fixture("opaque.img")).unwrap()).unwrap();
+    let entries = manifest("opaque");
+    let opaque: Vec<_> = entries.iter().filter(|e| e.path_hex.is_some()).collect();
+    assert!(
+        opaque.len() >= 4,
+        "opaque: {} manifest entries",
+        opaque.len()
+    );
+
+    let mut checked = 0;
+    for e in &opaque {
+        let bytes = raw(e.path_hex.as_deref().unwrap());
+        let node = FileAPI::lookup_bytes(&volume, &bytes)
+            .unwrap_or_else(|err| panic!("{}: {err}", e.path));
+        let meta = FileAPI::metadata(&volume, &node).unwrap();
+        if e.kind == "dir" {
+            assert_eq!(meta.kind, fs_core::layers::file::NodeKind::Directory);
+        } else {
+            let mut got = Vec::new();
+            FileAPI::copy_to(&volume, &node, &mut got).unwrap();
+            assert_eq!(Some(hex(&Sha256::digest(&got))), e.sha256, "{}", e.path);
+            checked += 1;
+        }
+        // The top-level entries are listed lossily with their exact bytes.
+        if !bytes[1..].contains(&b'/') {
+            let listing = FileAPI::read_dir(&volume, &FileAPI::root(&volume).unwrap()).unwrap();
+            let listed = listing
+                .iter()
+                .find(|d| d.bytes == bytes[1..])
+                .unwrap_or_else(|| panic!("{} not listed", e.path));
+            assert!(listed.lossy, "{}", e.path);
+            assert_eq!(listed.name, String::from_utf8_lossy(&listed.bytes));
+        }
+    }
+    assert_eq!(checked, 3, "three opaque files checked");
+
+    // Two raw names share one lossy display and stay separate objects with
+    // their own bytes; a missing raw byte is refused.
+    let one = FileAPI::lookup_bytes(&volume, b"/opaque-\xfe").unwrap();
+    let two = FileAPI::lookup_bytes(&volume, b"/opaque-\xff").unwrap();
+    let mut one_bytes = Vec::new();
+    let mut two_bytes = Vec::new();
+    FileAPI::copy_to(&volume, &one, &mut one_bytes).unwrap();
+    FileAPI::copy_to(&volume, &two, &mut two_bytes).unwrap();
+    assert_eq!(one_bytes, b"first file");
+    assert_eq!(two_bytes, b"second file");
+    assert!(FileAPI::lookup_bytes(&volume, b"/opaque-\xfd").is_err());
+    // A file inside a directory whose own name is not UTF-8 is reachable
+    // through the raw path.
+    let inner = FileAPI::lookup_bytes(&volume, b"/dir-\x80/inner.txt").unwrap();
+    let mut inner_bytes = Vec::new();
+    FileAPI::copy_to(&volume, &inner, &mut inner_bytes).unwrap();
+    assert_eq!(inner_bytes, b"inside a lossy directory\n");
+
+    let expected = expected("opaque", &volume);
+    let mut report = conformance::check_healthy(&volume, &expected, &limits());
+    report.merge(conformance::check_files_against_candidates(
+        &volume,
+        &limits(),
+    ));
+    assert!(report.passed(), "opaque:\n{report}");
 }

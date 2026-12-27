@@ -406,6 +406,8 @@ pub struct Entry {
     pub size: Option<u64>,
     pub sha256: Option<String>,
     pub target: Option<String>,
+    /// The exact bytes of `path` when the name is not UTF-8, as hex.
+    pub path_hex: Option<String>,
     /// The inode number and link count the mount reported (aged sets only).
     pub ino: Option<u64>,
     pub nlink: Option<u32>,
@@ -430,6 +432,7 @@ pub fn manifest(set: &str) -> Vec<Entry> {
                 size: None,
                 sha256: None,
                 target: None,
+                path_hex: None,
                 ino: None,
                 nlink: None,
                 xattrs: None,
@@ -452,6 +455,7 @@ pub fn manifest(set: &str) -> Vec<Entry> {
         let s = v.trim_matches('"').to_string();
         match k {
             "path" => e.path = s,
+            "path_hex" => e.path_hex = Some(s),
             "type" => e.kind = s,
             "mode" => e.mode = s.parse().unwrap(),
             "size" => e.size = Some(s.parse().unwrap()),
