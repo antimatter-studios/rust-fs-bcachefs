@@ -31,11 +31,13 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bounded_output import bounded_run  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 REPO = os.environ.get("GITHUB_REPOSITORY") or "antimatter-studios/rust-fs-bcachefs"
@@ -49,6 +51,15 @@ FROZEN_TAG = "differential-fixtures-1"
 KEEP_DAYS = 30
 PER_PAGE = 100
 MAX_PAGES = 1000
+COMMAND_TIMEOUT = 300
+
+
+class Result:
+    __slots__ = ("returncode", "output")
+
+    def __init__(self, returncode: int, output: str) -> None:
+        self.returncode = returncode
+        self.output = output
 
 
 def die(message: str) -> None:
@@ -56,25 +67,9 @@ def die(message: str) -> None:
     raise SystemExit(1)
 
 
-def run(
-    command: list[str],
-    *,
-    env: dict[str, str] | None = None,
-    cwd: str | None = None,
-    input_bytes: bytes | None = None,
-    binary: bool = False,
-) -> subprocess.CompletedProcess:
-    try:
-        return subprocess.run(
-            command,
-            env=env,
-            cwd=cwd,
-            input=input_bytes,
-            capture_output=True,
-            text=not binary,
-        )
-    except OSError as error:
-        die(f"{' '.join(command[:3])} could not run: {error}")
+def run(command: list[str], timeout: int = COMMAND_TIMEOUT) -> Result:
+    status, output = bounded_run(command, timeout)
+    return Result(status, output)
 
 
 def api_list(path: str, what: str) -> list:
@@ -86,15 +81,15 @@ def api_list(path: str, what: str) -> list:
         url = f"{path}{separator}per_page={PER_PAGE}&page={page}"
         result = run([GH, "api", url])
         if result.returncode != 0:
-            detail = result.stderr.strip()
+            detail = result.output.strip()
             die(
                 f"cannot read {what}: gh api {path} failed with status "
                 f"{result.returncode}: {detail}"
             )
-        if not result.stdout.strip():
+        if not result.output.strip():
             die(f"cannot read {what}: gh api {path} returned no JSON")
         try:
-            data = json.loads(result.stdout)
+            data = json.loads(result.output)
         except json.JSONDecodeError as error:
             die(f"cannot read {what}: gh api {path} returned invalid JSON: {error}")
         if not isinstance(data, list):
@@ -195,7 +190,7 @@ def fetch_origin_main() -> str:
     if fetch.returncode != 0:
         die(
             "cannot fetch origin/main: git fetch failed with status "
-            f"{fetch.returncode}: {fetch.stderr.strip()}"
+            f"{fetch.returncode}: {fetch.output.strip()}"
         )
     rev = run(
         [
@@ -210,9 +205,9 @@ def fetch_origin_main() -> str:
     if rev.returncode != 0:
         die(
             "cannot resolve origin/main: git rev-parse failed with status "
-            f"{rev.returncode}: {rev.stderr.strip()}"
+            f"{rev.returncode}: {rev.output.strip()}"
         )
-    sha = rev.stdout.strip()
+    sha = rev.output.strip()
     if not SHA40_RE.fullmatch(sha):
         die(f"cannot verify origin/main commit: rev-parse returned {sha!r}")
     return sha
@@ -222,17 +217,21 @@ def resolve_fixture_key(main_sha: str) -> str:
     """Resolve the key with the fixture-key.sh of origin/main itself."""
     temp = Path(tempfile.mkdtemp(prefix="fixture-retention-key."))
     try:
-        archive = run([GIT, "-C", str(REPO_ROOT), "archive", main_sha, "scripts"], binary=True)
-        if archive.returncode != 0:
+        extracted = run(
+            [
+                "bash",
+                "-c",
+                'set -o pipefail; git -C "$1" archive "$2" scripts | tar -x -C "$3"',
+                "bash",
+                str(REPO_ROOT),
+                main_sha,
+                str(temp),
+            ]
+        )
+        if extracted.returncode != 0:
             die(
                 "cannot verify fixture key of origin/main: git archive failed with "
-                f"status {archive.returncode}: {archive.stderr.decode(errors='replace').strip()}"
-            )
-        extract = run(["tar", "-x", "-C", str(temp)], input_bytes=archive.stdout, binary=True)
-        if extract.returncode != 0:
-            die(
-                "cannot verify fixture key of origin/main: tar failed with status "
-                f"{extract.returncode}: {extract.stderr.strip()}"
+                f"status {extracted.returncode}: {extracted.output.strip()}"
             )
         script = temp / "scripts/fixture-key.sh"
         if not script.is_file():
@@ -243,21 +242,23 @@ def resolve_fixture_key(main_sha: str) -> str:
         if git_dir_result.returncode != 0:
             die(
                 "cannot verify fixture key of origin/main: cannot locate git directory: "
-                f"{git_dir_result.stderr.strip()}"
+                f"{git_dir_result.output.strip()}"
             )
-        env = os.environ.copy()
-        env["GIT_DIR"] = git_dir_result.stdout.strip()
         result = run(
-            ["bash", str(script), main_sha],
-            env=env,
-            cwd=str(temp),
+            [
+                "env",
+                f"GIT_DIR={git_dir_result.output.strip()}",
+                "bash",
+                str(script),
+                main_sha,
+            ]
         )
         if result.returncode != 0:
             die(
                 "cannot verify fixture key of origin/main: fixture-key.sh failed with "
-                f"status {result.returncode}: {result.stderr.strip()}"
+                f"status {result.returncode}: {result.output.strip()}"
             )
-        key = result.stdout.strip()
+        key = result.output.strip()
         if not SHA256_RE.fullmatch(key):
             die(
                 "cannot verify fixture key of origin/main: fixture-key.sh returned "
@@ -291,7 +292,7 @@ def scan_references(main_sha: str) -> dict[str, set[str]]:
         ]
     )
     if grep.returncode == 0:
-        for line in grep.stdout.splitlines():
+        for line in grep.output.splitlines():
             prefix = f"{main_sha}:"
             if line.startswith(prefix):
                 rest = line[len(prefix):]
@@ -302,7 +303,7 @@ def scan_references(main_sha: str) -> dict[str, set[str]]:
     elif grep.returncode != 1:
         die(
             "cannot verify tracked fixture references at origin/main: git grep failed "
-            f"with status {grep.returncode}: {grep.stderr.strip()}"
+            f"with status {grep.returncode}: {grep.output.strip()}"
         )
 
     issues = api_list(
@@ -568,7 +569,7 @@ def main() -> None:
         if result.returncode != 0:
             die(
                 f"gh release delete {tag} failed with status {result.returncode}: "
-                f"{result.stderr.strip()}"
+                f"{result.output.strip()}"
             )
         deleted.append(tag)
         deleted_bytes += release["bytes"]

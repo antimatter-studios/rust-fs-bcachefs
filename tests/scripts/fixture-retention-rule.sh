@@ -137,6 +137,7 @@ printf '%s\\n' "${TEST_FIXTURE_KEY:-__KEY__}"
             [REAL_GIT, "-C", str(self.work), "rev-parse", "HEAD"], text=True
         ).strip()
         shutil.copy2(selector, self.work / "scripts/fixture-retention.py")
+        shutil.copy2(repo / "scripts/bounded_output.py", self.work / "scripts/bounded_output.py")
         self.gh = self.bin / "gh"
         self.gh.write_text(
             """#!/usr/bin/env bash
