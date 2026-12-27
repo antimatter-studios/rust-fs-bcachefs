@@ -221,6 +221,11 @@ for dirpath, dirnames, filenames in os.walk(root):
             continue
         st = os.lstat(full)
         e = {"path": rel, "mode": st.st_mode & 0o7777}
+        raw = rel.encode("utf-8", "surrogateescape")
+        if raw.decode("utf-8", "replace") != rel:
+            # A name that is not UTF-8 cannot be written in JSON as itself:
+            # record its exact bytes for readers that resolve raw names.
+            e["path_hex"] = raw.hex()
         if live:
             e["ino"] = st.st_ino
             e["nlink"] = st.st_nlink
@@ -303,6 +308,44 @@ for entry in "${sets[@]}"; do
         exit 1
     fi
 done
+
+# THE OPAQUE-NAME SET (#706): names whose bytes are not UTF-8. The
+# reference formatter writes it from a source tree with raw byte names, so
+# the shared FileAPI conformance helpers see lossy names on a reference-made
+# fixture rather than only on an image this crate's writer made.
+step "opaque (names that are not UTF-8)"
+opaque_src="$work/opaque-src"
+python3 - "$opaque_src" <<'PY'
+import os, sys
+root = os.fsencode(sys.argv[1])
+os.makedirs(root)
+for name, data in [
+    (b"opaque-\xfe", b"first file"),
+    (b"opaque-\xff", b"second file"),
+    (b"dir-\x80", None),
+]:
+    path = os.path.join(root, name)
+    if data is None:
+        os.mkdir(path)
+        with open(os.path.join(path, b"inner.txt"), "wb") as f:
+            f.write(b"inside a lossy directory\n")
+    else:
+        with open(path, "wb") as f:
+            f.write(data)
+PY
+truncate -s 64M "$out/opaque.img"
+bcachefs-ref format -q --source="${opaque_src#"$ROOT"}" "$out/opaque.img" > "$out/opaque.format.txt" 2>&1
+manifest "$opaque_src" "$out/opaque.json"
+bcachefs-ref show-super "$out/opaque.img" > "$out/opaque.super.txt" 2>&1
+for b in inodes dirents extents; do
+    bcachefs-ref list -b "$b" "$out/opaque.img" > "$out/opaque.$b.txt" 2>&1
+done
+if ! bcachefs-ref fsck -n "$out/opaque.img" > "$out/opaque.fsck.txt" 2>&1; then
+    echo "the reference checker did not pass opaque:" >&2
+    tail -n 30 "$out/opaque.fsck.txt" >&2
+    exit 1
+fi
+rm -rf "$opaque_src"
 
 # THE DEEP SET (#342): a tree 33 directories deep under /tree, for the
 # shared recursive export (tests/cli/test-export-tree.sh). Each level holds
