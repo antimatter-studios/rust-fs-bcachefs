@@ -834,7 +834,8 @@ def classify(args):
 
 def read_replay(path):
     """The pinned replay: `# key value` settings, then one
-    `case-id<TAB>class<TAB>structure<TAB>signature<TAB>note` per case."""
+    `case-id<TAB>class<TAB>structure<TAB>signature<TAB>note` per case. A
+    pinned class is an agreement too: `both-clean` or `both-found`."""
     settings, expect = {}, []
     with open(path, encoding="utf-8") as f:
         for n, line in enumerate(f, 1):
@@ -846,9 +847,14 @@ def read_replay(path):
             if not line.strip() or line.startswith("#"):
                 continue
             parts = line.split("\t")
-            if len(parts) < 4 or parts[1] not in ("ref-only", "ours-only"):
+            if len(parts) < 4 or parts[1] not in (
+                "both-clean",
+                "both-found",
+                "ref-only",
+                "ours-only",
+            ):
                 raise SystemExit(
-                    f"{path}:{n}: not `case-id<TAB>ref-only|ours-only<TAB>structure<TAB>signature[<TAB>note]`"
+                    f"{path}:{n}: not `case-id<TAB>both-clean|both-found|ref-only|ours-only<TAB>structure<TAB>signature[<TAB>note]`"
                 )
             expect.append(tuple(parts[:4]))
     return settings, expect
@@ -980,6 +986,8 @@ def replay(args):
             unavailable += 1
             continue
         got_cls = verdict_class(case, ref)
+        # A ref-only signature is the reference's; every other class names
+        # what this crate reported, empty when it called the image clean.
         got_sig = ref["signature"] if got_cls == "ref-only" else case["signature"]
         got = (got_cls, case["structure"], got_sig)
         if got != (cls, structure, sig):

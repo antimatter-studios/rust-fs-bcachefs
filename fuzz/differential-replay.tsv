@@ -8,6 +8,12 @@
 #! cases 80
 #! first_seed 0
 # fixtures artifact 11963530352, from main at b23f1a198d3a7c9855f52f48ad84a88b85f2b7fc
-kernel-37	ref-only	node	invalid bkey in btree_node btree=accounting level=#: u#s # type accounting # len # ver # : dev_data_	#219: metadata key invariants
-kernel-53	ref-only	node	invalid bkey in btree_node btree=backpointers level=#: u#s # type backpointer # len # ver # : bucket	#219: metadata key invariants
-kernel-rootsnap-0	ref-only	key-offset	check_allocations...accounting mismatch for snapshot id=# btree=dirents:	#163: allocation metadata and allowed key types
+# On main fbd1d1b with reference 1.40.2+git20261226230530.cfda2077f3a8
+# (dispatched runs 52032296789 and 52032299920, recorded on #703), the newest
+# reference changed the three verdicts: kernel-37 and kernel-53 are both-clean,
+# and kernel-rootsnap-0 is both-found at this crate's check:accounting_mismatch.
+# The pins hold those agreement verdicts, as the owner ruled the newest
+# reference authoritative where its verdicts changed.
+kernel-37	both-clean	node		#219: metadata key invariants
+kernel-53	both-clean	node		#219: metadata key invariants
+kernel-rootsnap-0	both-found	key-offset	check:accounting_mismatch	#163: allocation metadata and allowed key types

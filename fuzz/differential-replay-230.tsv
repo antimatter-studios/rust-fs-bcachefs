@@ -20,4 +20,8 @@
 #! listings backpointers extents
 #! control_clean default.img
 # fixtures artifact 11948986645
-default-55	ours-only	node	check:missing_backpointer	#230: displaced backpointer, reference clean
+# On main fbd1d1b with reference 1.40.2+git20261226230530.cfda2077f3a8
+# (dispatched run 52032299920, recorded on #703), both checkers call this
+# mutation clean; the pin holds that agreement verdict, and the listings and
+# unchanged control remain required.
+default-55	both-clean	node		#230: displaced backpointer, both checkers clean

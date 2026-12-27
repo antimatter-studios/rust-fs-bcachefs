@@ -1915,6 +1915,25 @@ its class. The kept cases are uploaded as the `differential-replay` artifact
 for 30 days. The fixture image plus the patch rebuilds the mutated image, so
 whole images are not stored.
 
+A replay pin may name an agreement class too (`both-clean` or `both-found`,
+#978): the replay reader accepts all four classes and still fails unless the
+class and its signature match exactly. Under the newest reference
+`1.40.2+git20261226230530.cfda2077f3a8`, resolved at run time, dispatched from
+main `fbd1d1b` on 2026-12-27 in runs 52032296789 and 52032299920 (recorded on
+#703), the #227 and #230 cases changed verdict:
+
+- `kernel-37` and `kernel-53` were `ref-only` with the reference's
+  `invalid bkey in btree_node ...` lines under 1.39.7, now `both-clean`.
+- `kernel-rootsnap-0` was `ref-only` with `check_allocations...accounting
+  mismatch...` under 1.39.7, now `both-found` at this crate's
+  `check:accounting_mismatch`.
+- `default-55` was `ours-only` `check:missing_backpointer` under 1.39.7, now
+  `both-clean`; its listings and unchanged control remain pinned.
+
+The owner ruled the newest reference authoritative where its verdicts
+changed, so the pins hold the new classes; no control, listing or floor is
+dropped.
+
 Removed since, each by the pull request that fixed it after a run at seed 0
 no longer found it: #221's four inode-metadata classes (#225), and
 #219's sixteen size and snapshot classes (#226).
