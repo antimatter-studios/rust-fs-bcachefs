@@ -26,6 +26,8 @@ use crate::common::replicas_accounting;
 #[cfg(feature = "write")]
 use crate::common::stripe_refcount;
 #[cfg(feature = "write")]
+use crate::common::subvolume_dirent;
+#[cfg(feature = "write")]
 use crate::common::subvolume_states;
 use crate::common::superblock_copy;
 use crate::common::superblock_field;
@@ -6279,7 +6281,8 @@ fn both_checkers_count_a_reflink_pointers_pads_in_the_refcount() {
 
 /// Differential run 49396931600 (#700), `kernel-rootsnap.img` seed 1664111:
 /// the dirent naming subvolume 2's root directory, at
-/// `4096:4964636918553885253:4294967293`, is changed to name subvolume 1
+/// `4096:4964636918553885253:4294967293` in that build of the fixtures and
+/// found by its value in any (#922), is changed to name subvolume 1
 /// and committed through the writer's raw `insert`. The subvolume's root
 /// inode at `4096:4294967294` still points at that entry, and the entry no
 /// longer points back. The reference checker exits 9, prints "inode points
@@ -6288,8 +6291,6 @@ fn both_checkers_count_a_reflink_pointers_pads_in_the_refcount() {
 #[cfg(feature = "write")]
 #[test]
 fn both_checkers_reject_a_subvolume_root_whose_entry_names_another_subvolume() {
-    use fs_bcachefs::bkey::Bpos;
-    use fs_bcachefs::btree;
     use fs_bcachefs::write::Writer;
 
     assert!(
@@ -6307,20 +6308,8 @@ fn both_checkers_reject_a_subvolume_root_whose_entry_names_another_subvolume() {
     );
     assert!(check(&FileDevice::open(&img).unwrap()).unwrap().clean());
 
-    let at = Bpos {
-        inode: 4096,
-        offset: 4_964_636_918_553_885_253,
-        snapshot: 4_294_967_293,
-    };
-    let mut k = {
-        let dev = FileDevice::open(&img).unwrap();
-        let sb = Superblock::read(&dev).unwrap();
-        btree::walk(&dev, &sb, btree_id::DIRENTS)
-            .unwrap()
-            .into_iter()
-            .find(|k| k.pos == at)
-            .expect("kernel-rootsnap has the dirent naming subvolume 2's root")
-    };
+    let mut k = subvolume_dirent::naming(&subvolume_dirent::dirents(&img), 2, 1)
+        .unwrap_or_else(|found| panic!("kernel-rootsnap.img: {found}"));
     // The first word holds the subvolume's id in its low half and the
     // parent's in the high half: subvolume 2 in parent 1 becomes
     // subvolume 1 in parent 0.
