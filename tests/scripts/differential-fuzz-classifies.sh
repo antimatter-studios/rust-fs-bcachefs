@@ -127,7 +127,8 @@ printf 'clean-control\tclean.img\t-\tcontrol\ta change\tclean\t\t\n' >>"$tmp/out
 : >"$tmp/out/patches/clean-control.patch"
 
 python3 "$PY" judge "$tmp/out" "$tmp/fixtures" --reference "$tmp/reference" --jobs 3 --timeout 2 \
-    --keep tiny-1 --keep tiny-987654 --keep tiny-876543 --keep tiny-765432 \
+    --keep tiny-1 --keep tiny-2 --keep tiny-4 --keep tiny-control \
+    --keep tiny-987654 --keep tiny-876543 --keep tiny-765432 \
     >"$tmp/judge.txt" 2>&1 || fail "the judge failed: $(cat "$tmp/judge.txt")"
 
 # --keep keeps a named case the reference judged, and never a crash's.
@@ -159,6 +160,21 @@ sed -i.bak 's/repair success/repair failure/' "$tmp/replay.tsv"
 grep -v '^tiny-987654' "$tmp/replay.tsv" >"$tmp/replay2.tsv"
 python3 "$PY" replay "$tmp/out" --expect "$tmp/replay2.tsv" >"$tmp/replay.txt" 2>&1 \
     && fail "the replay passed with a case in another class than expected"
+
+# A replay pin can hold an agreement verdict too (#978): both checkers found
+# the case, or both called it clean, and either moving fails the replay.
+printf '#! fixture_run 1\n#! fixture_digest sha256:0\n#! cases 2\n#! first_seed 0\n' >"$tmp/agree.tsv"
+printf 'tiny-2\tboth-found\tnode\tcheck:node_header\t#0\n' >>"$tmp/agree.tsv"
+printf 'tiny-control\tboth-clean\tcontrol\t\t#0\n' >>"$tmp/agree.tsv"
+python3 "$PY" replay "$tmp/out" --expect "$tmp/agree.tsv" >"$tmp/replay.txt" 2>&1 \
+    || fail "the replay of pinned agreement verdicts failed: $(cat "$tmp/replay.txt")"
+sed 's/check:node_header/check:missing_backpointer/' "$tmp/agree.tsv" >"$tmp/agree2.tsv"
+python3 "$PY" replay "$tmp/out" --expect "$tmp/agree2.tsv" >"$tmp/replay.txt" 2>&1 \
+    && fail "the replay passed a both-found case whose signature moved"
+grep -v '^tiny-2' "$tmp/agree.tsv" >"$tmp/agree3.tsv"
+printf 'tiny-4\tours-only\tsuperblock\topen:bad-checksum(superblock)\t#0\n' >>"$tmp/agree3.tsv"
+python3 "$PY" replay "$tmp/out" --expect "$tmp/agree3.tsv" >"$tmp/replay.txt" 2>&1 \
+    || fail "the replay of a pinned ours-only verdict failed: $(cat "$tmp/replay.txt")"
 
 # A replay that names listings fails when a kept case lacks them (#230): a
 # stand-in reference produces none, so the listings never pass unseen.
@@ -237,8 +253,8 @@ settings="$(python3 "$PY" replay --expect "$pin" --settings)" || fail "the #230 
 for want in fixture_run=kept fixture_digest=sha256:6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7 cases=80 first_seed=0 keep=default-55 'listings=backpointers extents'; do
     printf '%s\n' "$settings" | grep -qx "$want" || fail "the #230 pin lacks $want"
 done
-grep -qx $'default-55\tours-only\tnode\tcheck:missing_backpointer\t.*' "$pin" \
-    || fail "the #230 pin does not hold default-55 as ours-only check:missing_backpointer"
+grep -qx $'default-55\tboth-clean\tnode\t\t.*' "$pin" \
+    || fail "the #230 pin does not hold default-55 as both-clean under the newest reference"
 grep -qx '#! control_clean default.img' "$pin" || fail "the #230 pin does not assert default.img's control clean"
 # A missing_backpointer case is corroborated by the reference's own listings
 # (#230): the lines below are those the reference printed for default-55 in
