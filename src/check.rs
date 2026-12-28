@@ -3350,14 +3350,15 @@ fn check_inode_v3_word(name: &str, k: &Bkey, r: &mut Report) {
 
 fn check_alloc_v4_value(name: &str, k: &Bkey, r: &mut Report) {
     let bytes = k.value.len();
+    let mut inline_backpointers = 0;
     let required = if bytes < 48 {
         48
     } else {
         let flags = u32::from_le_bytes(k.value[8..12].try_into().unwrap());
         let start = (flags >> 2) & 0x3f;
         let start = if start == 0 { 6 } else { start };
-        let backpointers = (flags >> 8) & 0x3f;
-        ((start + 4 * backpointers) * 8) as usize
+        inline_backpointers = (flags >> 8) & 0x3f;
+        ((start + 4 * inline_backpointers) * 8) as usize
     };
     // A stripe refcount is only for a stripe's bucket (#880): with any
     // other data type the reference refuses the key as
@@ -3387,6 +3388,18 @@ fn check_alloc_v4_value(name: &str, k: &Bkey, r: &mut Report) {
             "alloc_v4_val_size_bad",
             format!(
                 "btree {name}: alloc_v4 {} has {bytes} bytes, needs at least {required}",
+                k.pos
+            ),
+        );
+    } else if inline_backpointers != 0 {
+        // Backpointers live in a btree of their own; every 1.40 reference
+        // reports a key that still carries them, at any recorded version, and
+        // deletes it (docs/clean-room.md, "Inline backpointers in an alloc
+        // key"). A value too short for its count is a size finding alone.
+        r.add(
+            "alloc_v4_inline_backpointers",
+            format!(
+                "btree {name}: alloc_v4 {} carries {inline_backpointers} inline backpointers",
                 k.pos
             ),
         );
@@ -6151,6 +6164,39 @@ mod tests {
         }
     }
 
+    /// Each verdict is the reference's own (#920): a size that does not fit is
+    /// its only finding, and any count that fits is reported.
+    #[test]
+    fn inline_backpointers_in_an_alloc_key_are_named() {
+        for (start, backpointers, bytes, expected) in [
+            (8u32, 0u32, 64, None),
+            (0, 0, 48, None),
+            (8, 0, 72, None),
+            (8, 1, 96, Some("alloc_v4_inline_backpointers")),
+            (8, 1, 104, Some("alloc_v4_inline_backpointers")),
+            (6, 1, 80, Some("alloc_v4_inline_backpointers")),
+            (3, 1, 64, Some("alloc_v4_inline_backpointers")),
+            (4, 1, 64, Some("alloc_v4_inline_backpointers")),
+            (0, 1, 80, Some("alloc_v4_inline_backpointers")),
+            (8, 2, 128, Some("alloc_v4_inline_backpointers")),
+            (6, 5, 208, Some("alloc_v4_inline_backpointers")),
+            (8, 1, 88, Some("alloc_v4_val_size_bad")),
+            (8, 63, 64, Some("alloc_v4_val_size_bad")),
+        ] {
+            let mut value = vec![0; bytes];
+            value[8..12].copy_from_slice(&((start << 2) | (backpointers << 8)).to_le_bytes());
+            let alloc = key(key_type::ALLOC_V4, 93, value);
+            let mut report = Report::default();
+            check_key_fields(btree_id::ALLOC, &alloc, &mut report);
+            let kinds: Vec<_> = report.problems.iter().map(|p| p.kind).collect();
+            assert_eq!(
+                kinds,
+                expected.into_iter().collect::<Vec<_>>(),
+                "start {start}, backpointers {backpointers}, bytes {bytes}"
+            );
+        }
+    }
+
     #[test]
     fn a_stripe_refcount_off_a_stripe_bucket_is_named() {
         for (data_type, refcount, refused) in [
@@ -6216,7 +6262,13 @@ mod tests {
             let alloc = key(key_type::ALLOC_V4, 93, value);
             let mut report = Report::default();
             check_key_fields(btree_id::ALLOC, &alloc, &mut report);
-            assert_eq!(report.clean(), bytes >= 2520, "{bytes}: {report:?}");
+            let kinds: Vec<_> = report.problems.iter().map(|p| p.kind).collect();
+            let expected = if bytes >= 2520 {
+                "alloc_v4_inline_backpointers"
+            } else {
+                "alloc_v4_val_size_bad"
+            };
+            assert_eq!(kinds, [expected], "{bytes}: {report:?}");
         }
         let mut value = vec![0; 64];
         value[8..12].copy_from_slice(&(0xffff_c003u32 | (8 << 2)).to_le_bytes());

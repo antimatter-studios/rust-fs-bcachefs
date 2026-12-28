@@ -637,13 +637,21 @@ fn both_checkers_reject_alloc_v4_values_that_do_not_fit_their_fields() {
             let (image, position) = alloc_v4::plant(set, case);
             let native = common::reference_runs::output(&["fsck", "-n"], &image);
             assert!(
-                matches!(native.status.code(), Some(0 | 9)),
+                matches!(native.status.code(), Some(0 | 1)),
                 "reference fault: 1; no case details retained"
             );
             let text = String::from_utf8_lossy(&native.stdout).into_owned()
                 + &String::from_utf8_lossy(&native.stderr);
             let size_refusal = text.contains("bad val size");
+            let inline = alloc_v4::holds_inline_backpointers(&case);
             assert_eq!(size_refusal, case.3.is_some(), "{set} {case:?}: {text}");
+            // The newest reference exits 1 on a finding and 0 on a clean
+            // control (#909, #920; docs/clean-room.md).
+            assert_eq!(
+                native.status.code(),
+                Some(if size_refusal || inline { 1 } else { 0 }),
+                "{set} {case:?}: {text}"
+            );
             if let Some(reason) = case.3 {
                 assert!(text.contains(reason), "{set} {case:?}: {text}");
                 assert!(
@@ -660,6 +668,13 @@ fn both_checkers_reject_alloc_v4_values_that_do_not_fit_their_fields() {
                 if case.2 >= 48 {
                     assert!(text.contains("alloc_v4_val_size_bad"), "{text}");
                 }
+            } else if inline {
+                assert!(
+                    !native.status.success()
+                        && text.contains("backpointers inline")
+                        && text.contains("alloc_v4_inline_backpointers"),
+                    "the reference must report the inline backpointers: {set} {case:?}: {text}"
+                );
             } else {
                 assert!(
                     native.status.success(),
@@ -671,14 +686,18 @@ fn both_checkers_reject_alloc_v4_values_that_do_not_fit_their_fields() {
                 problem.kind == "alloc_v4_val_size_bad"
                     && problem.detail.contains(&position.to_string())
             });
-            if found != size_refusal {
+            let found_inline = report.problems.iter().any(|problem| {
+                problem.kind == "alloc_v4_inline_backpointers"
+                    && problem.detail.contains(&position.to_string())
+            });
+            if found != size_refusal || found_inline != inline {
                 mismatches.push(format!("{set} {case:?}: {:?}", report.problems));
             }
         }
     }
     assert!(
         mismatches.is_empty(),
-        "alloc_v4_val_size_bad disagrees with the reference: {mismatches:#?}"
+        "the alloc_v4 value findings disagree with the reference: {mismatches:#?}"
     );
 }
 
