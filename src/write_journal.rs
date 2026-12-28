@@ -313,7 +313,11 @@ impl<D: BlockDevice> Writer<D> {
                 return self.commit_journal(retry);
             }
         }
-        let where_ = s.buckets[idx] * bucket_bytes as u64 + off as u64;
+        let where_ = s.buckets[idx]
+            .checked_mul(bucket_bytes as u64)
+            .and_then(|at| at.checked_add(off as u64))
+            .ok_or_else(|| Error::Corrupt("journal entry offset overflows".into()))?;
+        self.check_range(where_, jset.len(), "journal entry")?;
         self.dev.write_at(where_, &jset)?;
         self.dev.flush()?;
 
@@ -447,14 +451,14 @@ impl<D: BlockDevice> Writer<D> {
 
     /// Free buckets, as this session sees them.
     fn free_buckets(&self) -> Result<u64> {
-        let mut free = 0;
-        for run in self.keys(super::alloc::aids::FREESPACE)? {
-            if run.key_type == super::alloc::aids::SET && run.pos.inode == 0 {
-                let start = run.pos.offset.saturating_sub(u64::from(run.size));
-                free += (start..run.pos.offset)
-                    .filter(|b| !self.reserved.contains(b))
-                    .count() as u64;
-            }
+        let mut free = 0u64;
+        for run in self.validated_freespace()? {
+            let n = (run.start..run.end)
+                .filter(|b| !self.reserved.contains(b))
+                .count() as u64;
+            free = free
+                .checked_add(n)
+                .ok_or_else(|| Error::Corrupt("free bucket count overflows".into()))?;
         }
         Ok(free)
     }
