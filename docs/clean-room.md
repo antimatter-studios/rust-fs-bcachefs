@@ -2924,11 +2924,21 @@ were consulted.
 Reference `1.40.2+git20261222164309.e4dc76a128a0`, the newest that day,
 exited 1 on 0.0, 0.9, 0.10, 0.13, 2.0, 2.39, 63.1023 and on the words
 0x10400, 0x10427, 0x80000427 and 0xffff0427. It printed "unknown journal entry
-version X.Y" and `EINVAL_journal_validate_version_incompatible`. It exited 0
-on 0.14, 0.1023, 1.0, 1.38 to 1.41, 1.63 and 1.1023. So it takes 0.14 to the
+version X.Y" and ended the refusal with `Error:
+EINVAL_journal_validate_version_incompatible at journal/validate.rs:<line>`,
+so the test strips exactly that `EINVAL_<name> at <path>.rs:<line>` location
+only on a finished exit 1 before judging fault markers (#921). It exited 0 on
+0.14, 0.1023, 1.0, 1.38 to 1.41, 1.63 and 1.1023. So it takes 0.14 to the
 last minor of major 1 and judges all 32 bits; a minor newer than it knows is
 no finding. 0.14 is also the oldest minimum version it takes on a started
 filesystem ("Superblock damage on a started filesystem").
+
+On the four cases of `the_reference_reports_an_oversized_stale_journal_entry`,
+the same newest reference exited 0 on the unchanged control and 1 on each
+damaged one, the oversized entry included where 1.39.7 exited 9. An oversized
+entry of a known version printed `journal entry too big (34359738416 bytes),
+fixing` and `jset_past_bucket_end  1`; the unknown-version control exited 1
+with the refusal above.
 
 Reference 1.39.7 refused 0.0 and 2.0 the same way, and accepted 0.9, 0.10,
 1.39, 1.40 and 0xffff0427. The last is why the section above found no
