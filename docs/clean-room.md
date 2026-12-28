@@ -2913,6 +2913,47 @@ by one unit, one oracle and one native case. Suites remain CI-only under the
 issue-agent brief; local validation builds the test targets and reproduces
 the differential verdict directly. Only #262's exact allowance is removed.
 
+## The version of a journal entry (#921)
+
+Black-box runs of `fsck -n` on 2026-12-22, in containers and not the harness
+guest, on `aged-unclean.img` of the kept fixtures `fixtures-b1aa304871e3314a`.
+One entry's version word, bytes [32,36), was replaced and its CRC32C
+recomputed. Only the printed output, the exit status and the bytes on disk
+were consulted.
+
+Reference `1.40.2+git20261222164309.e4dc76a128a0`, the newest that day,
+exited 1 on 0.0, 0.9, 0.10, 0.13, 2.0, 2.39, 63.1023 and on the words
+0x10400, 0x10427, 0x80000427 and 0xffff0427. It printed "unknown journal entry
+version X.Y" and ended the refusal with `Error:
+EINVAL_journal_validate_version_incompatible at journal/validate.rs:<line>`,
+so the test strips exactly that `EINVAL_<name> at <path>.rs:<line>` location
+only on a finished exit 1 before judging fault markers (#921). It exited 0 on
+0.14, 0.1023, 1.0, 1.38 to 1.41, 1.63 and 1.1023. So it takes 0.14 to the
+last minor of major 1 and judges all 32 bits; a minor newer than it knows is
+no finding. 0.14 is also the oldest minimum version it takes on a started
+filesystem ("Superblock damage on a started filesystem").
+
+On the four cases of `the_reference_reports_an_oversized_stale_journal_entry`,
+the same newest reference exited 0 on the unchanged control and 1 on each
+damaged one, the oversized entry included where 1.39.7 exited 9. An oversized
+entry of a known version printed `journal entry too big (34359738416 bytes),
+fixing` and `jset_past_bucket_end  1`; the unknown-version control exited 1
+with the refusal above.
+
+Reference 1.39.7 refused 0.0 and 2.0 the same way, and accepted 0.9, 0.10,
+1.39, 1.40 and 0xffff0427. The last is why the section above found no
+unknown-version rule: the low half of that word is 1.39, which fits 1.39.7
+judging the low 16 bits only.
+
+The newest reference refused 2.0 in stale entries (sequences 108, 109, 206)
+and in the replay window (298, 299), and with a checksum that did not hold. On
+`aged.img`, shut down cleanly, it exited 0 with 2.0 in sequences 108, 206 and
+the newest: it does not judge the journal there, and neither does the checker.
+
+An entry both oversized and of an incompatible version is reported by the
+reference for its version only. The checker names its length. Both call the
+image damaged.
+
 ## Journal survey recovery after an oversized entry (#868)
 
 The recorded `aged-unclean.journal-headers.txt` from the reference lister

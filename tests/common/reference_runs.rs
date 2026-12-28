@@ -251,3 +251,53 @@ fn without_pass_in_progress(line: &str) -> &str {
         _ => line,
     }
 }
+
+/// The reference's printed text without the source location of an ordinary
+/// refusal: `EINVAL_<name> at <path>.rs:<line>`, which the newest reference
+/// prints on a finished exit 1. Every other `.rs:` line, any location on
+/// another exit status, and a crash's own output stay as they are (#921).
+pub fn without_ordinary_refusal_location(status: Option<i32>, text: &str) -> String {
+    if status != Some(1) {
+        return text.to_string();
+    }
+    let mut kept = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("EINVAL_") {
+        let after = &rest[start + "EINVAL_".len()..];
+        let name_len = after
+            .bytes()
+            .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+            .count();
+        let name_end = start + "EINVAL_".len() + name_len;
+        if name_len != 0 {
+            if let Some(tail) = rest[name_end..].strip_prefix(" at ") {
+                let token_len = tail
+                    .bytes()
+                    .take_while(|byte| !byte.is_ascii_whitespace())
+                    .count();
+                if is_rust_source_location(&tail[..token_len]) {
+                    kept.push_str(&rest[..start]);
+                    rest = &tail[token_len..];
+                    continue;
+                }
+            }
+        }
+        kept.push_str(&rest[..name_end]);
+        rest = &rest[name_end..];
+    }
+    kept.push_str(rest);
+    kept
+}
+
+fn is_rust_source_location(token: &str) -> bool {
+    let Some((path, line)) = token.rsplit_once(':') else {
+        return false;
+    };
+    let Some(stem) = path.strip_suffix(".rs") else {
+        return false;
+    };
+    !stem.is_empty()
+        && !stem.contains(':')
+        && !line.is_empty()
+        && line.bytes().all(|byte| byte.is_ascii_digit())
+}

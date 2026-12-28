@@ -30,7 +30,7 @@ Path(sys.argv[3]).write_text('#[path = "' + sys.argv[2] + '"]\n#[allow(dead_code
                              'use std::process::Output;\n'
                              'fn classify(native: Output) -> (i32, String) {\n'
                              + classification + '\n}\n' + r'''
-use reference_runs::{bounded, comparable_lines, finished, KEPT_HEAD, KEPT_TAIL, RUNS_PER_IMAGE, WRAPPER};
+use reference_runs::{bounded, comparable_lines, finished, without_ordinary_refusal_location, KEPT_HEAD, KEPT_TAIL, RUNS_PER_IMAGE, WRAPPER};
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::os::unix::process::ExitStatusExt;
@@ -97,6 +97,41 @@ fn reference_crashes_and_unexpected_statuses_are_private_and_not_repeated() {
 fn internal_fault_markers_are_private_even_with_an_accepted_status() {
     for marker in ["BUG", "assertion", "backtrace", "Call Trace", "panicked at", "Kernel panic"] {
         refused(vec![stand_in(0, &format!("synthetic-private {marker}"))], 1, 0);
+    }
+}
+
+#[test]
+fn an_ordinary_refusal_location_is_not_a_fault() {
+    let refusal = "journal read done\nError: EINVAL_journal_validate_version_incompatible at journal/validate.rs:669\n";
+    assert_eq!(
+        without_ordinary_refusal_location(Some(1), refusal),
+        "journal read done\nError: \n"
+    );
+    let filtered = |status, text: &str| {
+        let printable = without_ordinary_refusal_location(status, text);
+        [".c:", ".h:", ".rs:", "panicked at", "panicked", "BUG", "assertion", "backtrace", "Call Trace", "Kernel panic"]
+            .iter()
+            .any(|marker| printable.contains(marker))
+    };
+    let line = "Error: EINVAL_journal_validate_version_incompatible at journal/validate.rs:669\n";
+    assert!(!filtered(Some(1), line));
+    assert!(!filtered(Some(1), "Error: EINVAL_OTHER at other/file.rs:12\n"));
+    // Only a finished exit 1 carries the ordinary refusal form.
+    for status in [None, Some(0), Some(9), Some(12), Some(13)] {
+        assert!(filtered(status, line), "status {status:?}");
+    }
+    // A panic, another source location, and a malformed form are still faults.
+    for panic in [
+        "panicked at journal/validate.rs:669",
+        "Error: something at other/file.rs:12",
+        "Error: EINVAL_OTHER at other/file.rs:line",
+        "Error: EINVAL_OTHER at other/file.c:12",
+        "Error: EINVAL_ at journal/validate.rs:669",
+        "Error: EINVAL_OTHER at :12.rs:1",
+        "Error: EINVAL_OTHER at journal/validate.rs:669:1",
+        "Error: EINVAL_journal_validate_version_incompatible at journal/validate.rs:669\nunexpected failure at other.rs:7\n",
+    ] {
+        assert!(filtered(Some(1), panic), "{panic}");
     }
 }
 

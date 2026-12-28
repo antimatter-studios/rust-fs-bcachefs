@@ -713,8 +713,10 @@ fn the_reference_reports_an_oversized_stale_journal_entry() {
         let native = common::reference_runs::output(&["fsck", "-n"], &img);
         let text = String::from_utf8_lossy(&native.stdout).into_owned()
             + &String::from_utf8_lossy(&native.stderr);
+        let printable =
+            common::reference_runs::without_ordinary_refusal_location(native.status.code(), &text);
         assert!(
-            matches!(native.status.code(), Some(0 | 9))
+            matches!(native.status.code(), Some(0 | 1))
                 && ![
                     ".c:",
                     ".h:",
@@ -727,15 +729,25 @@ fn the_reference_reports_an_oversized_stale_journal_entry() {
                     "Call Trace"
                 ]
                 .iter()
-                .any(|s| text.contains(s)),
+                .any(|s| printable.contains(s)),
             "reference fault: no case details retained"
         );
+        // The newest reference exits 1 on every damaged case, where 1.39.7
+        // exited 9 on an oversized entry and 0 on an unknown version (#921).
         assert_eq!(
             native.status.code(),
-            Some(if oversized { 9 } else { 0 }),
+            Some(if oversized || unknown_version { 1 } else { 0 }),
             "{text}"
         );
-        if oversized {
+        if unknown_version {
+            assert!(text.contains("unknown journal entry version"), "{text}");
+            assert!(
+                text.contains("EINVAL_journal_validate_version_incompatible"),
+                "{text}"
+            );
+            assert!(!text.contains("journal entry too big"), "{text}");
+            assert!(!text.contains("jset_past_bucket_end"), "{text}");
+        } else if oversized {
             assert!(
                 text.contains("journal entry too big (34359738416 bytes), fixing"),
                 "{text}"
@@ -745,7 +757,31 @@ fn the_reference_reports_an_oversized_stale_journal_entry() {
             assert!(!text.contains("invalid journal entry"), "{text}");
         }
         let r = check(&FileDevice::open(&img).unwrap()).unwrap();
-        assert_eq!(r.clean(), !oversized, "{:?}", r.problems);
+        assert_eq!(
+            r.clean(),
+            !(oversized || unknown_version),
+            "{:?}",
+            r.problems
+        );
+        if unknown_version && !oversized {
+            assert!(
+                r.problems
+                    .iter()
+                    .any(|p| p.kind == "journal"
+                        && p.detail.contains("unknown journal entry version")),
+                "{:?}",
+                r.problems
+            );
+        }
+        if oversized {
+            assert!(
+                r.problems.iter().any(|p| p.kind == "journal"
+                    && p.detail.contains("jset_past_bucket_end")
+                    && p.detail.contains("34359738416")),
+                "{:?}",
+                r.problems
+            );
+        }
     }
 }
 
@@ -773,6 +809,8 @@ fn the_reference_validates_only_the_selected_copys_optional_fields() {
         let native = common::reference_runs::output(&["fsck", "-n"], &img);
         let text = String::from_utf8_lossy(&native.stdout).into_owned()
             + &String::from_utf8_lossy(&native.stderr);
+        let printable =
+            common::reference_runs::without_ordinary_refusal_location(native.status.code(), &text);
         assert!(
             matches!(native.status.code(), Some(0 | 1))
                 && ![
@@ -787,7 +825,7 @@ fn the_reference_validates_only_the_selected_copys_optional_fields() {
                     "Call Trace"
                 ]
                 .iter()
-                .any(|s| text.contains(s)),
+                .any(|s| printable.contains(s)),
             "reference fault: no case details retained"
         );
         assert_eq!(native.status.code(), Some(expected), "{name}: {text}");
@@ -2923,6 +2961,8 @@ fn both_checkers_agree_when_superblock_bucket_sizes_differ() {
         let native = common::reference_runs::output(&["fsck", "-n"], &img);
         let text = String::from_utf8_lossy(&native.stdout).into_owned()
             + &String::from_utf8_lossy(&native.stderr);
+        let printable =
+            common::reference_runs::without_ordinary_refusal_location(native.status.code(), &text);
         // A fault's output can quote GPL source. Keep no observation or
         // case detail if the reference faults or exceeds its deadline.
         assert!(
@@ -2941,7 +2981,7 @@ fn both_checkers_agree_when_superblock_bucket_sizes_differ() {
                     "Kernel panic",
                 ]
                 .iter()
-                .any(|marker| text.contains(marker)),
+                .any(|marker| printable.contains(marker)),
             "one reference invocation failed or faulted; no case details retained"
         );
         // As in reference_finds_a_problem, -n can print a finding even

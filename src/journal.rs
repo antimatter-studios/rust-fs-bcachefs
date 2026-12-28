@@ -43,6 +43,10 @@ pub const JSET_MAGIC_BASE: u64 = 0x2452_35c1_a362_5032;
 pub(crate) const JSET_HEADER: usize = 56;
 /// Where an encrypted jset's ciphertext starts: after its u64s.
 const JSET_ENCRYPTED: usize = 44;
+/// The versions the reference takes in a jset, all 32 bits of the word: 0.14
+/// to the last minor of major 1. A minor it does not know yet is no finding
+/// (#921; docs/clean-room.md, "The version of a journal entry").
+const JSET_VERSIONS: std::ops::RangeInclusive<u32> = 14..=0x7ff;
 pub(crate) const FLAG_NO_FLUSH: u32 = 1 << 5;
 /// The superblock field naming the journal's buckets.
 pub const FIELD_JOURNAL_V2: u32 = 9;
@@ -216,7 +220,8 @@ fn scan(
 
 /// Parse one jset at the start of `b`; `None` when it is not one (wrong
 /// magic or a checksum that does not hold). A matching header whose length
-/// exceeds the available bucket bytes is corruption, even outside replay.
+/// exceeds the available bucket bytes, or whose version is not one the
+/// reference takes, is corruption, even outside replay.
 pub fn parse_jset(b: &[u8], magic: u64) -> Result<Option<Jset>> {
     parse_jset_keyed(b, magic, None)
 }
@@ -259,6 +264,17 @@ fn parse_jset_checked(
             "jset_past_bucket_end: journal entry seq {} too big ({end} bytes, {} available)",
             le64(b, 24),
             b.len()
+        )));
+    }
+    let version = le32(b, 32);
+    if !JSET_VERSIONS.contains(&version) {
+        // Before the checksum, and in stale entries too, as the reference
+        // judges it (#921).
+        return Err(Error::Corrupt(format!(
+            "unknown journal entry version {}.{} (seq {})",
+            version >> 10,
+            version & 0x3ff,
+            le64(b, 24)
         )));
     }
     let end = end as usize;
@@ -315,7 +331,7 @@ fn parse_jset_checked(
             seq: le64(b, 24),
             last_seq: le64(b, 48),
             flush: flags & FLAG_NO_FLUSH == 0,
-            version: le32(b, 32),
+            version,
             sector: 0,
             bytes: end,
             entries,
@@ -395,6 +411,75 @@ mod length_tests {
         assert!(e.contains("34359738416"), "{e}");
         b[16..24].fill(0);
         assert!(parse_jset(&b, magic).unwrap().is_none());
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+
+    const MAGIC: u64 = 0x1234;
+
+    /// An empty flush entry at this version, its crc32c recomputed.
+    fn entry(version: u32) -> Vec<u8> {
+        let mut b = vec![0; JSET_HEADER];
+        b[16..24].copy_from_slice(&MAGIC.to_le_bytes());
+        b[24..32].copy_from_slice(&108u64.to_le_bytes());
+        b[32..36].copy_from_slice(&version.to_le_bytes());
+        b[36..40].copy_from_slice(&1u32.to_le_bytes());
+        let c = crate::csum::crc32c_nonzero(&b[16..]);
+        b[..4].copy_from_slice(&c.to_le_bytes());
+        b
+    }
+
+    /// The verdicts of the newest reference on these words in a journal
+    /// entry (#921; docs/clean-room.md, "The version of a journal entry").
+    #[test]
+    fn a_journal_entry_of_an_incompatible_version_is_refused() {
+        let mut wrong = Vec::new();
+        for (version, refused) in [
+            (0, true),
+            (9, true),
+            (13, true),
+            (14, false),
+            (0x3ff, false),
+            (0x400, false),
+            (0x427, false),
+            (0x428, false),
+            (0x429, false),
+            (0x7ff, false),
+            (0x800, true),
+            (0x827, true),
+            (0xffff, true),
+            // The low half alone would be 1.0 and 1.39.
+            (0x1_0400, true),
+            (0x8000_0427, true),
+            (0xffff_0427, true),
+        ] {
+            let got = parse_jset(&entry(version), MAGIC);
+            let right = match &got {
+                Ok(Some(j)) => !refused && j.version == version,
+                Ok(None) => false,
+                Err(e) => refused && e.to_string().contains("unknown journal entry version"),
+            };
+            if !right {
+                wrong.push(format!("{version:#x}, refused {refused}: {got:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The reference refuses the version of an entry whose checksum does not
+    /// hold too, and says nothing of a known version in one.
+    #[test]
+    fn the_version_is_judged_before_the_checksum() {
+        let mut b = entry(0x427);
+        b[0] ^= 1;
+        assert!(parse_jset(&b, MAGIC).unwrap().is_none());
+        let mut b = entry(0x800);
+        b[0] ^= 1;
+        let e = parse_jset(&b, MAGIC).unwrap_err().to_string();
+        assert!(e.contains("unknown journal entry version 2.0"), "{e}");
     }
 }
 

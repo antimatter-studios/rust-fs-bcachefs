@@ -1,4 +1,6 @@
-//! Black-box verdicts retained in data/journal-length-262-reference.txt.
+//! Black-box verdicts on the length retained in
+//! data/journal-length-262-reference.txt. Those on the version are the newest
+//! reference's, which refuses what 1.39.7 accepted (#921, docs/clean-room.md).
 use crate::common;
 use crate::common::journal_length;
 
@@ -14,7 +16,22 @@ fn oversized_stale_journal_entries_are_reported() {
         common::copy_sparse(common::fixture("aged-unclean.img"), &img);
         journal_length::plant(&img, oversized, unknown_version);
         let r = check(&FileDevice::open(&img).unwrap()).unwrap();
-        assert_eq!(r.clean(), !oversized, "{:?}", r.problems);
+        assert_eq!(
+            r.clean(),
+            !(oversized || unknown_version),
+            "oversized {oversized}, unknown version {unknown_version}: {:?}",
+            r.problems
+        );
+        if unknown_version && !oversized {
+            assert!(
+                r.problems
+                    .iter()
+                    .any(|p| p.kind == "journal"
+                        && p.detail.contains("unknown journal entry version")),
+                "{:?}",
+                r.problems
+            );
+        }
         if oversized {
             assert!(
                 r.problems.iter().any(|p| p.kind == "journal"
