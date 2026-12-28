@@ -549,10 +549,26 @@ impl<D: BlockRead> Filesystem<D> {
     }
 
     /// [`Filesystem::resolve`] for a path whose names need not be UTF-8.
+    ///
+    /// `.` and `..` are lexical path components, never directory entries
+    /// looked up in the image: `.` keeps the current node, `..` returns to
+    /// the parent of the last ordinary component, and `..` at the root
+    /// stays at the root (POSIX lexical resolution). Empty components from
+    /// repeated or trailing slashes are ignored.
     pub fn resolve_bytes(&self, path: &[u8]) -> Result<Node> {
         let missing = || Error::NotFound(String::from_utf8_lossy(path).into_owned());
-        let mut n = self.root();
+        let mut parts: Vec<&[u8]> = Vec::new();
         for part in path.split(|b| *b == b'/').filter(|p| !p.is_empty()) {
+            match part {
+                b"." => {}
+                b".." => {
+                    parts.pop();
+                }
+                _ => parts.push(part),
+            }
+        }
+        let mut n = self.root();
+        for part in parts {
             let dir = self.inode_at(n)?;
             if !dir.is_dir() {
                 return Err(missing());

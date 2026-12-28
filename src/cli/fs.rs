@@ -1033,12 +1033,24 @@ fn open(dev: Device, passphrase_stdin: bool) -> Result<Filesystem<Device>, CliEr
     if passphrase.last() == Some(&b'\n') {
         passphrase.pop();
     }
-    if passphrase.len() as u64 > MAX_PASSPHRASE_BYTES {
-        return Err(CliError::usage(
+    let result = if passphrase.len() as u64 > MAX_PASSPHRASE_BYTES {
+        Err(CliError::usage(
             "the passphrase from stdin exceeds 4096 bytes",
-        ));
+        ))
+    } else {
+        Filesystem::open_with_passphrase(dev, &passphrase).map_err(opening)
+    };
+    zeroize(&mut passphrase);
+    result
+}
+
+/// Wipe a passphrase buffer after it has been used.
+fn zeroize(bytes: &mut [u8]) {
+    for b in bytes {
+        // SAFETY: `b` is a valid, aligned `*mut u8` for the loop's borrow.
+        unsafe { std::ptr::write_volatile(b, 0) };
     }
-    Filesystem::open_with_passphrase(dev, &passphrase).map_err(opening)
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
 fn opening(e: fs_bcachefs::Error) -> CliError {

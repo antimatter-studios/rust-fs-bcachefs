@@ -209,9 +209,39 @@ pub const NONCE_POLY: u32 = 0x8000_0000;
 /// 96-bit nonce; S1 calls all 128 bits the nonce.
 pub type Nonce = [u32; 4];
 
-/// The filesystem's master key. Its `Debug` never prints it.
+/// The filesystem's master key. Its `Debug` never prints it, and its bytes
+/// are wiped on drop.
 #[derive(Clone)]
 pub struct MasterKey([u8; 32]);
+
+impl Drop for MasterKey {
+    fn drop(&mut self) {
+        zeroize(&mut self.0);
+    }
+}
+
+/// Overwrite key material with volatile zero stores, then fence so the
+/// compiler cannot elide or sink the wipe.
+fn zeroize(bytes: &mut [u8]) {
+    for b in bytes {
+        // SAFETY: `b` is a valid, aligned `*mut u8` for the loop's borrow.
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Constant-time equality for MAC tags: every byte is accumulated before
+/// the single comparison, so a mismatch's position does not change timing.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b) {
+        diff |= x ^ y;
+    }
+    std::hint::black_box(diff) == 0
+}
 
 impl std::fmt::Debug for MasterKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -420,7 +450,7 @@ pub fn decrypt_extent(
     let mut stored = [0u8; WIDE_EXTENT_MAC_BYTES];
     stored[..8].copy_from_slice(&crc.csum_lo.to_le_bytes());
     stored[8..].copy_from_slice(&crc.csum_hi.to_le_bytes());
-    if !hi_fits || mac[..len] != stored[..len] {
+    if !hi_fits || !constant_time_eq(&mac[..len], &stored[..len]) {
         return Err(Error::BadChecksum {
             what: "extent data MAC",
             stored: crc.csum_lo,
@@ -826,6 +856,39 @@ mod tests {
                 HELLO_VERSION,
             );
             assert!(m.contains(&format!("checksum type {t}")), "{m}");
+        }
+    }
+
+    #[test]
+    fn dropping_a_master_key_zeroizes_its_bytes() {
+        let mut key = MasterKey([0xa5; 32]);
+        let bytes = std::hint::black_box(&mut key as *mut MasterKey as *mut u8);
+        unsafe { std::ptr::drop_in_place(bytes as *mut MasterKey) };
+        let after = unsafe { std::slice::from_raw_parts(bytes, 32) };
+        assert!(
+            after.iter().all(|&b| b == 0),
+            "MasterKey bytes survived drop: {after:?}"
+        );
+    }
+
+    #[test]
+    fn a_mac_mismatch_in_any_of_the_stored_bytes_is_refused() {
+        let key = encrypted_img_key();
+        let crc = hello_crc();
+        for bit in 0..80 {
+            let mut bad = crc;
+            if bit < 64 {
+                bad.csum_lo ^= 1 << bit;
+            } else {
+                bad.csum_hi ^= 1 << (bit - 64);
+            }
+            let mut data = *HELLO_SECTOR;
+            let before = data;
+            match decrypt_extent(&key, &bad, 0, HELLO_VERSION, &mut data) {
+                Err(Error::BadChecksum { what, .. }) => assert_eq!(what, "extent data MAC"),
+                other => panic!("bit {bit}: {other:?}"),
+            }
+            assert_eq!(data, before);
         }
     }
 }

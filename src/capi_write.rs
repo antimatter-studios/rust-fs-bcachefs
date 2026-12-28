@@ -28,7 +28,7 @@ use std::sync::Arc;
 use fs_core::ffi::FsCoreDevice;
 use fs_core::{BlockDevice, FileDevice};
 
-use crate::capi::{fail_device, fail_with, guard};
+use crate::capi::{close, fail_device, fail_with, guard};
 use crate::write::Writer;
 use crate::{Error, Filesystem};
 
@@ -189,9 +189,7 @@ pub unsafe extern "C" fn fs_bcachefs_mount_rw_with_fs_core_device(
 /// `fs` must be NULL or a live handle, not used again afterwards.
 #[no_mangle]
 pub unsafe extern "C" fn fs_bcachefs_rw_close(fs: *mut fs_bcachefs_rw) {
-    if !fs.is_null() {
-        drop(unsafe { Box::from_raw(fs) });
-    }
+    unsafe { close(fs) };
 }
 
 /// Create the file `path` holding `len` bytes of `data`, with permissions
