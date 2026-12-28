@@ -1,4 +1,4 @@
-//! Crafted freespace and superblock-layout geometry (#...): a writer must
+//! Crafted freespace and superblock-layout geometry (#985): a writer must
 //! refuse a free run or layout offset that cannot fit the device before it
 //! writes anything, rather than extending the image, wrapping a sector or
 //! overwriting metadata.
