@@ -91,13 +91,130 @@ pub(super) struct Planned {
 /// btree one transaction touches splitting at once.
 pub(super) const NODE_RESERVE: u64 = 32;
 
+/// One freespace run, checked against the member's buckets and the device.
+pub(super) struct FreeRun {
+    pub key: Bkey,
+    pub start: u64,
+    pub end: u64,
+}
+
 impl<D: BlockDevice> Writer<D> {
+    fn member(&self) -> Result<crate::superblock::Member> {
+        self.sb
+            .members()?
+            .into_iter()
+            .nth(self.sb.dev_idx as usize)
+            .ok_or_else(|| Error::Corrupt("no member entry for this device".into()))
+    }
+
     pub(super) fn bucket_sectors(&self) -> Result<u64> {
-        let members = self.sb.members()?;
-        let m = members
-            .first()
-            .ok_or_else(|| Error::Corrupt("no member device".into()))?;
-        Ok(u64::from(m.bucket_size))
+        Ok(u64::from(self.member()?.bucket_size))
+    }
+
+    /// The freespace btree's runs, checked before any bucket is taken from
+    /// them: each must be a `set` key at `dev:end` whose length stays inside
+    /// the member's `first_bucket..nbuckets` and the device, and must not
+    /// overlap the superblock copies' reserved sectors. A crafted key with
+    /// an out-of-range or huge position is refused before it can make the
+    /// writer wrap, extend the device, or allocate metadata.
+    pub(super) fn validated_freespace(&self) -> Result<Vec<FreeRun>> {
+        let m = self.member()?;
+        let bucket = u64::from(m.bucket_size);
+        if bucket == 0 {
+            return Err(Error::Corrupt("bucket size 0".into()));
+        }
+        let first = u64::from(m.first_bucket);
+        let nbuckets = m.nbuckets;
+        if nbuckets < first {
+            return Err(Error::Corrupt(format!(
+                "member has {nbuckets} buckets and first usable bucket {first}"
+            )));
+        }
+        let bucket_bytes = bucket
+            .checked_mul(512)
+            .ok_or_else(|| Error::Corrupt("bucket size overflows".into()))?;
+        let device_bytes = self.dev.size_bytes();
+        let member_end = nbuckets
+            .checked_mul(bucket_bytes)
+            .ok_or_else(|| Error::Corrupt("member bucket geometry overflows".into()))?;
+        if member_end > device_bytes {
+            return Err(Error::Corrupt(format!(
+                "member's {nbuckets} buckets of {bucket} sectors do not fit the \
+                 {device_bytes}-byte device"
+            )));
+        }
+        let span = 1u64
+            .checked_shl(u32::from(self.sb.layout.sb_max_size_bits))
+            .filter(|_| self.sb.layout.sb_max_size_bits <= 19)
+            .ok_or_else(|| {
+                Error::Corrupt(format!(
+                    "superblock layout size bits {}",
+                    self.sb.layout.sb_max_size_bits
+                ))
+            })?;
+        let mut sb_spans: Vec<(u64, u64)> = Vec::with_capacity(self.sb.layout.sb_offsets.len() + 1);
+        for &sector in &self.sb.layout.sb_offsets {
+            let end = sector.checked_add(span).ok_or_else(|| {
+                Error::Corrupt(format!("superblock copy at sector {sector} overflows"))
+            })?;
+            sb_spans.push((sector, end));
+        }
+        sb_spans.push((0, crate::superblock::SB_OFFSET / 512));
+        let mut out = Vec::new();
+        for k in self.keys(aids::FREESPACE)? {
+            if k.key_type != aids::SET || k.pos.inode != 0 {
+                continue;
+            }
+            let end = k.pos.offset;
+            let size = u64::from(k.size);
+            let start = end.checked_sub(size).ok_or_else(|| {
+                Error::Corrupt(format!(
+                    "freespace run {} of {} buckets starts before bucket 0",
+                    k.pos, k.size
+                ))
+            })?;
+            if end > nbuckets {
+                return Err(Error::Corrupt(format!(
+                    "freespace run {} of {} buckets ends past the member's {nbuckets} buckets",
+                    k.pos, k.size
+                )));
+            }
+            if start < first {
+                return Err(Error::Corrupt(format!(
+                    "freespace run {} of {} buckets starts at bucket {start}, before the \
+                     first usable bucket {first}",
+                    k.pos, k.size
+                )));
+            }
+            let end_bytes = end.checked_mul(bucket_bytes).ok_or_else(|| {
+                Error::Corrupt(format!("freespace run {} overflows the device", k.pos))
+            })?;
+            if end_bytes > device_bytes {
+                return Err(Error::Corrupt(format!(
+                    "freespace run {} of {} buckets ends at byte {end_bytes}, past the \
+                     {device_bytes}-byte device",
+                    k.pos, k.size
+                )));
+            }
+            let run_start = start.checked_mul(bucket).ok_or_else(|| {
+                Error::Corrupt(format!("freespace run {} overflows the device", k.pos))
+            })?;
+            let run_end = end.checked_mul(bucket).ok_or_else(|| {
+                Error::Corrupt(format!("freespace run {} overflows the device", k.pos))
+            })?;
+            if let Some(&(s, e)) = sb_spans
+                .iter()
+                .find(|&&(s, e)| run_start < e && s < run_end)
+            {
+                return Err(Error::Corrupt(format!(
+                    "freespace run {} of {} buckets covers buckets {start}..{end}, \
+                     overlapping superblock metadata at sectors {s}..{e}",
+                    k.pos, k.size
+                )));
+            }
+            out.push(FreeRun { key: k, start, end });
+        }
+        Ok(out)
     }
 
     /// Take `n` whole free buckets, lowest first, from the freespace btree's
@@ -106,16 +223,15 @@ impl<D: BlockDevice> Writer<D> {
     /// keys that shrink the runs. A shortfall is refused before anything is
     /// recorded in `t`.
     pub(super) fn take_buckets(&mut self, n: u64, keep: u64, t: &mut Txn) -> Result<Vec<u64>> {
-        let runs: Vec<Bkey> = self
-            .keys(aids::FREESPACE)?
-            .into_iter()
-            .filter(|k| k.key_type == aids::SET && k.pos.inode == 0)
-            .collect();
+        let runs = self.validated_freespace()?;
         let mut free = 0u64;
         for run in &runs {
-            let end = run.pos.offset;
-            let start = end.saturating_sub(u64::from(run.size));
-            free += (start..end).filter(|b| !self.reserved.contains(b)).count() as u64;
+            let count = (run.start..run.end)
+                .filter(|b| !self.reserved.contains(b))
+                .count() as u64;
+            free = free
+                .checked_add(count)
+                .ok_or_else(|| Error::Corrupt("free bucket count overflows".into()))?;
         }
         if free < n.saturating_add(keep) {
             return Err(Error::Unsupported(if keep == 0 {
@@ -129,8 +245,21 @@ impl<D: BlockDevice> Writer<D> {
         }
         // Buckets with an alloc key of any data type but free (byte 6 of
         // the second word, 0) are not free, whatever freespace says.
-        let used: std::collections::BTreeSet<u64> = self
-            .keys(aids::ALLOC)?
+        let m = self.member()?;
+        let (first, nbuckets) = (u64::from(m.first_bucket), m.nbuckets);
+        let alloc_keys = self.keys(aids::ALLOC)?;
+        for k in &alloc_keys {
+            if k.pos.inode == 0 && k.key_type == aids::ALLOC_V4 {
+                let b = k.pos.offset;
+                if b < first || b >= nbuckets {
+                    return Err(Error::Corrupt(format!(
+                        "alloc key for bucket {b} is outside the member's buckets \
+                         {first}..{nbuckets}"
+                    )));
+                }
+            }
+        }
+        let used: std::collections::BTreeSet<u64> = alloc_keys
             .iter()
             .filter(|k| k.pos.inode == 0 && k.value.len() >= 16 && k.value[14] != 0)
             .map(|k| k.pos.offset)
@@ -140,10 +269,7 @@ impl<D: BlockDevice> Writer<D> {
             if out.len() as u64 == n {
                 break;
             }
-            let end = run.pos.offset;
-            let start = end
-                .checked_sub(u64::from(run.size))
-                .ok_or_else(|| Error::Corrupt("a freespace run before bucket 0".into()))?;
+            let (end, start) = (run.end, run.start);
             let mut first_unused = start;
             // Buckets this writer took earlier: the run on disk may not show
             // them taken yet.
@@ -166,13 +292,13 @@ impl<D: BlockDevice> Writer<D> {
             // The run now starts later: the same end, fewer buckets; or it
             // is gone.
             if first_unused == end {
-                t.delete_uncounted(aids::FREESPACE, run.pos);
+                t.delete_uncounted(aids::FREESPACE, run.key.pos);
             } else if first_unused > start {
                 t.put_uncounted(
                     aids::FREESPACE,
                     Bkey {
                         size: (end - first_unused) as u32,
-                        ..run.clone()
+                        ..run.key.clone()
                     },
                 );
             }
@@ -367,16 +493,29 @@ impl<D: BlockDevice> Writer<D> {
         let mut plan = Vec::new();
         for (p, &(i, off)) in pieces.iter().zip(&layout) {
             let b = buckets[i];
+            let dev_sector = b
+                .checked_mul(bucket)
+                .and_then(|s| s.checked_add(off))
+                .ok_or_else(|| Error::Corrupt("extent data sector overflows".into()))?;
+            if off
+                .checked_add(p.stored_sectors)
+                .is_none_or(|end| end > bucket)
+            {
+                return Err(Error::Corrupt(
+                    "extent data piece runs past its bucket".into(),
+                ));
+            }
             plan.push(Planned {
                 sectors: p.stored_sectors,
-                dev_sector: b * bucket + off,
+                dev_sector,
                 bucket: b,
                 gen: self.bucket_gen(b)?,
             });
         }
 
         for (p, piece) in plan.iter().zip(&pieces) {
-            self.dev.write_at(p.dev_sector * 512, &piece.stored)?;
+            let at = self.device_offset(p.dev_sector, piece.stored.len(), "extent data")?;
+            self.dev.write_at(at, &piece.stored)?;
             let csum = crate::csum::compute(csum_type, &piece.stored)?;
             let ptr: u64 = 1 | p.dev_sector << 4 | u64::from(p.gen) << 56;
             let (c_size, u_size) = (piece.stored_sectors, piece.sectors);

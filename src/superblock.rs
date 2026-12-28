@@ -194,6 +194,64 @@ impl Layout {
             sb_offsets,
         })
     }
+
+    /// Whether a writer may use this layout for a `copy_bytes`-byte
+    /// superblock on a `device_bytes`-byte device, returning the span each
+    /// copy reserves in sectors. The rules are the checker's
+    /// (`src/check/superblock_rules.rs`), plus every copy fitting the
+    /// device: a layout with no copies, size bits above 19, a copy smaller
+    /// than the superblock, overlapping copies, or an offset whose span
+    /// overflows or passes the device is corrupt.
+    #[cfg(feature = "write")]
+    pub(crate) fn validate_for_write(&self, copy_bytes: u64, device_bytes: u64) -> Result<u64> {
+        if self.layout_type != 0 {
+            return Err(Error::Corrupt(format!(
+                "superblock layout type {}",
+                self.layout_type
+            )));
+        }
+        if self.sb_offsets.is_empty() {
+            return Err(Error::Corrupt("superblock layout names no copies".into()));
+        }
+        if self.sb_max_size_bits > 19 {
+            return Err(Error::Corrupt(format!(
+                "superblock layout size bits {} (max 19)",
+                self.sb_max_size_bits
+            )));
+        }
+        let sectors = 1u64
+            .checked_shl(u32::from(self.sb_max_size_bits))
+            .ok_or_else(|| Error::Corrupt("superblock layout size overflows".into()))?;
+        let max_bytes = sectors
+            .checked_mul(512)
+            .ok_or_else(|| Error::Corrupt("superblock layout size overflows".into()))?;
+        if copy_bytes > max_bytes {
+            return Err(Error::Corrupt(format!(
+                "a {copy_bytes}-byte superblock does not fit a layout of {sectors} sectors"
+            )));
+        }
+        let mut spans: Vec<(u64, u64)> = Vec::with_capacity(self.sb_offsets.len());
+        for &sector in &self.sb_offsets {
+            let end_sector = sector.checked_add(sectors).ok_or_else(|| {
+                Error::Corrupt(format!("superblock copy at sector {sector} overflows"))
+            })?;
+            let end = end_sector.checked_mul(512).ok_or_else(|| {
+                Error::Corrupt(format!("superblock copy at sector {sector} overflows"))
+            })?;
+            if end > device_bytes {
+                return Err(Error::Corrupt(format!(
+                    "superblock copy at sector {sector} ends at byte {end}, past the \
+                     {device_bytes}-byte device"
+                )));
+            }
+            spans.push((sector, end_sector));
+        }
+        spans.sort_unstable();
+        if spans.windows(2).any(|w| w[0].1 > w[1].0) {
+            return Err(Error::Corrupt("superblock layout copies overlap".into()));
+        }
+        Ok(sectors)
+    }
 }
 
 /// One variable-length field: its type and its body (after the 8-byte

@@ -134,12 +134,62 @@ impl<D: BlockDevice> Writer<D> {
                 sb.time_precision
             )));
         }
+        // Validate the one member's geometry and the superblock layout
+        // before the writer can accept any write: a free bucket or a
+        // superblock copy that does not fit the device must be refused
+        // rather than wrapped, extended or written over metadata.
+        let members = sb.members()?;
+        let member = members
+            .get(sb.dev_idx as usize)
+            .ok_or_else(|| Error::Corrupt("no member entry for this device".into()))?;
+        let bucket_sectors = u64::from(member.bucket_size);
+        if bucket_sectors == 0 {
+            return Err(Error::Corrupt("bucket size 0".into()));
+        }
+        if member.nbuckets < u64::from(member.first_bucket) {
+            return Err(Error::Corrupt(format!(
+                "member has {} buckets and first usable bucket {}",
+                member.nbuckets, member.first_bucket
+            )));
+        }
+        if sb.block_size == 0 || sb.btree_node_size() == 0 {
+            return Err(Error::Corrupt(format!(
+                "block size {} or btree node size {} is zero",
+                sb.block_size,
+                sb.btree_node_size()
+            )));
+        }
+        let bucket_bytes = bucket_sectors
+            .checked_mul(512)
+            .ok_or_else(|| Error::Corrupt("bucket size overflows".into()))?;
+        let filesystem_bytes = member
+            .nbuckets
+            .checked_mul(bucket_bytes)
+            .ok_or_else(|| Error::Corrupt("member bucket geometry overflows".into()))?;
+        let device_bytes = dev.size_bytes();
+        if filesystem_bytes > device_bytes {
+            return Err(Error::Corrupt(format!(
+                "member's {} buckets of {bucket_sectors} sectors need {filesystem_bytes} bytes, \
+                 past the {device_bytes}-byte device",
+                member.nbuckets
+            )));
+        }
         let len = SB_HEADER_BYTES + sb.u64s as usize * 8;
+        sb.layout.validate_for_write(len as u64, device_bytes)?;
         let mut sb_raw = vec![0u8; len];
         let at = sb
             .offset
             .checked_mul(512)
             .ok_or_else(|| Error::Corrupt(format!("superblock sector {} overflows", sb.offset)))?;
+        let end = at
+            .checked_add(len as u64)
+            .ok_or_else(|| Error::Corrupt(format!("superblock sector {} overflows", sb.offset)))?;
+        if end > device_bytes {
+            return Err(Error::Corrupt(format!(
+                "superblock at sector {} spans {at}..{end}, past the {device_bytes}-byte device",
+                sb.offset
+            )));
+        }
         dev.read_at(at, &mut sb_raw)?;
         let clean = sb
             .field(FIELD_CLEAN)
@@ -202,6 +252,31 @@ impl<D: BlockDevice> Writer<D> {
     /// The device this writer writes to.
     pub fn device(&self) -> &D {
         &self.dev
+    }
+
+    /// The byte offset of `sector`, checked against arithmetic overflow and
+    /// the device's end for a `len`-byte object at it. Every sector-to-byte
+    /// conversion on the write path goes through here.
+    pub(super) fn device_offset(&self, sector: u64, len: usize, what: &str) -> Result<u64> {
+        let at = sector
+            .checked_mul(512)
+            .ok_or_else(|| Error::Corrupt(format!("{what} sector {sector} overflows")))?;
+        self.check_range(at, len, what)?;
+        Ok(at)
+    }
+
+    /// Check that a `len`-byte object at byte `at` lies inside the device.
+    pub(super) fn check_range(&self, at: u64, len: usize, what: &str) -> Result<()> {
+        let end = at
+            .checked_add(len as u64)
+            .ok_or_else(|| Error::Corrupt(format!("{what} at byte {at} overflows")))?;
+        let size = self.dev.size_bytes();
+        if end > size {
+            return Err(Error::Corrupt(format!(
+                "{what} at byte {at} spans {at}..{end}, past the {size}-byte device"
+            )));
+        }
+        Ok(())
     }
 
     /// Insert `keys` into btree `id`: each replaces the key at its position
@@ -337,7 +412,7 @@ impl<D: BlockDevice> Writer<D> {
         let node_bytes = self.sb.btree_node_size() as usize * 512;
         let written = ptr.sectors_written as usize * 512;
         let mut node = vec![0u8; written];
-        let at = ptr.ptrs[0].offset * 512;
+        let at = self.device_offset(ptr.ptrs[0].offset, node.len(), "btree node")?;
         self.dev.read_at(at, &mut node)?;
         // The node must parse as it stands before anything is added to it.
         Node::parse(
@@ -374,7 +449,11 @@ impl<D: BlockDevice> Writer<D> {
             return Ok(None);
         }
         rec.resize(padded, 0);
-        self.dev.write_at(at + start as u64, &rec)?;
+        let write_at = at
+            .checked_add(start as u64)
+            .ok_or_else(|| Error::Corrupt("node write offset overflows".into()))?;
+        self.check_range(write_at, rec.len(), "bset write")?;
+        self.dev.write_at(write_at, &rec)?;
         u16::try_from((start + padded) / 512)
             .map(Some)
             .map_err(|_| Error::Corrupt("sectors_written overflows".into()))
@@ -454,6 +533,9 @@ impl<D: BlockDevice> Writer<D> {
         if self.reclaiming.is_some() {
             return Ok(());
         }
+        self.sb
+            .layout
+            .validate_for_write(self.sb_raw.len() as u64, self.dev.size_bytes())?;
         let csum = crate::csum::compute(self.sb.csum_type(), &self.sb_raw[16..])?;
         self.sb_raw[0..16].fill(0);
         self.sb_raw[0..8].copy_from_slice(&csum.to_le_bytes());
@@ -465,7 +547,8 @@ impl<D: BlockDevice> Writer<D> {
             let csum = crate::csum::compute(self.sb.csum_type(), &copy[16..])?;
             copy[0..16].fill(0);
             copy[0..8].copy_from_slice(&csum.to_le_bytes());
-            self.dev.write_at(sector * 512, &copy)?;
+            let at = self.device_offset(sector, copy.len(), "superblock copy")?;
+            self.dev.write_at(at, &copy)?;
         }
         self.dev.flush()?;
         Ok(())

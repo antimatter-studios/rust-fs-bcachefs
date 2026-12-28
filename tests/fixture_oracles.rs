@@ -140,6 +140,8 @@ mod oracle_unwritten;
 mod oracle_volume;
 #[path = "oracle_write_cursor.rs"]
 mod oracle_write_cursor;
+#[path = "oracle_write_geometry.rs"]
+mod oracle_write_geometry;
 #[path = "oracle_write_large_offset.rs"]
 mod oracle_write_large_offset;
 #[path = "oracle_write_local.rs"]

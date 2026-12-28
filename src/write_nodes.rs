@@ -81,7 +81,9 @@ impl<D: BlockDevice> Writer<D> {
         let (_, ext_root) = self.root(super::ids::EXTENTS)?;
         let ext_ptr = NodePtr::from_key(&ext_root)?;
         let mut tmpl = vec![0u8; 160];
-        self.dev.read_at(ext_ptr.ptrs[0].offset * 512, &mut tmpl)?;
+        let tmpl_at =
+            self.device_offset(ext_ptr.ptrs[0].offset, tmpl.len(), "btree node template")?;
+        self.dev.read_at(tmpl_at, &mut tmpl)?;
         let tmpl_flags = le64(&tmpl, 24);
         let csum_type = (crate::util::le32(&tmpl, 136 + 16) & 0xf) as u8;
         let version = crate::util::le16(&tmpl, 136 + 20);
@@ -123,8 +125,11 @@ impl<D: BlockDevice> Writer<D> {
             return Err(Error::Corrupt("the keys do not fit a node".into()));
         }
         node.resize(len, 0);
-        let dev_sector = bucket * bucket_sectors;
-        self.dev.write_at(dev_sector * 512, &node)?;
+        let dev_sector = bucket
+            .checked_mul(bucket_sectors)
+            .ok_or_else(|| Error::Corrupt("btree node sector overflows".into()))?;
+        let at = self.device_offset(dev_sector, node.len(), "btree node")?;
+        self.dev.write_at(at, &node)?;
 
         let mut v = Vec::with_capacity(48);
         v.extend_from_slice(&0u64.to_le_bytes());
@@ -267,6 +272,10 @@ impl<D: BlockDevice> Writer<D> {
         bp.extend_from_slice(&ptr_pos.snapshot.to_le_bytes());
         bp.extend_from_slice(&ptr_pos.offset.to_le_bytes());
         bp.extend_from_slice(&ptr_pos.inode.to_le_bytes());
+        let region = bucket
+            .checked_mul(bucket_sectors)
+            .and_then(|s| s.checked_mul(1u64 << 16))
+            .ok_or_else(|| Error::Corrupt("btree backpointer offset overflows".into()))?;
         t.put_uncounted(
             alloc::aids::BACKPOINTERS,
             Bkey {
@@ -276,7 +285,7 @@ impl<D: BlockDevice> Writer<D> {
                 version_lo: 0,
                 pos: Bpos {
                     inode: 0,
-                    offset: (bucket * bucket_sectors) << 16,
+                    offset: region,
                     snapshot: 0,
                 },
                 value: bp,
