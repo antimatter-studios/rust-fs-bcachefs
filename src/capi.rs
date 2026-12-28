@@ -830,3 +830,30 @@ pub unsafe extern "C" fn fs_bcachefs_getxattr(
         }
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct PanicOnDrop;
+
+    impl Drop for PanicOnDrop {
+        fn drop(&mut self) {
+            panic!("drop panic from a released handle");
+        }
+    }
+
+    #[test]
+    fn releasing_a_handle_whose_drop_panics_is_caught_and_sets_the_last_error() {
+        let handle = Box::into_raw(Box::new(PanicOnDrop));
+        close(handle);
+        assert_eq!(fs_bcachefs_last_errno(), libc::EIO);
+        let message = unsafe { CStr::from_ptr(fs_bcachefs_last_error()) }
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            message.contains("drop panic from a released handle"),
+            "last error was {message:?}"
+        );
+    }
+}

@@ -104,6 +104,8 @@ mod oracle_node_flags;
 mod oracle_node_header;
 #[path = "oracle_node_written.rs"]
 mod oracle_node_written;
+#[path = "oracle_path_components.rs"]
+mod oracle_path_components;
 #[path = "oracle_pointers.rs"]
 mod oracle_pointers;
 #[path = "oracle_primitive.rs"]

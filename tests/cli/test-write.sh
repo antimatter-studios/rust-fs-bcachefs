@@ -75,6 +75,30 @@ for mode in in-place journal in-place-offset journal-offset; do
 done
 offset=0
 
+# Every write verb refuses dot components in its path operands (#986), not
+# just write/put. Refusable before opening the image, exit 2.
+cp "$FIXTURES/write-study/base.img" "$SANDBOX/dots.img"
+dot_refused() {
+    local desc="$1"; shift
+    fs.bcachefs "$SANDBOX/dots.img" "$@" </dev/null >"$SANDBOX/out" 2>"$SANDBOX/err"
+    check "$desc exits 2" test $? -eq 2
+    check "$desc prints nothing on stdout" test ! -s "$SANDBOX/out"
+    check "$desc is a usage error" jq -e '.code == 2' "$SANDBOX/err" >/dev/null
+    cmp -s "$FIXTURES/write-study/base.img" "$SANDBOX/dots.img" || fail "$desc changed the image"
+}
+dot_refused "mkdir dot" mkdir /d/.
+dot_refused "mkdir dot-dot" mkdir /d/../new
+dot_refused "rm dot" rm /d/.
+dot_refused "rm dot-dot" rm /d/../x
+dot_refused "rmdir dot" rmdir /d/.
+dot_refused "mv from dot-dot" mv /d/../x /d/y
+dot_refused "mv to dot" mv /d/x /d/.
+dot_refused "ln dot" ln /d/x /d/.
+dot_refused "chmod dot" chmod 600 /d/./x
+dot_refused "chown dot-dot" chown 1000:1000 /d/../x
+dot_refused "setfattr dot" setfattr user.k v /d/.
+dot_refused "rmfattr dot-dot" rmfattr user.k /d/../x
+
 # Refusals: a name that exists, a directory that is not empty. What the
 # volume's state refuses is exit 4, `refused`, in the CLI contract
 # (EXIT_REFUSED), with the JSON error and the image byte-identical.
