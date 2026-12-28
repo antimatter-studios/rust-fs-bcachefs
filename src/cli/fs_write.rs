@@ -167,8 +167,19 @@ fn state_failed(e: fs_bcachefs::Error) -> CliError {
     }
 }
 
+/// Reject `.` and `..` components in every CLI path operand: these verbs
+/// name an entry to create or modify, so a dot component is a usage error
+/// rather than a lexical lookup (the library resolves them lexically, #986).
+fn no_dot_components(p: &str) -> Result<(), CliError> {
+    if p.split('/').any(|s| s == "." || s == "..") {
+        return Err(CliError::usage(format!("{p:?} is not a valid file path")));
+    }
+    Ok(())
+}
+
 /// A path's parent directory, by inode, and its last component.
 fn split(target: &Target<'_>, p: &str) -> Result<(u64, Vec<u8>), CliError> {
+    no_dot_components(p)?;
     let trimmed = p.trim_end_matches('/');
     let (dir, name) = match trimmed.rfind('/') {
         Some(i) => (&trimmed[..i], &trimmed[i + 1..]),
@@ -185,6 +196,7 @@ fn split(target: &Target<'_>, p: &str) -> Result<(u64, Vec<u8>), CliError> {
 }
 
 fn lookup(target: &Target<'_>, p: &str) -> Result<u64, CliError> {
+    no_dot_components(p)?;
     let fs = Filesystem::open(target.open()?).map_err(failed)?;
     fs.lookup(p).map_err(failed)
 }
@@ -209,8 +221,9 @@ pub(super) fn write_path(
     p: &str,
     journal: bool,
 ) -> Result<(u64, Vec<u8>, Option<u64>), CliError> {
+    no_dot_components(p)?;
     let (parent, name) = p.rsplit_once('/').unwrap_or(("", p));
-    if name.is_empty() || name.len() > 255 || p.split('/').any(|s| s == "." || s == "..") {
+    if name.is_empty() || name.len() > 255 {
         return Err(CliError::usage(format!("{p:?} is not a valid file path")));
     }
     // These constructors only read. A read-only device lets the library
@@ -423,6 +436,7 @@ fn run_verb(target: &Target<'_>, verb: &str, m: &ArgMatches) -> Result<Outcome, 
                     .map_err(state_failed)?;
                 report.push(("ino", Json::UInt(ino)));
             } else {
+                no_dot_components(&t)?;
                 let ino = Filesystem::open(target.open()?)
                     .map_err(failed)?
                     .lookup(&t)

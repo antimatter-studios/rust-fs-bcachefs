@@ -67,6 +67,22 @@ pub(crate) fn guard<T>(default: T, f: impl FnOnce() -> T) -> T {
     })
 }
 
+/// Release a handle owned by the C ABI, catching any panic from its
+/// destructors so nothing unwinds across the call and the panic is recorded
+/// in the thread-local last-error state.
+///
+/// # Safety
+/// `ptr` must be NULL or a pointer from `Box::into_raw` not used again.
+pub(crate) unsafe fn close<T>(ptr: *mut T) {
+    if ptr.is_null() {
+        return;
+    }
+    guard((), || {
+        // SAFETY: the caller promises a live Box pointer released once.
+        unsafe { drop(Box::from_raw(ptr)) };
+    });
+}
+
 /// The errno of this thread's most recent failed call, read or write, as
 /// the platform numbers it: ENOENT, ENOTDIR, EINVAL, ENOTSUP, ENOSPC,
 /// ENOTEMPTY, EEXIST, ERANGE, ENOATTR (ENODATA on Linux) or EIO. Only
@@ -182,9 +198,7 @@ unsafe fn mount_path(path: *const c_char, passphrase: Option<&[u8]>) -> *mut fs_
 /// `fs` must be NULL or a live handle, not used again afterwards.
 #[no_mangle]
 pub unsafe extern "C" fn fs_bcachefs_umount(fs: *mut fs_bcachefs_fs) {
-    if !fs.is_null() {
-        drop(unsafe { Box::from_raw(fs) });
-    }
+    unsafe { close(fs) };
 }
 
 /// Stat an absolute path (a symlink is not followed). 0 or -1.
@@ -673,9 +687,7 @@ pub unsafe extern "C" fn fs_bcachefs_dir_next(
 /// `it` NULL or a live iterator, not used again afterwards.
 #[no_mangle]
 pub unsafe extern "C" fn fs_bcachefs_dir_close(it: *mut fs_bcachefs_dir_iter) {
-    if !it.is_null() {
-        drop(unsafe { Box::from_raw(it) });
-    }
+    unsafe { close(it) };
 }
 
 /// Copy up to `len` bytes of `src` into `buf`; `len` 0 asks for the size.
@@ -846,7 +858,7 @@ mod tests {
     #[test]
     fn releasing_a_handle_whose_drop_panics_is_caught_and_sets_the_last_error() {
         let handle = Box::into_raw(Box::new(PanicOnDrop));
-        close(handle);
+        unsafe { close(handle) };
         assert_eq!(fs_bcachefs_last_errno(), libc::EIO);
         let message = unsafe { CStr::from_ptr(fs_bcachefs_last_error()) }
             .to_string_lossy()
