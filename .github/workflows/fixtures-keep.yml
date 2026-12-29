@@ -16,6 +16,9 @@ permissions:
 
 env:
   CI_APT_WRAPPER: sudo
+  # Where a fetched build's verified copy is kept for when the release host is
+  # down (#914). This workflow saves it on main, where every branch can read it.
+  KEPT_ASSETS: tmp/kept-assets
 
 jobs:
   keep-gate:
@@ -58,3 +61,64 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/kept-fixtures.sh promote "$GITHUB_SHA"
+
+  # A queue group reads main's caches and no other branch's, so the copy is
+  # saved here as soon as the build is kept, not on the next night.
+  keep-copy-gate:
+    needs: keep
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick linux-x64
+
+  keep-copy:
+    name: keep a copy for when the release host is down
+    needs: [keep, keep-copy-gate]
+    runs-on: ${{ needs.keep-copy-gate.outputs.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # CORE'S SCRIPTS, AT THE REF CHORES.YML PINS (read from there rather
+      # than restated). A sibling is a branch, never a tag and never a
+      # commit. The package guard below is core's one copy, run in place, so
+      # it needs this checkout on disk first.
+      - name: clone rust-fs-core sibling
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin() { sed -n "s/^  $1: *//p" chores.yml | tr -d '\r'; }
+          git clone --quiet --depth 1 --branch "$(pin FS_CORE_SCRIPTS_REF)" "$(pin FS_CORE_URL)" ../rust-fs-core
+      - name: gh for the gated runner
+        # A gated self-hosted runner has no GitHub CLI, and this job calls gh
+        # (directly, or through scripts/kept-fixtures.sh).
+        if: runner.environment == 'self-hosted'
+        run: command -v gh >/dev/null || bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" gh
+      - name: The kept build for this tree
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/kept-fixtures.sh select >> "$GITHUB_OUTPUT"
+      - name: Is a copy saved already?
+        id: copy
+        if: steps.source.outputs.kept == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.KEPT_ASSETS }}/fixtures.tar.gz
+          key: kept-asset-${{ steps.source.outputs.sha256 }}
+          lookup-only: true
+      - name: Fetch and verify the kept build
+        if: steps.source.outputs.kept == 'true' && steps.copy.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.source.outputs.tag }}
+          SHA256: ${{ steps.source.outputs.sha256 }}
+        run: bash scripts/kept-fixtures.sh fetch "$TAG" "$SHA256" "$RUNNER_TEMP/kept"
+      - name: Save the verified copy
+        if: steps.source.outputs.kept == 'true' && steps.copy.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.KEPT_ASSETS }}/fixtures.tar.gz
+          key: kept-asset-${{ steps.source.outputs.sha256 }}

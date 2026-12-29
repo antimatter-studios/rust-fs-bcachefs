@@ -29,6 +29,9 @@ env:
   CI_APT_WRAPPER: sudo
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # Where a fetched build's verified copy is kept for when the release host is
+  # down (#914). Only main saves one, so a pull request adds no 160 MB entry.
+  KEPT_ASSETS: tmp/kept-assets
 
 # Read-only unless a job asks for more. This repository's default token
 # is read-write, and a workflow that declares nothing inherits it, so every
@@ -122,6 +125,17 @@ jobs:
       # The whole_image target uses fixtures made by the reference tools
       # (#152). Prefer the newest landed CI artifact and use this tree's kept
       # release when no unexpired artifact is available.
+      - name: This tree's kept release, should the fetch fall back to it
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/kept-fixtures.sh select >> "$GITHUB_OUTPUT"
+      - name: The verified copy, for when the release host is down
+        if: steps.source.outputs.kept == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.KEPT_ASSETS }}/fixtures.tar.gz
+          key: kept-asset-${{ steps.source.outputs.sha256 }}
       - name: Fetch the fixtures from the newest landed tree
         env:
           GH_TOKEN: ${{ github.token }}
