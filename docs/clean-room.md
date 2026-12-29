@@ -4176,6 +4176,13 @@ partly filled user or btree bucket other than the bucket's fragmentation
 entry. Lru entries for buckets that are not partly filled, outside the
 fragmentation range, are not judged: no run has measured them.
 
+Nightly run 52306230769 (2026-12-28, reference 1.40.2+git20261228061604)
+added an lru key whose inode field was changed to 0 on `default` and `lz4`
+seed 1665272, beside the bucket's fragmentation entry, and the reference was
+clean. An entry at id 0 time 0 is the read lru entry the reference expects
+("expected id 0 time 0"), so it is not an entry under another id: the checker
+now leaves inode 0 unjudged there.
+
 ## A backpointer's reconcile_phys (#449)
 
 The reference prints a backpointer's `reconcile_phys` and refuses a value

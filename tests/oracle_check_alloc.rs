@@ -485,6 +485,43 @@ fn a_fragmentation_lru_entry_under_another_lru_id_is_reported() {
     );
 }
 
+/// An lru entry at id 0, time 0 is the reference's expected read lru entry
+/// (#451: every misplaced entry under another id printed "lru read, expected
+/// id 0 time 0"; the id-0 entry at the fragmentation time was refused for
+/// that reason). A real key whose inode field was changed to 0 on `default`
+/// seed 1665272 and `lz4` seed 1665272 kept the reference clean while this
+/// checker named `incorrect_lru_entry` (nightly run 52306230769).
+#[test]
+fn an_lru_entry_at_id_zero_time_zero_is_clean() {
+    let (img, bucket, at) = half_bucket_file("lru-zero-entry");
+    let zero = Bkey {
+        key_type: SET,
+        size: 0,
+        version_hi: 0,
+        version_lo: 0,
+        pos: Bpos {
+            inode: 0,
+            offset: bucket,
+            snapshot: 0,
+        },
+        value: Vec::new(),
+    };
+    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    w.insert(LRU, vec![zero]).unwrap();
+    drop(w);
+
+    let report = check::check(&FileDevice::open(&img).unwrap()).unwrap();
+    assert!(
+        !report
+            .problems
+            .iter()
+            .any(|p| p.kind == "incorrect_lru_entry" && p.detail.contains(&format!(":{bucket}"))),
+        "an lru entry at 0:0 for partly filled bucket {bucket} beside its fragmentation entry \
+         {at} was reported incorrect: {:?}",
+        report.problems
+    );
+}
+
 #[test]
 fn a_piece_of_a_checksummed_region_whose_backpointer_is_gone_is_reported() {
     // On the aged image the reference overwrote the middle of
