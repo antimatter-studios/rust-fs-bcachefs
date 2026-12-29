@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/key-fields-focused.yml
       - scripts/guest-key-fields-focused.sh
+      - scripts/kept-fixtures.sh
       - tests/scripts/key-fields-focused-uses-kept-assets.sh
   workflow_dispatch:
 
@@ -27,6 +28,12 @@ env:
   FLTH_RESOURCE_PROFILE: low
   KEPT_TAG: differential-fixtures-1
   KEPT_TARBALL: 6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7
+  KEPT_READ_PROOF: 33232537b5b1862123aca61ce9a75d34c4fdaa588d1f9a969338932cef5a43b6
+  # Where a fetched asset's verified copy is kept for when the release host is
+  # down (#908). actions/cache carries it; keep-release-assets in
+  # differential.yml saves it on main, where every branch can read it, so the
+  # paths and keys are the same in both workflows.
+  KEPT_ASSETS: tmp/kept-assets
 
 jobs:
   key-fields-focused-gate:
@@ -62,6 +69,16 @@ jobs:
           if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
             bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
           fi
+      - name: Keep the verified fixtures for when their host is down
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.KEPT_ASSETS }}/fixtures.tar.gz
+          key: kept-asset-${{ env.KEPT_TARBALL }}
+      - name: Keep the verified read observations for when their host is down
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.KEPT_ASSETS }}/default206-reference.zip
+          key: kept-asset-${{ env.KEPT_READ_PROOF }}
       - name: Fetch durable fixture and physical image read evidence
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,9 +86,7 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/kept-fixtures.sh fetch "$KEPT_TAG" "$KEPT_TARBALL" "$RUNNER_TEMP/fixtures"
-          mkdir -p "$RUNNER_TEMP/default206-read"
-          gh release download "$KEPT_TAG" --repo "$GITHUB_REPOSITORY" \
-            --pattern default206-reference.zip --dir "$RUNNER_TEMP/default206-read" --clobber
+          bash scripts/kept-fixtures.sh fetch "$KEPT_TAG" "$READ_DIGEST" "$RUNNER_TEMP/default206-read" default206-reference.zip
           echo "$READ_DIGEST  $RUNNER_TEMP/default206-read/default206-reference.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/default206-read/default206-reference.zip" \
             -d "$RUNNER_TEMP/default206-read/evidence"
