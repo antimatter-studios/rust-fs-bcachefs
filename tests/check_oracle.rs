@@ -1235,7 +1235,7 @@ fn both_checkers_reject_a_wrong_alloc_stripe_sector_count() {
 
 /// Every counter of every data type (#380), and an extent gone from a bucket
 /// whose key still counts it: the reference prints the numbers this crate
-/// names, and exits 9.
+/// names, and exits 1.
 #[cfg(feature = "write")]
 #[test]
 fn both_checkers_reject_a_bucket_counter_that_disagrees_with_the_bucket() {
@@ -1255,7 +1255,7 @@ fn both_checkers_reject_a_bucket_counter_that_disagrees_with_the_bucket() {
         let found = text.contains(&case.expected);
         let ours = check(&FileDevice::open(&*case.image).unwrap()).unwrap();
         let named = ours.problems.iter().any(|p| p.kind == case.kind);
-        if status != 9 || !found || !named {
+        if status != 1 || !found || !named {
             disagreements.push(format!(
                 "{}: exit {status}, printed {found}, named {named}\n{text}\n{:?}",
                 case.expected, ours.problems
@@ -2398,7 +2398,7 @@ fn both_checkers_judge_a_stale_backpointer_by_the_bucket_it_is_in() {
             let (status, text) = reference_checks(&img);
             assert_eq!(
                 status,
-                Some(if reported { 9 } else { 0 }),
+                Some(if reported { 1 } else { 0 }),
                 "{case}, unclean {unclean}:\n{text}"
             );
             let ours = check(&dev).unwrap();
@@ -5143,7 +5143,10 @@ fn both_checkers_reject_an_nr_inodes_key_with_no_counter() {
         "nr-inodes-empty",
         0,
         |k| k.value.clear(),
-        Some(("bad val size (0 < 8)", "accounting_key_counters_bad")),
+        Some((
+            "accounting key with 0 counters, should be 1",
+            "accounting_key_counters_bad",
+        )),
     );
 }
 
@@ -6261,7 +6264,7 @@ fn a_shared_extent_sector_is_reported_when_bucket_totals_balance() {
         let (reference_status, reference_text) = reference_on_key_field(&image);
         assert_eq!(
             reference_status,
-            if reference_reports { 9 } else { 0 },
+            if reference_reports { 1 } else { 0 },
             "{set}: {reference_text}"
         );
         assert_eq!(

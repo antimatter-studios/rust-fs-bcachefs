@@ -4357,3 +4357,15 @@ the harness guest and recorded in the artifacts of run 51430467398:
   options image with the lister and requires that exit 1.
 - The lister prints inode flag bits 0..24 only; bits 24..31 hold the number of
   varint fields that follow and are checked against the decoder.
+- Reference 1.40.x exits 1 where 1.39.7 exited 9 when its checker finds and
+  handles errors; the printed finding is the same and `fsck -n` leaves the
+  image bytes unchanged (#909, measured 2026-12-22 with
+  `1.40.2+git20261222064108.bb3d65943e74`). #920 measured exit 1 on the
+  oversized alloc keys too. The owner ruled on 2026-12-29 to expect the
+  current upstream exit status, 1, in the three accounting focused guest
+  tests; the reference is resolved at run time and never pinned.
+- The newest reference words an `nr_inodes` accounting key with no counters
+  as `accounting key with 0 counters, should be 1`, where 1.39.7 called it
+  `bad val size (0 < 8)` (focused run 52430786975 with
+  `1.40.2+git20261228192254.74ba3a8b169b`). The focused guest test expects
+  the newest wording and this checker's `accounting_key_counters_bad`.
