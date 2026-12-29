@@ -4313,6 +4313,12 @@ test `tests/scripts/reconcile-fixture-fsyncs-before-the-kill.sh`,
 files after the reference's FUSE mount was killed: 3 of 5 with `sync`, 3 of 5
 with `sync` and two seconds more, 9 of 9 with an fsync of each file (S8).
 
+## The reconcile fixture verifies its staged files after replay (#872, #858, 2026-12-29)
+
+The owner ruled on 2026-12-29 that all GPL-tainted work is deleted and redone by a clean-room agent; the exposed #881 branch and its artifacts were removed. This redo was written without reading GPL source, from the issue descriptions and comments for #872, #858 and #891 (black-box observations of images and reference tool output), on-disk bytes, and the fixture scripts and guards.
+
+The set writes `/file0` to `/file3` (4,000 deterministic records, 176,000 bytes each) through the reference mount and fsyncs each before killing it (the measurement recorded above). After the reference checker replays the journal, the set now mounts the image read-only with the reference implementation and requires each of `/file0` to `/file3` to exist with exactly the staged 176,000 bytes, naming the file otherwise, before copying the image. The earlier images #872 measured held extents for three inodes only (their raw bytes held no `file3`, journal included), and one image stopped `/file2` at sector 336 (172,032 bytes) where the reference lister showed the missing last 8-sector extent; the queued-work key checks and clean `fsck -n` check stay as they were.
+
 ## The newest reference marks an idle mount clean (#962, 2026-12-23)
 
 Measured black box (S8) with `1.40.2+git20261223145341.b25ace8dde4f`, in a
