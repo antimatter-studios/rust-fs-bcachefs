@@ -1176,11 +1176,14 @@ pub fn check(dev: &dyn BlockRead) -> Result<Report> {
         // ids, reading it as a read lru entry where none is due ("lru read,
         // expected id 0 time 0") or, under id 0xffff, as a misplaced
         // fragmentation entry (#451; docs/clean-room.md, "An lru entry under
-        // another id").
+        // another id"). An entry at id 0 time 0 (inode 0) is itself the
+        // "expected id 0 time 0", and the reference accepted it beside the
+        // fragmentation entry on default and lz4 seed 1665272 (nightly run
+        // 52306230769).
         let partly_filled: std::collections::BTreeSet<u64> =
             want.keys().map(|&(_, bucket)| bucket).collect();
         for &(at, bucket) in lru_entries.iter().filter(|&&(inode, bucket)| {
-            inode >> 61 != LRU_FRAGMENTATION && partly_filled.contains(&bucket)
+            inode != 0 && inode >> 61 != LRU_FRAGMENTATION && partly_filled.contains(&bucket)
         }) {
             r.add(
                 "incorrect_lru_entry",
