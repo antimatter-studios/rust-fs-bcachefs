@@ -263,6 +263,22 @@ impl Inode {
             }
         }
         let raw = InodeV3Raw::parse(v)?;
+        // The reference checker 1.40.2 unpacks each time from two varints
+        // and refuses a nonzero second varint at that field (#992). The
+        // fixtures and the writer store 0 there; a zero encoded longer is
+        // accepted too.
+        let nr_fields = ((raw.flags >> 24) & 0xff) as usize;
+        for (i, &(name, _)) in FIELDS[..TWO_VARINT_FIELDS.min(nr_fields)]
+            .iter()
+            .enumerate()
+        {
+            let second = raw.varints.get(2 * i + 1).copied().unwrap_or(0);
+            if second != 0 {
+                return Err(Error::Corrupt(format!(
+                    "inode unpack error at field {i} (bi_{name}): second varint is {second}, not 0"
+                )));
+            }
+        }
         let f = |n: &str| raw.field(n).unwrap_or(0);
         ino.options = InodeOptions {
             data_checksum: f("data_checksum"),
