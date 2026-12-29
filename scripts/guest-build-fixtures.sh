@@ -804,6 +804,9 @@ cp --sparse=always "$ROOT$img" "$out/poison.img"
 # had written out. Measured on the reference, all four files were there after
 # a `sync` in 3 builds of 5, after a `sync` and two seconds more in 3 of 5,
 # and after an fsync of each file in 9 of 9. So each file is fsynced.
+# After replay, a read-only reference mount must show all four files with
+# their exact staged bytes (#872, #858): earlier images lost /file3 entirely
+# and /file2's last block while this set checked only the queued work.
 # The reference writes reconcile_work_phys keys only on an image recorded as
 # rotational, and takes that from the disk under the image unless told (#911).
 step "reconcile (background compression, written with reconcile off)"
@@ -847,6 +850,32 @@ if ! bcachefs-ref fsck -n "$img" >"$out/reconcile.fsck.txt" 2>&1; then
     tail -n 30 "$out/reconcile.fsck.txt" >&2
     exit 1
 fi
+fuse_mount "$img" ro,noatime "$work/fuse-reconcile-ro.log"
+python3 - "$ROOT$mnt" <<'PY' || exit 1
+import os, sys
+m = sys.argv[1]
+expected = b"".join(
+    b"%08d a line that waits to be compressed\n" % j for j in range(4000)
+)
+for i in range(4):
+    path = os.path.join(m, "file%d" % i)
+    try:
+        with open(path, "rb") as f:
+            got = f.read()
+    except OSError as e:
+        sys.exit("reconcile: /file%d did not survive replay: %s" % (i, e))
+    if len(got) != len(expected):
+        sys.exit(
+            "reconcile: /file%d survived replay with %d bytes, expected %d"
+            % (i, len(got), len(expected))
+        )
+    if got != expected:
+        sys.exit(
+            "reconcile: /file%d survived replay with different bytes than its %d staged bytes"
+            % (i, len(expected))
+        )
+PY
+fuse_kill
 cp --sparse=always "$ROOT$img" "$out/reconcile.img"
 
 # Stripe pointers link an extent to an erasure-coding stripe (S1 9.1.3.3),

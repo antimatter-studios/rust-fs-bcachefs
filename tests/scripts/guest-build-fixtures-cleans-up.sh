@@ -102,9 +102,11 @@ elif name == 'bcachefs-ref':
             print('Error: native filesystem refusal control', file=sys.stderr)
             sys.exit(42)
         import shutil
-        for p in mnt.iterdir():
-            if p.is_dir(): shutil.rmtree(p)
-            else: p.unlink()
+        opts = args[args.index('-o') + 1] if '-o' in args else ''
+        if 'ro' not in opts.split(','):
+            for p in mnt.iterdir():
+                if p.is_dir(): shutil.rmtree(p)
+                else: p.unlink()
         if mode in ('mount-dead', 'mount-unrecorded-hold'):
             (case / 'mount-started').write_text(str(os.getpid()))
             deadline = time.monotonic() + bound
@@ -230,6 +232,10 @@ elif name == 'python3':
     elif 'victim' in code and 'with open' in code:
         (Path(args[1]) / 'victim').write_text('victim')
         (Path(args[1]) / 'intact').write_text('intact')
+    elif 'a line that waits to be compressed' in code:
+        # The reconcile set's writer and post-replay readback run for real.
+        sys.argv = args
+        exec(compile(code, '<reconcile staged files>', 'exec'))
 elif name == 'truncate':
     for a in args[2:]: Path(a).write_bytes(b'stand-in image\n')
 elif name == 'timeout':
