@@ -17,7 +17,7 @@
 use crate::common;
 
 use common::fixture;
-use fs_bcachefs::bkey::{key_type, Bkey};
+use fs_bcachefs::bkey::{key_type, Bkey, Bpos};
 use fs_bcachefs::btree::{self, btree_id};
 use fs_bcachefs::check;
 use fs_bcachefs::inode::InodeV3Raw;
@@ -238,4 +238,80 @@ fn an_inode_whose_sectors_disagree_with_its_extents_is_reported() {
         "inode_i_sectors_wrong",
         "a file one sector over its extents",
     );
+}
+
+/// The key-type mutation (`kernel-rootsnap.img` seed 1665075, nightly run
+/// 51939544212): an `inline_data_v2` extent key was changed into an `error`
+/// key of the same size, and the reference checker 1.40.2 accepted the image
+/// clean. Black-box on that image, changing the inode's bi_sectors from 1 to
+/// 0 or 2 makes the reference report "incorrect i_sectors: got 0/2, should
+/// be 1": an `error` extent covers its range and counts toward its inode's
+/// sector total, so this checker must count it too.
+#[test]
+fn an_error_extent_counts_toward_its_inodes_sector_total() {
+    let img = scratch("kernel-rootsnap.img", "error-extent-sectors");
+    let extents = keys(&img, btree_id::EXTENTS);
+    let inodes = keys(&img, btree_id::INODES);
+    let (inode_key, extent_key) = inodes
+        .iter()
+        .filter(|ik| ik.key_type == key_type::INODE_V3)
+        .find_map(|ik| {
+            let k = extents.iter().find(|k| {
+                k.key_type == key_type::INLINE_DATA_V2
+                    && k.pos.inode == ik.pos.offset
+                    && k.pos.snapshot == ik.pos.snapshot
+                    && extents
+                        .iter()
+                        .filter(|e| e.pos.inode == k.pos.inode)
+                        .all(|e| e.pos.snapshot == k.pos.snapshot)
+            })?;
+            Some((ik, k))
+        })
+        .unwrap_or_else(|| {
+            panic!("kernel-rootsnap has an inline_data_v2 extent whose inode is judged")
+        });
+    let inode_pos = inode_key.pos;
+    let ino = inode_pos.offset;
+    let sectors = InodeV3Raw::parse(&inode_key.value).unwrap().sectors;
+    let mut lost = extent_key.clone();
+    assert!(lost.size > 0, "the inline_data_v2 extent covers sectors");
+    lost.key_type = key_type::ERROR;
+    let mut w = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
+    w.insert(btree_id::EXTENTS, vec![lost]).unwrap();
+    drop(w);
+
+    let after = problems(&img);
+    assert!(
+        !after.iter().any(|p| p.kind == "inode_i_sectors_wrong"),
+        "an error extent of {} sectors was dropped from inode {ino}'s sector total: {after:?}",
+        extent_key.size
+    );
+
+    // Controls: the reference checker judges the same image's sector total
+    // against the error extent, reporting bi_sectors 0 and one too many.
+    rewrite_inode_at(&img, inode_pos, |i| i.sectors = 0);
+    assert_reported(
+        &img,
+        "inode_i_sectors_wrong",
+        "an inode with an error extent and no sectors",
+    );
+    rewrite_inode_at(&img, inode_pos, |i| i.sectors = sectors + 1);
+    assert_reported(
+        &img,
+        "inode_i_sectors_wrong",
+        "an inode with an error extent and one sector too many",
+    );
+}
+
+/// `img` with the inode key at exactly `pos` changed by `change`.
+fn rewrite_inode_at(img: &std::path::Path, pos: Bpos, change: impl FnOnce(&mut InodeV3Raw)) {
+    let mut k = keys(img, btree_id::INODES)
+        .into_iter()
+        .find(|k| k.pos == pos && k.key_type == key_type::INODE_V3)
+        .unwrap_or_else(|| panic!("no inode at {pos}"));
+    let mut raw = InodeV3Raw::parse(&k.value).unwrap();
+    change(&mut raw);
+    k.value = raw.encode();
+    let mut w = Writer::open(FileDevice::open_rw(img).unwrap()).unwrap();
+    w.insert(btree_id::INODES, vec![k]).unwrap();
 }

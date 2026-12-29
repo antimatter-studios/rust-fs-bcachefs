@@ -1944,8 +1944,9 @@ no longer found it: #221's four inode-metadata classes (#225), and
   directory of every listed fixture (S3), and the reference reports
   "directory with nonzero i_size" for one made 2^64 - 1.
 - An inode's sector count is the sum of the sizes of its extents btree
-  keys of type extent, reservation, reflink_p and inline_data, at its own
-  snapshot. Measured (S3) over every inode the lister prints, on default,
+  keys of type extent, reservation, reflink_p, inline_data (and its 1.40
+  form inline_data_v2) and an `error` extent, at its own snapshot.
+  Measured (S3) over every inode the lister prints, on default,
   lz4, zstd, gzip, nocsum, xxhash, crc64, block4k, aged, strhash,
   bgcompress, crc128, crc128-overwrite, casefold, kernel, kernel-prealloc
   and probe: no exception, compressed extents counting their key's size.
@@ -1953,6 +1954,14 @@ no longer found it: #221's four inode-metadata classes (#225), and
   a version of the inode counts depends on what its snapshot sees (S1
   9.4), and the checker does not judge it. The reference reports
   "incorrect i_sectors: got N, should be M".
+  Nightly run 51939544212 (reference 1.40.2+git20261226002404.7aea659be4c2)
+  changed `kernel-rootsnap.img`'s inline_data_v2 extent at
+  `2147483650:1:4294967293` into an `error` key of the same size (seed
+  1665075) and the reference checker was clean. Black-box reference 1.40.2
+  `fsck -n` runs on 2026-12-29 on that image reported "incorrect i_sectors:
+  got 0, should be 1" with the inode's bi_sectors set to 0 and "got 2,
+  should be 1" set to 2: an `error` extent counts toward its inode's sector
+  total. This checker now counts it (#993).
 - An inode's journal sequence is the journal's when it was last written
   (S1 6.12 and 8.3 name the field `bi_journal_seq`, and "a
   bi_journal_seq in the future" as a state the reference corrects).

@@ -278,10 +278,13 @@ const MAX_SNAPSHOT_DEPTH: usize = 1024;
 const FIELD_CLEAN: u32 = 6;
 /// The key types of the extents btree whose size an inode's sector count
 /// adds up: extent, reservation, reflink_p, inline_data and its 1.40 form,
-/// inline_data_v2 (S3: the lister's `bi_sectors` against its extents, for
-/// every inode of every listed fixture, #221).
-const SECTOR_KEYS: [u8; 5] = [
+/// inline_data_v2, and an `error` extent (S3: the lister's `bi_sectors`
+/// against its extents, for every inode of every listed fixture, #221;
+/// reference 1.40.2 reports `incorrect i_sectors` against an error
+/// extent's size, #993).
+const SECTOR_KEYS: [u8; 6] = [
     key_type::EXTENT,
+    key_type::ERROR,
     key_type::RESERVATION,
     key_type::REFLINK_P,
     key_type::INLINE_DATA,
