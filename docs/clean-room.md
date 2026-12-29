@@ -252,6 +252,21 @@ all eight fixture sets.
   gid, nlink, atime, ctime, mtime on every inode).
 - Varint: length = trailing one bits of the first byte + 1; 9 bytes = next 8
   verbatim; else little-endian bytes >> length (S4, checked).
+- Each time field's second varint is refused by the reference checker when
+  nonzero (#992). Nightly differential run 51939544212 (`lz4.img` seed
+  1665107, node at byte 3145728 re-stamped) changed that second varint from
+  0 to 41; this crate called the image clean and reference checker
+  `1.40.2+git20261226002404.7aea659be4c2` printed
+  `check_inodes...inode unpack error at field 0 (bi_atime)` (and
+  `inode_unpack_error 1`). A black-box probe of that reference on a copy of
+  the fixture, changing only one varint at a time and re-stamping the bset,
+  refused every nonzero value tried (1, 2, 40, 41, 42, 127, 128,
+  999999999, 1000000000, 2^63, U64_MAX) at `bi_atime`, and the same at
+  `bi_ctime`, `bi_mtime` and `bi_otime`; a zero encoded non-canonically in
+  two bytes was accepted, so the value, not the varint's length, is judged.
+  Reference checker 1.39.7 accepted a nonzero second atime varint on the
+  same image, so this is the newest reference's measured unpack rule. The
+  fixtures and this crate's writer store 0 in every second time varint.
 - Dirent value: inode u64, DT_* type u8, NUL-padded name (S4, checked).
 - Casefolded directories (#54; the `casefold` set, formatted with
   `--casefold`, S3 + S4). The superblock printer shows `casefold: 1`; every

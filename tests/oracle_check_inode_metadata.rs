@@ -214,6 +214,26 @@ fn an_inode_at_a_sequence_the_journal_reaches_is_not_reported() {
     }
 }
 
+/// The measured case (`lz4.img` seed 1665107): the reference checker's
+/// inode unpack refuses an inode whose time field has a nonzero second
+/// varint, naming the field. A nonzero second varint of `bi_atime` is
+/// reported as an inode unpack error at field 0 (`bi_atime`).
+#[test]
+fn an_inode_whose_second_time_varint_is_nonzero_is_reported() {
+    let img = scratch("lz4.img", "atime-second-varint");
+    let ino = lookup(&img, "/hello.txt");
+    rewrite_inode(&img, ino, |i| i.varints[1] = 41);
+    let found = problems(&img);
+    assert!(
+        found.iter().any(|p| {
+            p.kind == "inode"
+                && p.detail
+                    .contains("inode unpack error at field 0 (bi_atime)")
+        }),
+        "the inode unpack error the reference names was not reported: {found:?}"
+    );
+}
+
 /// The measured cases (`aged.img` seed 19, `lz4.img` seed 64): a file's
 /// sector count made all ones, and 2^48 - 1, where its extents add up to
 /// one sector. And default's `/hello.txt` given one sector more than its
