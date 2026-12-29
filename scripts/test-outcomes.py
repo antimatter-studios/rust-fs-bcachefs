@@ -33,7 +33,13 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 RUNNING = re.compile(r"^\s+Running (.+?)(?: \([^()]*\))?$")
 DOCTESTS = re.compile(r"^\s+(Doc-tests \S+)$")
 COUNT = re.compile(r"^running (\d+) tests?$")
-OUTCOME = re.compile(r"^test (.+) \.\.\. (ok|FAILED|ignored)(?:, .*)?$")
+# A caught panic's stderr note can be written before libtest's newline on
+# another test's verdict line: `... oknote: run with ...` (merge-queue run
+# 52441519360: "ran 192 tests but 191 outcomes were found"). Only a `note:`
+# suffix is tolerated after the verdict; a line whose verdict is missing or
+# has any other trailing text still fails the per-target count check.
+NOTE = r"note: .*"
+OUTCOME = re.compile(r"^test (.+) \.\.\. (ok|FAILED|ignored)(?:, .*)?(?:" + NOTE + r")?$")
 # A test that prints without capture splits its line: `test NAME ... <its
 # output>`, then its output, then the verdict alone on a later line. When the
 # output itself starts on the next line, the first line ends at the dots:
@@ -41,7 +47,7 @@ OUTCOME = re.compile(r"^test (.+) \.\.\. (ok|FAILED|ignored)(?:, .*)?$")
 # count then misses (bcachefs run 49255070937: "ran 181 tests but 180 outcomes
 # were found").
 STARTED = re.compile(r"^test (.+?) \.\.\.(?: |$)")
-VERDICT = re.compile(r"^(ok|FAILED|ignored)(?:, .*)?$")
+VERDICT = re.compile(r"^(ok|FAILED|ignored)(?:, .*)?(?:" + NOTE + r")?$")
 # Two tests can be split at once: each prints `test NAME ...` as it starts, and
 # their bare verdicts come later in the order they finish. Every started test
 # waits in a queue, and a bare verdict goes to the oldest. That order is a
