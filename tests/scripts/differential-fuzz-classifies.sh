@@ -384,6 +384,20 @@ done
 printf 'ref-only\tjset\tbad btree header at #, fixing\t#0\n' >>"$tmp/baseline"
 classify || fail "every class is in the baseline, and the run failed: $(cat "$tmp/stdout")"
 
+# The committed baseline parses and records the #994 inline-data checksum
+# class as a reference-checker gap, not a defect in this crate.
+python3 - "$PY" "$REPO/fuzz/differential-baseline.tsv" >"$tmp/committed-baseline.txt" 2>&1 <<'PY' || fail "the committed baseline does not cover #994: $(cat "$tmp/committed-baseline.txt")"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("differential", sys.argv[1])
+d = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(d)
+known = d.read_baseline(sys.argv[2])
+key = ("ours-only", "node", "walk-read:bad-checksum(inline data)")
+assert d.baseline_key(known, key) == key, "the committed baseline lacks the #994 inline-data checksum class"
+assert known[key].startswith("#994:"), known[key]
+assert "not a defect" in known[key], known[key]
+PY
+
 # A control this crate calls damaged.
 cp "$tmp/out/cases.tsv" "$tmp/cases.tsv"
 awk -F'\t' -v OFS='\t' '$1 == "tiny-control" { $6 = "found" } 1' "$tmp/cases.tsv" >"$tmp/out/cases.tsv"
