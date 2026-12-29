@@ -102,6 +102,29 @@ else
     fail "a test whose output starts on the next line still counts"
 fi
 
+# A CAUGHT PANIC'S STDERR NOTE CAN LAND ON ANOTHER TEST'S VERDICT LINE: the
+# note is written before libtest's newline, so the verdict has `note:` appended
+# with no space (bcachefs merge-queue run 52441519360: "ran 192 tests but 191
+# outcomes were found", one line ending `... oknote: run with `RUST_BACKTRACE=1`
+# environment variable to display a backtrace`).
+cat > "$work/interleaved-note.log" <<'LOG'
+     Running unittests src/lib.rs (target/debug/deps/rust_fs-6f5551945c596528)
+
+running 2 tests
+test btree::tests::missing_later_bset_headers_cannot_satisfy_the_parents_written_sectors ... oknote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test quiet ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+LOG
+want=$(printf '%s\n' \
+    $'unittests src/lib.rs::btree::tests::missing_later_bset_headers_cannot_satisfy_the_parents_written_sectors\tok' \
+    $'unittests src/lib.rs::quiet\tok')
+if got=$(python3 -I "$TOOL" list "$work/interleaved-note.log") && [ "$got" = "$want" ]; then
+    ok "a verdict followed by an interleaved panic note still counts"
+else
+    fail "a verdict followed by an interleaved panic note still counts (got: ${got:-nothing})"
+fi
+
 # TWO TESTS CAN BE SPLIT AT ONCE: each prints `test NAME ...` when it starts,
 # both run in parallel, and their verdicts come later, alone, in the order they
 # finish (bcachefs merge-queue run 49267836615: "tests/fuzz_decoders.rs ran 8
