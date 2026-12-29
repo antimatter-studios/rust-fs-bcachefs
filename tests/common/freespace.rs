@@ -84,8 +84,31 @@ pub fn plant(img: &Path, case: &str) -> String {
             .expect("the fixture has a freespace run starting at a bucket with no alloc key")
             .clone()
     };
+    // A bucket strictly inside a run of three or more, with no alloc key: the
+    // plant splits the run around it. A high one is chosen because the writer
+    // takes buckets for the nodes it rewrites lowest first; the lowest free
+    // bucket would be taken by the plant itself (fresh fixtures build for PR
+    // #888, where default.img's run started at 173 and the ALLOC rewrite gave
+    // that bucket a btree alloc key).
+    let interior = || {
+        for run in runs.iter().rev() {
+            let (start, end) = (start(run), run.pos.offset);
+            if run.size < 3 {
+                continue;
+            }
+            if let Some(b) = ((start + 1)..(end - 1))
+                .rev()
+                .find(|b| !alloc.contains_key(b))
+            {
+                return (run.clone(), b);
+            }
+        }
+        panic!("the fixture has a freespace run holding an interior bucket with no alloc key");
+    };
     // A bucket that must still have no alloc key once the plant is written.
     let mut empty = None;
+    // A bucket that must still be free in its alloc key and held by no run.
+    let mut planted_free = None;
     let (writes, want): (Vec<(u8, Bkey)>, String) = match case {
         // A run grown by one bucket, onto a bucket in use.
         "set" => {
@@ -119,10 +142,12 @@ pub fn plant(img: &Path, case: &str) -> String {
                 format!("buckets {s}..{}:", s + 1),
             )
         }
-        // The same, with an alloc key of data type free for the bucket.
+        // A bucket inside a run, with an alloc key of data type free, and
+        // no freespace run holding it.
         "unset" => {
-            let run = fresh();
-            let s = start(&run);
+            let (run, s) = interior();
+            let run_start = start(&run);
+            planted_free = Some(s);
             let model = alloc
                 .values()
                 .find(|a| a.value.len() >= 56 && a.value[ALLOC_DATA_TYPE] != 0)
@@ -152,12 +177,20 @@ pub fn plant(img: &Path, case: &str) -> String {
                 value: v,
                 ..model.clone()
             };
-            let shrunk = Bkey {
-                size: run.size - 1,
+            let left = Bkey {
+                pos: Bpos {
+                    offset: s,
+                    ..run.pos
+                },
+                size: (s - run_start) as u32,
+                ..run.clone()
+            };
+            let right = Bkey {
+                size: (run.pos.offset - (s + 1)) as u32,
                 ..run
             };
             (
-                vec![(ALLOC, free), (FREESPACE, shrunk)],
+                vec![(ALLOC, free), (FREESPACE, right), (FREESPACE, left)],
                 format!("bucket {s}: free"),
             )
         }
@@ -218,6 +251,34 @@ pub fn plant(img: &Path, case: &str) -> String {
                 .iter()
                 .any(|k| k.pos.inode == 0 && k.pos.offset == b),
             "{case}: the plant's own writes gave bucket {b} an alloc key"
+        );
+    }
+    if let Some(b) = planted_free {
+        let dev = FileDevice::open(img).unwrap();
+        let sb = Superblock::read(&dev).unwrap();
+        let alloc_key = btree::walk(&dev, &sb, ALLOC)
+            .unwrap()
+            .into_iter()
+            .find(|k| k.key_type == ALLOC_V4 && k.pos.inode == 0 && k.pos.offset == b);
+        assert!(
+            alloc_key
+                .as_ref()
+                .is_some_and(|k| k.value.get(ALLOC_DATA_TYPE) == Some(&0)),
+            "{case}: the plant's own writes did not leave bucket {b} free: {alloc_key:?}"
+        );
+        let held = btree::walk(&dev, &sb, FREESPACE)
+            .unwrap()
+            .into_iter()
+            .any(|k| {
+                k.key_type == SET && k.pos.inode == 0 && {
+                    let end = k.pos.offset;
+                    let start = end - u64::from(k.size);
+                    b >= start && b < end
+                }
+            });
+        assert!(
+            !held,
+            "{case}: the plant's own writes still hold bucket {b} in a freespace run"
         );
     }
     want
