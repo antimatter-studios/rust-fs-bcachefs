@@ -139,11 +139,11 @@ const ALLOC_DATA_TYPE: usize = 14;
 /// changing one field at a time and reading the reference checker's verdict.
 /// alloc_v4's dirty sectors: word 2's low half (docs/clean-room.md).
 const ALLOC_DIRTY_SECTORS: usize = 16;
-/// alloc_v4's flags, word 8's low half, and the bit that says the bucket
+/// alloc_v4's flags, byte 0 of word 1, and bit 0 that says the bucket
 /// waits for discard: a replay that already discarded it leaves the data
 /// type set and clears this (aged.img's bucket 17:41).
-const ALLOC_FLAGS: usize = 32;
-const NEED_DISCARD_FLAG: u16 = 0x80;
+const ALLOC_FLAGS: usize = 8;
+const NEED_DISCARD_FLAG: u16 = 0x1;
 const ALLOC_STRIPE_SECTORS: usize = 56;
 /// alloc_v4's stripe refcount, the low half of word 5 (docs/clean-room.md),
 /// and the data type of a stripe's bucket, the only one a nonzero refcount
