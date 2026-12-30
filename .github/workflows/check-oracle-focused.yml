@@ -159,10 +159,17 @@ jobs:
         run: python3 scripts/test-outcomes.py list tmp/logs/vm.log tmp/logs/vm-outcomes.tsv
       - name: Keep the full-depth guest test outcomes
         if: ${{ !cancelled() && env.FULL_GUEST_SUITE == 'true' }}
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: full-guest-suite-outcomes
-          path: tmp/logs/vm-outcomes.tsv
+          path: tmp/logs/*-outcomes.tsv
+          if-no-files-found: error
+      - name: Keep the full-depth guest log
+        if: ${{ !cancelled() && env.FULL_GUEST_SUITE == 'true' }}
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
+        with:
+          name: full-guest-suite-log
+          path: tmp/logs/vm.log
           if-no-files-found: error
       - name: Stop the full-suite guest
         if: always() && env.FULL_GUEST_SUITE == 'true'

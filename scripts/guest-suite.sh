@@ -35,6 +35,13 @@ if [ "${1:-}" = check-oracle-focused ]; then
     shift
     exec bash "$(dirname "$0")/guest-check-oracle-focused.sh" "$@"
 fi
+# ONE STREAM FOR THE SUITE. The harness runs this over `ssh -T`, which carries
+# stdout and stderr as separate channels; when both reach the host's one tier
+# log, cargo's `Running tests/main.rs` on stderr can arrive after the 10
+# scratch_dir outcomes on stdout that belong to it (attempt 5, 2026-12-30:
+# `tests/fuzz_decoders.rs ran 8 tests but 18 outcomes were found`). Merging
+# them here, inside the guest, keeps each target header ahead of its outcomes.
+exec 2>&1
 export CARGO_PROFILE_TEST_DEBUG=0
 export CARGO_BUILD_JOBS=2
 
