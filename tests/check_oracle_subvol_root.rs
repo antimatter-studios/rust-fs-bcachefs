@@ -3,8 +3,11 @@
 //! (`chore test:vm`); anywhere else it fails naming that. Nothing skips (#834).
 //!
 //! The reference prints `subvol root # has wrong bi_subvol field: got #,
-//! should be #`; the checker names it `subvol_root_wrong_bi_subvol`. A crash,
-//! a hang or an internal fault of the reference stays private.
+//! should be #` for the subvolume's root inode at the subvolume's own
+//! snapshot; the checker names it `subvol_root_wrong_bi_subvol`. A snapshot
+//! ancestor of the root inode is an old version, which the reference judges
+//! as `old version in snapshot ...` instead. A crash, a hang or an internal
+//! fault of the reference stays private.
 
 #![cfg(feature = "write")]
 
@@ -26,8 +29,6 @@ const SUBVOLUMES: u8 = 8;
 const KEY_SUBVOLUME: u8 = 21;
 const KIND: &str = "subvol_root_wrong_bi_subvol";
 const REFERENCE_SAYS: &str = "has wrong bi_subvol field";
-const REFERENCE_SAYS_ZERO: &str =
-    "old version in snapshot 4294967295 of a subvolume root has bi_subvol 0";
 
 fn keys(image: &Path, id: u8) -> Vec<Bkey> {
     let device = FileDevice::open(image).unwrap();
@@ -63,16 +64,26 @@ fn kinds(image: &Path) -> Vec<&'static str> {
 fn image_with_root_subvol(set: &str, value: u64) -> ScratchImage {
     let image = ScratchDir::new("subvol-root").into_image("changed.img");
     copy_sparse(fixture(&format!("{set}.img")), &image);
-    let root = keys(&image, SUBVOLUMES)
+    let (root, snap) = keys(&image, SUBVOLUMES)
         .into_iter()
         .find(|k| k.key_type == KEY_SUBVOLUME && k.pos.offset == 1)
-        .map(|k| u64::from_le_bytes(k.value[8..16].try_into().unwrap()))
+        .map(|k| {
+            let root = u64::from_le_bytes(k.value[8..16].try_into().unwrap());
+            let snap = (u64::from_le_bytes(k.value[0..8].try_into().unwrap()) >> 32) as u32;
+            (root, snap)
+        })
         .unwrap_or_else(|| panic!("{set} has no subvolume 1"));
     let key = keys(&image, btree_id::INODES)
         .into_iter()
-        .filter(|k| k.pos.inode == 0 && k.pos.offset == root && k.key_type == key_type::INODE_V3)
-        .max_by_key(|k| k.pos.snapshot)
-        .unwrap_or_else(|| panic!("{set} has no root inode {root}"));
+        .find(|k| {
+            k.pos.inode == 0
+                && k.pos.offset == root
+                && k.pos.snapshot == snap
+                && k.key_type == key_type::INODE_V3
+        })
+        .unwrap_or_else(|| {
+            panic!("{set} has no root inode {root} at subvolume 1's snapshot {snap}")
+        });
     let mut raw = InodeV3Raw::parse(&key.value).unwrap();
     let at = 8 + FIELD_NAMES.iter().position(|&n| n == "subvol").unwrap();
     assert!(raw.varints.len() > at, "the inode stores no subvol");
@@ -94,14 +105,7 @@ fn both_checkers_name_a_subvolume_root_with_another_bi_subvol() {
             let image = image_with_root_subvol(set, wrong);
             let (status, text) = reference(&image);
             assert_eq!(status, 1, "{set} {wrong}: {text}");
-            assert!(
-                text.contains(if wrong == 0 {
-                    REFERENCE_SAYS_ZERO
-                } else {
-                    REFERENCE_SAYS
-                }),
-                "{set} {wrong}: {text}"
-            );
+            assert!(text.contains(REFERENCE_SAYS), "{set} {wrong}: {text}");
             let kinds = kinds(&image);
             assert!(kinds.contains(&KIND), "{set} {wrong}: {kinds:?}");
         }
