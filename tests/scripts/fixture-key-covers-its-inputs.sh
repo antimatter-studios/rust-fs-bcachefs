@@ -536,8 +536,20 @@ with tempfile.TemporaryDirectory(prefix="fixtures-compare-guard-") as tmp:
         "fixtures/default.json": b'{"uuid": "03b23b04-23a8-4d1b-b166-6a41cf6962af", "seq": 12}\n',
         "fixtures/default.format.txt": b"version 1.39.7\nb\na\n",
         "fixtures/kernel.txt": b"kernel: 7.2.11+deb13-amd64\nmodule: loaded\nwritten: ok\n",
-        "fixtures/default.super.txt": b"Created: Wed Nov  4 09:33:32 2026\nName: default\n",
+        "fixtures/default.super.txt": b"Created: Wed Nov  4 09:33:32 2026\nLast mount: 2026-12-30T05:40:16\nName: default\n",
         "fixtures/default.freespace.txt": b"u64s 5 type set 0:1 len 3\n",
+        "fixtures/encrypted.mounted.txt": b"written through the reference mount\n",
+        "fixtures/probe.txt": b"reference probe output\n",
+        "fixtures/aged.extents.txt": (
+            b"u64s 7 type extent 1:1:U32_MAX len 4 ver 0  : durability: 1 \n"
+            b"  crc32: c_size 4 size 4 offset 0 nonce 0 csum crc32c 0:1  compress none\n"
+            b"  ptr: aged.img 0:1:0 gen 0\n"
+        ),
+        "fixtures/aged.inodes.txt": b"u64s 6 type inode 2147483649:1:U32_MAX len 0 ver 0  : mode 0100644\n",
+        "fixtures/write-study/base.super.txt": (
+            b"Features: journal_seq_blacklist_v3,new_siphash\n"
+            b"Sections: replicas_v0,clean,journal_seq_blacklist,journal_v2\n"
+        ),
     }
 
     def pack(name, changes=None, removed=()):
@@ -561,10 +573,76 @@ with tempfile.TemporaryDirectory(prefix="fixtures-compare-guard-") as tmp:
     r = verdict(pack("noise.tar.gz", {
         "fixtures/default.json": b'{"uuid": "1fc9f28a-0bc6-4d24-8140-9a3231e2a544", "seq": 99}\n',
         "fixtures/default.format.txt": b"version 1.39.7\na\nb\n",
-        "fixtures/default.super.txt": b"Created: Tue Mar 10 21:01:02 2026\nName: default\n",
+        "fixtures/default.super.txt": b"Created: Tue Mar 10 21:01:02 2026\nLast mount: 2026-12-30T08:43:10\nName: default\n",
         "fixtures/default.freespace.txt": b"u64s 5 type set 0:1 len 3\nu64s 5 type set 0:9 len 1\n",
     }))
     check(r.returncode == 0, f"what differs between any two builds failed the compare: {r.stdout}")
+    # The reference prints ISO Last mount times in superblocks now; a build
+    # time is folded like the older date forms, but the label and format stay
+    # judged.
+    r = verdict(pack("iso-time.tar.gz", {
+        "fixtures/default.super.txt": b"Created: Wed Nov  4 09:33:32 2026\nLast mount: 2026-12-31T23:59:59\nName: default\n",
+    }))
+    check(r.returncode == 0, f"an ISO Last mount time failed the compare: {r.stdout}")
+    r = verdict(pack("iso-label.tar.gz", {
+        "fixtures/default.super.txt": b"Created: Wed Nov  4 09:33:32 2026\nFirst mount: 2026-12-30T05:40:16\nName: default\n",
+    }))
+    check(r.returncode == 1 and "fixtures/default.super.txt" in r.stdout,
+          f"a changed Last mount field was folded away: {r.stdout}")
+    # The shell's job-control notice for the killed reference FUSE mount is not
+    # reference output; it is dropped wherever a build captured it.
+    r = verdict(pack("killed-notice.tar.gz", {
+        "fixtures/encrypted.mounted.txt": (
+            b'/repo/scripts/guest-build-fixtures.sh: line 68:  8029 Killed                  '
+            b'setsid -- bcachefs-ref fusemount -f -o "$2" "$1" "$mnt" > "$3" 2>&1\n'
+            b"written through the reference mount\n"
+        ),
+        "fixtures/probe.txt": (
+            b'/repo/scripts/guest-build-fixtures.sh: line 106: 29120 Killed                  '
+            b'setsid -- bcachefs-ref fusemount -f -o "$2" "$1" "$mnt" > "$3" 2>&1\n'
+            b"reference probe output\n"
+        ),
+    }))
+    check(r.returncode == 0, f"a build-script Killed notice failed the compare: {r.stdout}")
+    r = verdict(pack("other-killed.tar.gz", {
+        "fixtures/default.format.txt": b"version 1.39.7\nb\na\nPID Killed setsid -- other\n",
+    }))
+    check(r.returncode == 1 and "fixtures/default.format.txt" in r.stdout,
+          f"a Killed line that is not the build-script notice was dropped: {r.stdout}")
+    # aged.extents.txt is a measured variable record (#1008): two builds of the
+    # same key split the same 19328 sectors into 493 and 485 extents. Its
+    # difference is counted only, while another aged record is still judged.
+    r = verdict(pack("aged-extents-vary.tar.gz", {
+        "fixtures/aged.extents.txt": (
+            b"u64s 7 type extent 1:1:U32_MAX len 8 ver 0  : durability: 1 \n"
+            b"  crc32: c_size 8 size 8 offset 0 nonce 0 csum crc32c 0:2  compress none\n"
+            b"  ptr: aged.img 0:2:0 gen 0\n"
+            b"u64s 7 type extent 1:9:U32_MAX len 4 ver 0  : durability: 1 \n"
+            b"  crc32: c_size 4 size 4 offset 0 nonce 0 csum crc32c 0:3  compress none\n"
+            b"  ptr: aged.img 0:3:0 gen 0\n"
+        ),
+    }))
+    check(r.returncode == 0 and "3 variable records counted only" in r.stdout,
+          f"an aged extent split count failed the compare: {r.stdout}")
+    r = verdict(pack("aged-inodes-change.tar.gz", {
+        "fixtures/aged.inodes.txt": (
+            b"u64s 6 type inode 2147483649:1:U32_MAX len 0 ver 0  : mode 0100644\n"
+            b"u64s 6 type inode 2147483650:1:U32_MAX len 0 ver 0  : mode 0100600\n"
+        ),
+    }))
+    check(r.returncode == 1 and "fixtures/aged.inodes.txt" in r.stdout,
+          f"a changed aged inode was passed over as variable: {r.stdout}")
+    # A write-study image goes through the reference mount and its replay; the
+    # journal blacklist feature and section toggle together between builds of
+    # one key (#1008), like the write-study supers already counted only.
+    r = verdict(pack("write-study-super-vary.tar.gz", {
+        "fixtures/write-study/base.super.txt": (
+            b"Features: new_siphash\n"
+            b"Sections: replicas_v0,clean,journal_v2\n"
+        ),
+    }))
+    check(r.returncode == 0 and "3 variable records counted only" in r.stdout,
+          f"a write-study superblock's journal blacklist state failed the compare: {r.stdout}")
     for label, changes, removed in [
         ("the kernel the module runs on", {"fixtures/kernel.txt": b"kernel: 7.3.1+deb13-amd64\nmodule: loaded\nwritten: ok\n"}, ()),
         ("a stage the module records", {"fixtures/kernel.txt": b"kernel: 7.2.11+deb13-amd64\nmodule: loaded\nwritten: failed\n"}, ()),

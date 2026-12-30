@@ -23,6 +23,18 @@ of builds measured, so a night may still name a record that only varies. A
 pattern is added only from a measured difference between builds nothing else
 separates.
 
+aged.extents.txt and the write-study superblocks were added from the
+2026-12-30 fresh run 52713744784 against the kept build
+fixtures-23104dba00b98b7f (#1008), made with the same fixture key, reference
+version and harness commit. aged.extents.txt holds the same 19328 sector
+extents split into 493 keys in the kept build and 485 in the fresh one, with
+the fixture's tree readback passing in both, so the reference allocator's
+extent split is counted only like the other extents records. The write-study
+superblocks differ only in the paired `journal_seq_blacklist_v3` feature and
+`journal_seq_blacklist` section, which the reference recovery records or not
+depending on where the killed mount left the journal; the three already listed
+were counted only and the rest now join them.
+
 Exit 0: the builds agree. Exit 1: names each difference, with its first line.
 """
 
@@ -39,6 +51,7 @@ VARIABLE = re.compile(
       | .*\.ondisk\.txt
       | .*\.settle\.txt
       | (?:aged|aged-unclean)\.super\.txt
+      | aged\.extents\.txt
       | (?:bgcompress|encrypted-compressed|encrypted-compressed\.written|encrypted|kernel)\.extents\.txt
       | bgcompress\.fsck\.txt
       | crc128-overwrite\.txt
@@ -50,7 +63,7 @@ VARIABLE = re.compile(
       | write-study/base-small-nodes\.logged_ops\.txt
       | write-study/inline-(?:bs4k|default)\..*
       | write-study/small-nodes-grown\..*
-      | write-study/(?:base-bs4k|base-small-nodes|xcollide-reset)\.super\.txt
+      | write-study/.*\.super\.txt
       | write-study/options\.txt
     )$""",
     re.X,
@@ -59,15 +72,24 @@ EXACT = {"fixtures/kernel.txt"}
 VERSION = re.compile(r"\b(\d+\.\d+\.\d+[\w+.~-]*)")
 FOLD = [
     (re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"), "UUID"),
+    (re.compile(r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?\b"), "TIME"),
     (re.compile(r"\b[A-Z][a-z]{2} [A-Z][a-z]{2} +\d+ \d\d:\d\d:\d\d \d{4}\b"), "TIME"),
     (re.compile(r"\b[A-Z][a-z]{2} +\d+ \d\d:\d\d\b"), "TIME"),
     (re.compile(r"fixture-build\.[0-9A-Za-z]+"), "TMP"),
     (re.compile(r"\b\d+(?:\.\d+)?[kKMG]\b"), "SIZE"),
     (re.compile(r"0x[0-9a-f]+|\b[0-9a-f]*\d[0-9a-f]*\b"), "#"),
 ]
+# The shell's job-control notice when guest-build-fixtures.sh kills its
+# reference FUSE mount child. It is not reference or filesystem output, and a
+# build can capture it in whichever log was open; drop it before comparing.
+BUILD_KILLED = re.compile(
+    r"^(?:\S*/)?scripts/guest-build-fixtures\.sh: line \d+: +\d+ Killed +"
+    r"setsid -- bcachefs-ref fusemount\b.*$"
+)
 
 
 def fold(text):
+    text = "\n".join(line for line in text.splitlines() if not BUILD_KILLED.match(line))
     # The odd pieces of the split are version numbers, kept as they are.
     pieces = VERSION.split(text)
     for i in range(0, len(pieces), 2):
