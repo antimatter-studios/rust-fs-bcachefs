@@ -4426,3 +4426,24 @@ printed "extent type past end of inode" for none of the 18 cases, where
 1.39.7 printed it for the three largest sizes and this checker still did.
 The checker now rounds `(i_size + 511) >> 9` in 128 bits and the test expects
 the reference to print the finding zero times, exactly as measured.
+
+## Reference 1.40's fixture geometry and progress lines (#978)
+
+Black-box observation against reference
+`1.40.2+git20261229203156.44e3d2be544f`, complete guest suite of run
+52690561203 (job 163066129824, head `29fa119`, live `vm.log`):
+
+- On the reference's own `default.img` and `block4k.img`, every btree root is
+  level 0, INODES included; `kernel-rootsnap.img` holds its INODES root at
+  level 1. The `kernel-rootsnap.img` XATTRS leaf btree-node backpointer
+  targets `4611686018427387903:U64_MAX:U32_MAX`, the first quarter of the key
+  space. The fixture-geometry tests therefore take their interior inodes root
+  and leaf children from `kernel-rootsnap.img` and locate that backpointer by
+  the measured target `(1<<62)-1:U64_MAX:U32_MAX`.
+- While `check_extents_to_backpointers` runs on `block4k.img`, the reference
+  prints the progress line
+  `check_extents_to_backpointers...scanning for missing backpointers in 0/1024
+  buckets, 2 buckets with no backpointers` even when it reports no error; the
+  backpointer-changes test records reference findings and ignores this
+  progress line. Its exit status and verdicts (0 with balanced totals, 1 with
+  `alloc_key_dirty_sectors_wrong` when the totals disagree) are unchanged.
