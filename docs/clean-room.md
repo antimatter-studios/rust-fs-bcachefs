@@ -4413,3 +4413,16 @@ the harness guest and recorded in the artifacts of run 51430467398:
   2026-12-29 ruling to follow the current upstream exit status, the remaining
   guest tests that asserted 9 assert 1 (5 where the reference prints
   `still has errors`), with 5 allowed through the reference fault filter.
+
+## Reference 1.40 no longer wraps an i_size near 2^64 when rounding (#978)
+
+Black-box observation against the newest reference
+`1.40.2+git20261229203156.44e3d2be544f` in the complete guest suite of run
+52690561203 (job 163066129824, head `29fa119`, live `vm.log`): the test
+`both_checkers_agree_on_an_extent_under_an_i_size_near_the_top` set the
+first extent's inode size on `default` and `kernel-written` to 2^64-1, -2,
+-511, -512, -513, -4096, -4097, 2^63 and 2^62. The reference exited 0 and
+printed "extent type past end of inode" for none of the 18 cases, where
+1.39.7 printed it for the three largest sizes and this checker still did.
+The checker now rounds `(i_size + 511) >> 9` in 128 bits and the test expects
+the reference to print the finding zero times, exactly as measured.

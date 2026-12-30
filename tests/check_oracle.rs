@@ -1444,7 +1444,8 @@ fn both_checkers_verdicts_on_the_backpointer_changes_only_this_one_reports() {
 /// and this checker called the image clean. Each size's verdict pair is
 /// printed, so the run records where the reference's bound turns; wherever
 /// the reference prints that finding this checker must name
-/// `extent_past_end_of_inode`, and nowhere else.
+/// `extent_past_end_of_inode`, and nowhere else. Reference 1.40 rounds in
+/// wide arithmetic and prints it for none of these sizes (#978).
 #[cfg(feature = "write")]
 #[test]
 fn both_checkers_agree_on_an_extent_under_an_i_size_near_the_top() {
@@ -1531,7 +1532,7 @@ fn both_checkers_agree_on_an_extent_under_an_i_size_near_the_top() {
         }
     }
     assert!(
-        disagreements.is_empty() && printed_count > 0,
+        disagreements.is_empty() && printed_count == 0,
         "the reference printed the finding {printed_count} times\nevery verdict:\n{}\n\n\
          disagreements: {disagreements:#?}",
         verdicts.join("\n")
