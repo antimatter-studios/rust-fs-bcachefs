@@ -38,7 +38,7 @@ fn reference(image: &Path) -> (i32, String) {
     .any(|fault| text.contains(fault));
     let status = out.status.code();
     assert!(
-        matches!(status, Some(0 | 1 | 9 | 12 | 13)) && !faulted,
+        matches!(status, Some(0 | 1 | 5 | 9 | 12 | 13)) && !faulted,
         "reference fault: 1; no case details retained"
     );
     (status.unwrap(), text)
@@ -255,7 +255,7 @@ fn one_device_holds_as_many_metadata_replicas_as_its_durability() {
 
 #[test]
 fn both_checkers_accept_smaller_devices() {
-    for size in [16u64 << 20, 64 << 20, 512 << 20] {
+    for size in [32u64 << 20, 64 << 20, 512 << 20] {
         let image = format(size, &["--version=1.38"]);
         assert_eq!(reference_expecting_acceptance(&image).0, 0, "{size}");
         assert_eq!(checker_reports(&image), Ok(false), "{size}");

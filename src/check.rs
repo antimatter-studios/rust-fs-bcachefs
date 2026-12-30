@@ -223,21 +223,23 @@ const RECONCILE_TREES: [u8; 6] = [18, 21, 22, 23, 24, 25];
 const KEY_COOKIE: u8 = 3;
 /// Common type allowances from the complete, one-key-per-image reference
 /// matrix (#305, docs/clean-room.md). Deleted keys do not survive merging
-/// and keep their earlier allowance. Type 40 is the one unnamed boundary
-/// probe; no meaning or rule for other unnamed types is inferred.
-const KEY_TYPES_ANYWHERE: [u8; 6] = [
+/// and keep their earlier allowance. Type 40 is 1.40's `inline_data_v2`,
+/// allowed only in the extents btree, as type 17 is.
+const KEY_TYPES_ANYWHERE: [u8; 5] = [
     key_type::DELETED,
     key_type::WHITEOUT,
     key_type::ERROR,
     KEY_COOKIE,
     KEY_SET,
-    40,
 ];
 /// Every documented btree's additional types, from the reference's
 /// complete printed verdicts, not its implementation. Empty rows still
 /// participate in checking: they permit only the common types above.
 const KEY_TYPES_ALLOWED: &[(u8, &[u8])] = &[
-    (btree_id::EXTENTS, &[6, 7, 15, 17, 36]),
+    (
+        btree_id::EXTENTS,
+        &[6, 7, 15, 17, 36, key_type::INLINE_DATA_V2],
+    ),
     (btree_id::INODES, &[8, 9, 23, 29]),
     (btree_id::DIRENTS, &[4, 10]),
     (btree_id::XATTRS, &[4, 11]),
@@ -3914,34 +3916,34 @@ mod tests {
         // not value validation (docs/clean-room.md, #305).
         let recorded: &[(u8, &[u8])] = &[
             (0, &[0, 1, 2, 3, 6, 7, 15, 17, 25, 36, 40]),
-            (1, &[0, 1, 2, 3, 8, 9, 23, 25, 29, 40]),
-            (2, &[0, 1, 2, 3, 4, 10, 25, 40]),
-            (3, &[0, 1, 2, 3, 4, 11, 25, 40]),
-            (4, &[0, 1, 2, 3, 12, 20, 24, 25, 27, 40]),
-            (5, &[0, 1, 2, 3, 13, 25, 40]),
-            (6, &[0, 1, 2, 3, 14, 25, 40]),
-            (7, &[0, 1, 2, 3, 16, 19, 25, 40]),
-            (8, &[0, 1, 2, 3, 21, 25, 40]),
-            (9, &[0, 1, 2, 3, 22, 25, 40]),
-            (10, &[0, 1, 2, 3, 25, 40]),
-            (11, &[0, 1, 2, 3, 25, 40]),
-            (12, &[0, 1, 2, 3, 25, 40]),
-            (13, &[0, 1, 2, 3, 25, 28, 40]),
-            (14, &[0, 1, 2, 3, 25, 30, 40]),
-            (15, &[0, 1, 2, 3, 25, 31, 40]),
-            (16, &[0, 1, 2, 3, 25, 40]),
-            (17, &[0, 1, 2, 3, 25, 32, 33, 35, 37, 39, 40]),
-            (18, &[0, 1, 2, 3, 25, 40]),
-            (19, &[0, 1, 2, 3, 25, 40]),
-            (20, &[0, 1, 2, 3, 25, 34, 40]),
-            (21, &[0, 1, 2, 3, 25, 40]),
-            (22, &[0, 1, 2, 3, 25, 40]),
-            (23, &[0, 1, 2, 3, 25, 28, 40]),
-            (24, &[0, 1, 2, 3, 25, 40]),
-            (25, &[0, 1, 2, 3, 25, 40]),
-            (26, &[0, 1, 2, 3, 25, 40]),
-            (27, &[0, 1, 2, 3, 25, 28, 40]),
-            (28, &[0, 1, 2, 3, 25, 38, 40]),
+            (1, &[0, 1, 2, 3, 8, 9, 23, 25, 29]),
+            (2, &[0, 1, 2, 3, 4, 10, 25]),
+            (3, &[0, 1, 2, 3, 4, 11, 25]),
+            (4, &[0, 1, 2, 3, 12, 20, 24, 25, 27]),
+            (5, &[0, 1, 2, 3, 13, 25]),
+            (6, &[0, 1, 2, 3, 14, 25]),
+            (7, &[0, 1, 2, 3, 16, 19, 25]),
+            (8, &[0, 1, 2, 3, 21, 25]),
+            (9, &[0, 1, 2, 3, 22, 25]),
+            (10, &[0, 1, 2, 3, 25]),
+            (11, &[0, 1, 2, 3, 25]),
+            (12, &[0, 1, 2, 3, 25]),
+            (13, &[0, 1, 2, 3, 25, 28]),
+            (14, &[0, 1, 2, 3, 25, 30]),
+            (15, &[0, 1, 2, 3, 25, 31]),
+            (16, &[0, 1, 2, 3, 25]),
+            (17, &[0, 1, 2, 3, 25, 32, 33, 35, 37, 39]),
+            (18, &[0, 1, 2, 3, 25]),
+            (19, &[0, 1, 2, 3, 25]),
+            (20, &[0, 1, 2, 3, 25, 34]),
+            (21, &[0, 1, 2, 3, 25]),
+            (22, &[0, 1, 2, 3, 25]),
+            (23, &[0, 1, 2, 3, 25, 28]),
+            (24, &[0, 1, 2, 3, 25]),
+            (25, &[0, 1, 2, 3, 25]),
+            (26, &[0, 1, 2, 3, 25]),
+            (27, &[0, 1, 2, 3, 25, 28]),
+            (28, &[0, 1, 2, 3, 25, 38]),
         ];
         assert_eq!(KEY_TYPES_ALLOWED.len(), recorded.len());
         for (id, accepted) in recorded {

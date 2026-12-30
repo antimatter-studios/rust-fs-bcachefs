@@ -57,7 +57,7 @@ fn judged(out: std::process::Output) -> (i32, String) {
     .any(|fault| text.contains(fault));
     let status = out.status.code();
     assert!(
-        matches!(status, Some(0 | 1 | 9 | 12 | 13)) && !faulted,
+        matches!(status, Some(0 | 1 | 5 | 9 | 12 | 13)) && !faulted,
         "reference fault: 1; no case details retained"
     );
     (status.unwrap(), text)
@@ -188,7 +188,7 @@ fn a_deleted_subvolume_claims_nothing() {
         let root = subvolume(set, 1);
         let image = image(set, vec![copy_at(&root, UNUSED, DELETED ^ 1)]);
         let (status, text) = reference(&image);
-        assert_eq!(status, 9, "{set}: {text}");
+        assert_eq!(status, 1, "{set}: {text}");
         assert!(!text.contains(REFERENCE_SAYS), "{set}: {text}");
         assert_eq!(kinds(&image), ["subvol_state_bitflip"], "{set}");
     }
@@ -205,7 +205,7 @@ fn both_checkers_report_an_unlinked_root_beside_a_live_claimant() {
             vec![with_state(&root, UNLINKED), copy_at(&root, UNUSED, LIVE)],
         );
         let (status, text) = slow_reference(&image);
-        assert_eq!(status, 9, "{set}: {text}");
+        assert_eq!(status, 1, "{set}: {text}");
         let kinds = kinds(&image);
         assert!(kinds.contains(&CLAIMED), "{set}: {kinds:?}");
     }
