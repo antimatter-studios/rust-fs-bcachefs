@@ -4399,3 +4399,17 @@ the harness guest and recorded in the artifacts of run 51430467398:
   `bad val size (0 < 8)` (focused run 52430786975 with
   `1.40.2+git20261228192254.74ba3a8b169b`). The focused guest test expects
   the newest wording and this checker's `accounting_key_counters_bad`.
+- Under reference `1.40.2+git20261229203156.44e3d2be544f` (PR #877 complete
+  guest run 52661392489) key type 40, `inline_data_v2`, is refused by the
+  reference in every btree except extents, where it is accepted like type 17;
+  the checker now allows type 40 only in extents. The same run measured: the
+  formatter's minimum device is 32 MiB (`too small (16777216 bytes, min
+  33554432)`), so the smaller-devices test uses 32 MiB instead of 16 MiB; the
+  1.40 `write-study/base.img` has 64 KiB journal buckets, so the three
+  one-entry journal refusal tests size their files from the image's own bucket
+  size; the reference now prints `data_checksum none != crc32c` / `crc64` for
+  the extent checksum tests and `old version in snapshot 4294967295 of a
+  subvolume root has bi_subvol 0` for `bi_subvol=0`; and under the owner's
+  2026-12-29 ruling to follow the current upstream exit status, the remaining
+  guest tests that asserted 9 assert 1 (5 where the reference prints
+  `still has errors`), with 5 allowed through the reference fault filter.
