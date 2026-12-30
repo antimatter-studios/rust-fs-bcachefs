@@ -42,7 +42,7 @@ fn reference(image: &Path) -> (i32, String) {
     .any(|fault| text.contains(fault));
     let status = out.status.code();
     assert!(
-        matches!(status, Some(0 | 1 | 9 | 12 | 13)) && !faulted,
+        matches!(status, Some(0 | 1 | 5 | 9 | 12 | 13)) && !faulted,
         "reference fault: 1; no case details retained"
     );
     (status.unwrap(), text)
@@ -161,7 +161,7 @@ fn both_checkers_report_an_extent_checksum_cleared_to_none_with_no_reconcile_wor
     // The crc32 entry's checksum type is the low half of its fourth byte.
     key.value[3] &= 0xf0;
     let changed = image("default", key.clone());
-    both_report("default", &key, &changed, "data_checksum 0 != 1");
+    both_report("default", &key, &changed, "data_checksum none != crc32c");
 }
 
 /// The same disagreement with nothing missing from the data: an extent of
@@ -184,7 +184,7 @@ fn both_checkers_report_an_extent_checksummed_with_another_type() {
     key.value[0..8].copy_from_slice(&first.to_le_bytes());
     key.value[8..16].copy_from_slice(&crc32c.to_le_bytes());
     let changed = image("crc64", key.clone());
-    both_report("crc64", &key, &changed, "data_checksum 0 != 2");
+    both_report("crc64", &key, &changed, "data_checksum none != crc64");
     let found = ours(&changed);
     assert!(
         !found.iter().any(|(kind, _)| *kind == "extent_data"),

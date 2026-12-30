@@ -1441,6 +1441,21 @@ fn namespace_operations_are_read_by_the_reference() {
     });
 }
 
+/// A journal entry must fit one journal bucket. These tests size their files
+/// from the image's own bucket size, so the refusal is reached on images with
+/// 32 KiB buckets and with the newest formatter's 64 KiB ones (#978).
+fn journal_bucket_bytes(img: &Path) -> usize {
+    let dev = FileDevice::open(img).unwrap();
+    let sb = Superblock::read(&dev).unwrap();
+    usize::from(sb.members().unwrap()[0].bucket_size) * 512
+}
+
+fn journal_scale(img: &Path) -> usize {
+    let bytes = journal_bucket_bytes(img);
+    assert!(bytes >= 32 * 1024, "journal bucket is {bytes} bytes");
+    bytes / (32 * 1024)
+}
+
 fn pattern(n: usize, seed: u8) -> Vec<u8> {
     (0..n).map(|i| (i % 251) as u8 ^ seed).collect()
 }
@@ -3036,8 +3051,9 @@ fn imports_larger_than_a_journal_bucket_are_read_by_the_reference() {
 #[test]
 fn an_import_over_a_file_too_large_to_free_at_once_keeps_it() {
     let img = scratch("write-study/base.img", "cli-import-over-large");
-    let old = pattern(4 << 20, 83);
-    let new = pattern(1 << 20, 89);
+    let scale = journal_scale(&img);
+    let old = pattern((4 << 20) * scale, 83);
+    let new = pattern((1 << 20) * scale, 89);
     let old_source = img.with_extension("old");
     let new_source = img.with_extension("new");
     std::fs::write(&old_source, &old).unwrap();
@@ -3076,8 +3092,9 @@ fn an_import_over_a_file_too_large_to_free_at_once_keeps_it() {
 #[test]
 fn a_journalled_put_too_large_for_one_entry_keeps_the_old_file() {
     let img = scratch("write-study/base.img", "cli-put-over-large");
-    let old = pattern(4 << 20, 97);
-    let new = pattern(6 << 20, 101);
+    let scale = journal_scale(&img);
+    let old = pattern((4 << 20) * scale, 97);
+    let new = pattern((6 << 20) * scale, 101);
     let old_source = img.with_extension("old");
     let new_source = img.with_extension("new");
     std::fs::write(&old_source, &old).unwrap();
@@ -3120,7 +3137,8 @@ fn a_journalled_put_too_large_for_one_entry_keeps_the_old_file() {
 #[test]
 fn a_journalled_rm_too_large_for_one_entry_keeps_the_file() {
     let img = scratch("write-study/base.img", "cli-rm-over-large");
-    let old = pattern(4 << 20, 103);
+    let scale = journal_scale(&img);
+    let old = pattern((4 << 20) * scale, 103);
     let source = img.with_extension("old");
     std::fs::write(&source, &old).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_rust-fs-bcachefs"))

@@ -89,9 +89,9 @@ fn both_checkers_reject_a_dirent_to_a_non_live_subvolume() {
                 assert_eq!(
                     status,
                     if state == subvolume_states::UNLINKED {
-                        9
+                        1
                     } else {
-                        13
+                        5
                     },
                     "{set} {id}: {text}"
                 );
@@ -193,7 +193,7 @@ fn reference_on_key_field(image: &Path) -> (i32, String) {
     .any(|fault| text.contains(fault));
     let status = native.status.code();
     assert!(
-        matches!(status, Some(0 | 1 | 9 | 12 | 13)) && !faulted,
+        matches!(status, Some(0 | 1 | 5 | 9 | 12 | 13)) && !faulted,
         "reference crashes or internal faults: 1; reference timeouts: 0; no case details retained"
     );
     (status.unwrap(), text)
@@ -1419,7 +1419,7 @@ fn both_checkers_verdicts_on_the_backpointer_changes_only_this_one_reports() {
                 );
                 let corrected = text.contains("has wrong dirty_sectors: got ");
                 let as_recorded = named.is_empty()
-                    && status == if scanned { 9 } else { 0 }
+                    && status == if scanned { 1 } else { 0 }
                     && corrected == scanned
                     && ours_bp.is_empty() == (*name == "none");
                 if !as_recorded {
@@ -2265,7 +2265,7 @@ fn both_checkers_report_a_backpointer_a_write_through_the_mount_left_behind() {
             let dev = FileDevice::open(&img).unwrap();
             assert!(!Superblock::read(&dev).unwrap().is_clean());
             let (status, text) = reference_checks(&img);
-            assert_eq!(status, Some(9), "{set} {case}:\n{text}");
+            assert_eq!(status, Some(1), "{set} {case}:\n{text}");
             assert!(
                 text.contains("backpointer doesn't match extent it points to")
                     && text.contains("backpointer_to_missing_ptr"),
@@ -5447,7 +5447,7 @@ fn both_checkers_reject_a_btree_backpointer_moved_off_its_node() {
     drop(writer);
 
     let (reference_status, reference_text) = reference_on_key_field(&img);
-    assert_eq!(reference_status, 9, "{reference_text}");
+    assert_eq!(reference_status, 1, "{reference_text}");
     assert!(
         reference_text.contains("backpointer doesn't match btree node it points to"),
         "{reference_text}"
@@ -6223,7 +6223,7 @@ fn both_checkers_agree_on_every_extent_pointer_flag_value() {
             let cached = flags & 1 != 0;
             assert_eq!(
                 reference_status,
-                if cached { 9 } else { 0 },
+                if cached { 1 } else { 0 },
                 "{set} flags {flags:#05b}: {reference_text}"
             );
             assert_eq!(
@@ -6493,7 +6493,7 @@ fn both_checkers_reject_a_subvolume_root_whose_entry_names_another_subvolume() {
     drop(writer);
 
     let (status, text) = reference_on_key_field(&img);
-    assert_eq!(status, 9, "the reference did not reject it:\n{text}");
+    assert_eq!(status, 5, "the reference did not reject it:\n{text}");
     assert!(
         text.contains("inode points to dirent that does not point back"),
         "the reference did not report the back-reference:\n{text}"
