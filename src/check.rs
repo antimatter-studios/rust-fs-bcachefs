@@ -2691,19 +2691,22 @@ fn recorded_key_version(sb: &Superblock) -> Option<u64> {
 /// (`bkey_version_in_future`), and accepted any version on an accounting
 /// key, whose versions come from journal positions (S1 9.2.5;
 /// docs/clean-room.md, "A key version past the recorded maximum").
+/// The reference compares only the low 64 bits (`version_lo`) with the
+/// recorded maximum: it accepted a nonzero `version_hi` alone on `lz4.img`
+/// (seed 59 of #1014) while still naming `version_lo` past the maximum.
 fn check_key_version(id: u8, k: &Bkey, recorded: Option<u64>, r: &mut Report) {
     let Some(max) = recorded else { return };
     if id == ACCOUNTING {
         return;
     }
-    let version = (u128::from(k.version_hi) << 64) | u128::from(k.version_lo);
-    if version > u128::from(max) {
+    if k.version_lo > max {
         r.add(
             "bkey_version_in_future",
             format!(
-                "btree {}: {} at version {version}, past the recorded maximum {max}",
+                "btree {}: {} at version {}, past the recorded maximum {max}",
                 journal::btree_name(id),
-                k.pos
+                k.pos,
+                k.version_lo
             ),
         );
     }
