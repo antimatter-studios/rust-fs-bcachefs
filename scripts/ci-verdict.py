@@ -31,12 +31,15 @@ def with_gates(names):
 ALL = with_gates(BASE)
 
 
-def verdict(needs, event, reproducer, code, title="", draft=""):
+def verdict(needs, event, reproducer, code, title="", draft="", labelled=""):
     if set(needs) != ALL:
         return ["dependency set differs from the declared CI contract"]
-    if event == "pull_request" and draft == "true":
-        return ["a draft pull request runs no pipeline; ci-ok fails until it is ready"]
-    if event == "pull_request" and draft not in {"", "false"}:
+    if event == "pull_request" and draft == "true" and labelled != "true":
+        return [
+            "the pipeline did not run (a draft without the run-pipeline:true label); "
+            "add the label to run it, or mark the pull request ready for review"
+        ]
+    if event == "pull_request" and draft not in {"", "false", "true"}:
         return ["the pull request's draft flag must be true or false"]
     if event == "workflow_dispatch" and reproducer != "full":
         selected = {
@@ -114,6 +117,22 @@ def check_contract():
     skipped = {name: {"result": "skipped"} for name in ALL}
     if not verdict(skipped, "pull_request", "", "", draft="true"):
         raise AssertionError("a draft pull request was accepted")
+    full = {
+        name: {"result": "success" if name in with_gates(QUICK | FULL) else "skipped"}
+        for name in ALL
+    }
+    for labelled in ("", "false", "unknown"):
+        if not verdict(
+            full, "pull_request", "", "true", draft="true", labelled=labelled
+        ):
+            raise AssertionError((labelled, "an unlabelled draft was accepted"))
+    if verdict(full, "pull_request", "", "true", draft="true", labelled="true"):
+        raise AssertionError("a labelled draft whose jobs passed was refused")
+    for code in ("", "true"):
+        if not verdict(
+            skipped, "pull_request", "", code, draft="true", labelled="true"
+        ):
+            raise AssertionError((code, "a labelled draft that ran nothing was accepted"))
     if not verdict({name: {"result": "success" if name in with_gates(QUICK | FULL) else "skipped"} for name in ALL}, "pull_request", "", "true", draft="unknown"):
         raise AssertionError("an unknown draft flag was accepted")
     if verdict({name: {"result": "success" if name in with_gates(QUICK | FULL) else "skipped"} for name in ALL}, "pull_request", "", "true", draft="false"):
@@ -137,6 +156,7 @@ def main():
         os.environ["CODE"],
         os.environ["TITLE"],
         os.environ.get("DRAFT", ""),
+        os.environ.get("LABELLED", ""),
     )
     for error in errors:
         print(f"::error::{error}")

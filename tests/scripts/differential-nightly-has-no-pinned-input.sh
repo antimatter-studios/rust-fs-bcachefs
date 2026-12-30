@@ -48,8 +48,8 @@ NUMBERED = re.compile(r"(?<![\w.])\d{9,}(?![\w.])")
 
 def evaluate(expr, ctx, status):
     """An `if:` or `${{ }}` expression, as GitHub evaluates it: && and ||
-    return an operand, ! negates, a missing value reads as '', and a status
-    function answers from `status`."""
+    return an operand, ! negates, a missing value reads as '', `list.*.key` is
+    that key of each entry, and a status function answers from `status`."""
     expr = expr.strip()
     if expr.startswith("${{") and expr.endswith("}}"):
         expr = expr[3:-2]
@@ -59,13 +59,20 @@ def evaluate(expr, ctx, status):
     py = re.sub(r"\bcontains\(", "_contains(", py)
     py = re.sub(r"\bformat\(", "_fmt(", py)
     py = re.sub(
-        r"\b(github|inputs|env|runner)((?:\.[\w-]+)+)",
+        r"\b(github(?:\.[\w-]+)+)\.\*\.([\w-]+)",
+        lambda m: "_each(%r, %r)" % (m.group(1), m.group(2)),
+        py,
+    )
+    py = re.sub(
+        r"(?<!')\b(github|inputs|env|runner)((?:\.[\w-]+)+)",
         lambda m: "_ctx(%r)" % (m.group(1) + m.group(2)),
         py,
     )
     py = py.replace("&&", " and ").replace("||", " or ")
     py = re.sub(r"!(?!=)", " not ", py)
-    py = py.replace("true", "True").replace("false", "False")
+    # The literals true and false, and not the same words inside a string.
+    py = re.sub(r"'[^']*'|\b(?:true|false)\b",
+                lambda m: {"true": "True", "false": "False"}.get(m.group(0), m.group(0)), py)
 
     def lookup(path):
         value = ctx
@@ -86,6 +93,7 @@ def evaluate(expr, ctx, status):
         "_contains": contains,
         "_fmt": lambda t, *a: re.sub(r"\{(\d+)\}", lambda m: str(a[int(m.group(1))]), t),
         "_ctx": lookup,
+        "_each": lambda path, key: [entry.get(key) for entry in lookup(path) or []],
         "True": True,
         "False": False,
     }

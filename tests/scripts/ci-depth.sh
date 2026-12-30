@@ -29,11 +29,13 @@ events = doc.get("on", doc.get(True))
 assert {"pull_request", "merge_group", "workflow_dispatch", "workflow_call"} <= set(events), events
 assert not (events.get("pull_request") or {}).get("branches"), "all stack bases need PR checks"
 jobs = doc["jobs"]
-# Every job carries the draft guard: true on every event but a draft pull
-# request's own push, which is not a change being judged. What the job's
-# condition says beyond it is what these checks read.
+# Every job carries the draft guard: true on every event but one of a draft
+# pull request without the label run-pipeline:true (#913), which is not a
+# change being judged. What the job's condition says beyond it is what these
+# checks read.
 DRAFT_GUARD = ("github.event_name != 'pull_request' "
-               "|| !github.event.pull_request.draft")
+               "|| !github.event.pull_request.draft "
+               "|| contains(github.event.pull_request.labels.*.name, 'run-pipeline:true')")
 def without_guard(condition):
     if condition is None:
         return None
@@ -216,18 +218,23 @@ with tempfile.TemporaryDirectory() as tmp:
             PR_HEAD=docs,
         ) == ["code=" + decision], title
 
-def verdict(code, results, event=None, reproducer=None, title="", draft="false"):
+def verdict(code, results, event=None, reproducer=None, title="", draft="false",
+            labelled="false"):
     event = event or ("workflow_dispatch" if code == "true" else "pull_request")
     if reproducer is None:
         reproducer = "full" if event == "workflow_dispatch" else ""
     env = dict(os.environ, CODE=code, NEEDS=json.dumps(results), FULL_JOBS=json.dumps(sorted(full)),
-               EVENT=event, REPRODUCER=reproducer, TITLE=title, DRAFT=draft)
+               EVENT=event, REPRODUCER=reproducer, TITLE=title, DRAFT=draft,
+               LABELLED=labelled)
     return subprocess.run(["bash", "-c", aggregate["run"]], env=env,
                           cwd=Path(sys.argv[1]).resolve().parents[2], capture_output=True, text=True)
 
 assert aggregate["env"].get("DRAFT") == "${{ github.event.pull_request.draft }}", (
     "ci-ok must be told whether its pull request run is a draft"
 )
+assert aggregate["env"].get("LABELLED") == (
+    "${{ contains(github.event.pull_request.labels.*.name, 'run-pipeline:true') }}"
+), "ci-ok must be told whether its draft carries run-pipeline:true"
 success = {n: {"result": "skipped" if n in focused else "success"} for n in jobs["ci-ok"]["needs"]}
 quick = {n: {"result": "skipped" if n in full | focused else "success"} for n in success}
 for code, results in [("true", success), ("false", quick)]:
@@ -268,8 +275,8 @@ for results, code in [(success, "true"), (quick, "false")]:
             bad[name] = {"result": state}
             assert verdict(code, bad).returncode != 0, (code, name, state)
 
-# The draft-then-ready sequence: every job but ci-ok skips a draft's push, so
-# ci-ok runs there with nothing passed and refuses it. Without that failure a
+# The draft-then-ready sequence: every job but ci-ok skips the push of a draft
+# without the label, so ci-ok runs there with nothing passed and refuses it. Without that failure a
 # skipped required ci-ok would let the head read CLEAN. The promotion
 # (ready_for_review) starts a full run whose record passes.
 draft_skipped = {n: {"result": "skipped"} for n in jobs["ci-ok"]["needs"]}
@@ -279,6 +286,23 @@ assert draft_run.returncode != 0, "a draft run passed ci-ok"
 assert "draft" in (draft_run.stdout + draft_run.stderr), (
     "a draft run did not name the draft verdict", draft_run.stdout, draft_run.stderr
 )
+assert "run-pipeline:true" in (draft_run.stdout + draft_run.stderr), (
+    "a draft run did not name the label that runs its pipeline",
+    draft_run.stdout, draft_run.stderr
+)
+# A draft without the label fails whatever its jobs say, and so does one whose
+# label state is missing or unknown.
+for labelled in ["false", "", "unknown"]:
+    assert verdict("true", success, "pull_request", draft="true",
+                   labelled=labelled).returncode != 0, ("draft", labelled)
+# A labelled draft is judged like a ready pull request: green only when the
+# jobs its diff calls for ran and passed.
+for code, results in [("true", success), ("false", quick)]:
+    labelled_run = verdict(code, results, "pull_request", draft="true", labelled="true")
+    assert labelled_run.returncode == 0, labelled_run.stdout + labelled_run.stderr
+for code, results in [("", draft_skipped), ("true", quick), ("true", draft_skipped)]:
+    assert verdict(code, results, "pull_request", draft="true",
+                   labelled="true").returncode != 0, ("a labelled draft passed unrun", code)
 ready_run = verdict("true", success, "pull_request", title="fix: the checker reads",
                     draft="false")
 assert ready_run.returncode == 0, ready_run.stdout + ready_run.stderr
