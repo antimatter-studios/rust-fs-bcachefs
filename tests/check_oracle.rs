@@ -4503,8 +4503,8 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
     // A bucket waits for discard only while its alloc key keeps the flag: the
     // newest reference leaves some keys with the data type and the flag
     // cleared, so the first data-type-only key is not necessarily waiting.
-    const ALLOC_FLAGS: usize = 32;
-    const NEED_DISCARD_FLAG: u16 = 0x80;
+    const ALLOC_FLAGS: usize = 8;
+    const NEED_DISCARD_FLAG: u16 = 0x1;
     // The nightly's change was to whiteout; the others bound the rule.
     const TYPES: [(&str, u8); 5] = [
         ("deleted", key_type::DELETED),

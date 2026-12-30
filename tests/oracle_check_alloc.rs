@@ -53,10 +53,10 @@ const BUCKET_GENS_KEY: u8 = 30;
 /// An alloc_v4 key's data type: byte 6 of its second word; 3 btree, 4 user
 /// (docs/clean-room.md, "Allocating space").
 const ALLOC_DATA_TYPE: usize = 14;
-/// An alloc_v4 key's flags word: bit 7 is the need_discard flag
-/// (docs/clean-room.md, "Allocating space").
-const ALLOC_FLAGS: usize = 32;
-const NEED_DISCARD_FLAG: u16 = 0x80;
+/// An alloc_v4 key's flags byte: byte 0 of word 1, bit 0 is the
+/// need_discard flag (docs/clean-room.md, "Allocating space").
+const ALLOC_FLAGS: usize = 8;
+const NEED_DISCARD_FLAG: u16 = 0x1;
 const DATA_BTREE: u8 = 3;
 const DATA_USER: u8 = 4;
 const DATA_NEED_DISCARD: u8 = 9;
