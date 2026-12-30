@@ -132,3 +132,11 @@ ours-only	node	check:inode_i_sectors_wrong	#701: this crate reports a wrong inod
 # ("Checksummed inline data", #959) from black-box 1.40.2 images; the reference
 # checker does not read inline-data checksums. Mirrors the extent_data line.
 ours-only	node	walk-read:bad-checksum(inline data)	#994: not a defect: this crate verifies inline-data checksums, which the reference checker does not read
+
+# Nightly run 52746939967 (2026-12-30, main 90e7f11, reference checker
+# 1.40.2+git20261229203156.44e3d2be544f), one ours-only case on a re-stamped
+# key value of kernel-rootsnap.img (seed 1665423): the same reference-checker
+# gap as #994 (docs/clean-room.md, "Checksummed inline data", #959), reported
+# under structure key-value. Owner standing policy of 2026-12-29 on #994:
+# record the measured baseline line; no driver change.
+ours-only	key-value	walk-read:bad-checksum(inline data)	#1009: not a defect: this crate verifies inline-data checksums, which the reference checker does not read

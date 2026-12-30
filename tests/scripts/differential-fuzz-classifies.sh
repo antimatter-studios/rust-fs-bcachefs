@@ -384,8 +384,8 @@ done
 printf 'ref-only\tjset\tbad btree header at #, fixing\t#0\n' >>"$tmp/baseline"
 classify || fail "every class is in the baseline, and the run failed: $(cat "$tmp/stdout")"
 
-# The committed baseline parses and records the #994 inline-data checksum
-# class as a reference-checker gap, not a defect in this crate.
+# The committed baseline parses and records the #994 and #1009 inline-data
+# checksum classes as reference-checker gaps, not defects in this crate.
 python3 - "$PY" "$REPO/fuzz/differential-baseline.tsv" >"$tmp/committed-baseline.txt" 2>&1 <<'PY' || fail "the committed baseline does not cover #994: $(cat "$tmp/committed-baseline.txt")"
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("differential", sys.argv[1])
@@ -395,6 +395,10 @@ known = d.read_baseline(sys.argv[2])
 key = ("ours-only", "node", "walk-read:bad-checksum(inline data)")
 assert d.baseline_key(known, key) == key, "the committed baseline lacks the #994 inline-data checksum class"
 assert known[key].startswith("#994:"), known[key]
+assert "not a defect" in known[key], known[key]
+key = ("ours-only", "key-value", "walk-read:bad-checksum(inline data)")
+assert d.baseline_key(known, key) == key, "the committed baseline lacks the #1009 key-value inline-data checksum class"
+assert known[key].startswith("#1009:"), known[key]
 assert "not a defect" in known[key], known[key]
 PY
 
