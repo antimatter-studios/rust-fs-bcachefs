@@ -1667,12 +1667,18 @@ fn both_checkers_agree_on_a_key_version_past_the_recorded_maximum() {
         drop(dev);
         assert!(originals.len() >= 5, "{set}: too few btrees hold a key");
         for (id, original) in &originals {
-            for version in [1u64, 1 << 46] {
-                let img = dir.path().join(format!("{set}-{id}-{version}.img"));
+            // #1014: the reference compares only the low 64 bits with the
+            // recorded maximum, so a nonzero version_hi alone is accepted,
+            // while a version_lo past the maximum is still named.
+            for (version_hi, add) in [(0u32, 1u64), (0, 1 << 46), (1, 0), (0xffff_fffe, 0), (1, 1)]
+            {
+                let img = dir
+                    .path()
+                    .join(format!("{set}-{id}-{version_hi}-{add}.img"));
                 common::copy_sparse(fixture(&format!("{set}.img")), &img);
                 let mut key = original.clone();
-                key.version_hi = 0;
-                key.version_lo = original.version_lo + version;
+                key.version_hi = version_hi;
+                key.version_lo = original.version_lo + add;
                 let mut writer = Writer::open(FileDevice::open_rw(&img).unwrap()).unwrap();
                 writer.insert(*id, vec![key.clone()]).unwrap();
                 drop(writer);
@@ -1680,7 +1686,7 @@ fn both_checkers_agree_on_a_key_version_past_the_recorded_maximum() {
                 let sb = Superblock::read(&dev).unwrap();
                 assert!(
                     btree::walk(&dev, &sb, *id).unwrap().contains(&key),
-                    "{set} btree {id}: the key at version {} is not stored as written",
+                    "{set} btree {id}: the key at version {version_hi}:{} is not stored as written",
                     key.version_lo
                 );
                 drop(dev);
@@ -1696,8 +1702,8 @@ fn both_checkers_agree_on_a_key_version_past_the_recorded_maximum() {
                     .iter()
                     .any(|p| p.kind == "bkey_version_in_future");
                 let line = format!(
-                    "{set} btree {id} key {} type {} at version {}: reference exit {status} \
-                     {printed:?}; ours {:?}",
+                    "{set} btree {id} key {} type {} at version {version_hi}:{}: reference exit \
+                     {status} {printed:?}; ours {:?}",
                     key.pos,
                     key.key_type,
                     key.version_lo,

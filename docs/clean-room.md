@@ -4170,11 +4170,24 @@ key's version by 1 and by 2^46 in extents, inodes, dirents and alloc
 drew "check_allocations...key version number higher than recorded 0" and
 exit 12, sixteen of sixteen. Both accounting changes were clean.
 
+Differential dispatch run 52785317742 (#1014) mutated a re-stamped `lz4.img`
+node (seed 59) so one extent key had `version_hi = 0xfffffffe` and
+`version_lo = 0`, while the recorded maximum was 0. The reference exited 0
+(clean), and this checker named `bkey_version_in_future`. Black-box checks
+with reference 1.40.2 on copies of the same `lz4.img` (node at byte
+3342336, key at `2147483914:1:U32_MAX`, recorded maximum 0): `version_hi = 1,
+version_lo = 0` exited 0 (clean); `version_hi = 0xfffffffe, version_lo = 0`
+exited 0 (clean); `version_hi = 0, version_lo = 1` exited 4 with
+"check_allocations...key version number higher than recorded 0"; `version_hi
+= 1, version_lo = 1` exited 4 with the same finding; `version_hi = 0,
+version_lo = 542` exited 4. So the reference compares only the low 64 bits
+(`version_lo`) with the recorded maximum and ignores `version_hi`.
+
 **What the checker does.** On a cleanly shut down image it names
-`bkey_version_in_future` for a key outside accounting whose 96-bit version
-exceeds the clean section's recorded maximum. **Open question:** after an
-unclean shutdown the maximum is in the journal. No run has measured that,
-so such an image is not judged.
+`bkey_version_in_future` for a key outside accounting whose `version_lo`
+exceeds the clean section's recorded maximum; `version_hi` is not compared.
+**Open question:** after an unclean shutdown the maximum is in the journal.
+No run has measured that, so such an image is not judged.
 
 ## An lru entry under another id (#451)
 
