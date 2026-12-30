@@ -6244,7 +6244,12 @@ mod tests {
             (btree_id::ALLOC, 0, 0, Some(0), false),
             (btree_id::EXTENTS, 0, 541, Some(541), false),
             (btree_id::EXTENTS, 0, 542, Some(541), true),
-            (btree_id::EXTENTS, 1, 0, Some(u64::MAX), true),
+            // #1014: the reference compares only the low 64 bits with the
+            // recorded maximum, so a nonzero version_hi alone is accepted.
+            (btree_id::EXTENTS, 1, 0, Some(0), false),
+            (btree_id::EXTENTS, 0xffff_fffe, 0, Some(0), false),
+            (btree_id::EXTENTS, 1, 1, Some(0), true),
+            (btree_id::EXTENTS, 1, 542, Some(541), true),
             (ACCOUNTING, 0, 201_863_463_475, Some(0), false),
             (btree_id::EXTENTS, 0, 1, None, false),
         ] {
