@@ -4447,3 +4447,24 @@ Black-box observation against reference
   backpointer-changes test records reference findings and ignores this
   progress line. Its exit status and verdicts (0 with balanced totals, 1 with
   `alloc_key_dirty_sectors_wrong` when the totals disagree) are unchanged.
+
+## Which subvolume root inode owns bi_subvol (#834, #978)
+
+Black-box observation against reference `1.40.2` on the 1.40 fixtures
+(`default`, `aged`, `kernel`, `kernel-rootsnap`) with this crate's writer
+changing only subvolume 1's root inode:
+
+- Subvolume 1's entry names its root inode and its own snapshot (for
+  `kernel-rootsnap`, inode 4096 at snapshot 4294967293). Setting that key's
+  `bi_subvol` to 0, 2 or 4000 makes the reference exit 1 and print
+  `subvol root 4096:<snapshot> has wrong bi_subvol field: got <value>, should
+  be 1` and count `subvol_root_wrong_bi_subvol`; this checker reports
+  `subvol_root_wrong_bi_subvol` for all twelve cases.
+- `kernel-rootsnap` also holds an ancestor version of the same root inode at
+  snapshot 4294967295. Changing that key instead is the old-version case: the
+  reference prints `old version in snapshot 4294967295 of a subvolume root has
+  bi_subvol 0` and counts `inode_snapshot_subvol_root_mismatch` only when
+  `bi_subvol` is 0; it accepts 2 and leaves the 4000 value to its
+  `accounting_mismatch` finding. The earlier #1004 wording expectation came
+  from mutating that ancestor key; the oracle test now changes the subvolume's
+  own root inode and expects `has wrong bi_subvol field` for every value.
