@@ -1314,7 +1314,15 @@ fn both_checkers_verdicts_on_the_backpointer_changes_only_this_one_reports() {
     assert_seen_by_reference(&dir);
     let backpointer_lines = |text: &str| -> Vec<String> {
         text.lines()
-            .filter(|l| l.contains("backpointer") && !l.contains("... done"))
+            // Reference 1.40 prints a progress line naming missing
+            // backpointers while check_extents_to_backpointers runs; it is
+            // not a finding (docs/clean-room.md, "Reference 1.40's fixture
+            // geometry and progress lines").
+            .filter(|l| {
+                l.contains("backpointer")
+                    && !l.contains("... done")
+                    && !l.contains("check_extents_to_backpointers...")
+            })
             .map(str::to_owned)
             .collect()
     };
@@ -2436,7 +2444,11 @@ fn both_checkers_agree_on_btree_backpointer_field_mutations() {
             let dir = ScratchDir::new("check-node-backpointer-fields");
             assert_seen_by_reference(&dir);
             let img = dir.into_image(format!("child-{child}-byte-{byte}.img"));
-            common::copy_sparse(fixture("default.img"), &img);
+            // Reference 1.40's default image holds its INODES root at level
+            // 0, so the interior root and leaf children come from
+            // kernel-rootsnap (docs/clean-room.md, "Reference 1.40's
+            // fixture geometry and progress lines").
+            common::copy_sparse(fixture("kernel-rootsnap.img"), &img);
             let (bad, text) = reference_finds_a_problem(&img);
             assert!(!bad, "the unchanged fixture must be clean:\n{text}");
             assert!(check(&FileDevice::open(&img).unwrap()).unwrap().clean());
@@ -2450,7 +2462,7 @@ fn both_checkers_agree_on_btree_backpointer_field_mutations() {
                 .unwrap();
             assert_eq!(
                 root.level, 1,
-                "the fixture supplies an interior root and leaf children"
+                "kernel-rootsnap supplies an interior inodes root and leaf children"
             );
             let mut key = bkey::decode(
                 &root.key,
@@ -5406,8 +5418,11 @@ fn both_checkers_reject_a_btree_backpointer_moved_off_its_node() {
 
     const BACKPOINTERS: u8 = 13;
     const KEY_BACKPOINTER: u8 = 28;
+    // Reference 1.40's kernel-rootsnap xattrs leaf backpointer targets the
+    // first quarter of the key space, (1<<62)-1 (docs/clean-room.md,
+    // "Reference 1.40's fixture geometry and progress lines").
     let target = Bpos {
-        inode: (1u64 << 61) - 1,
+        inode: (1u64 << 62) - 1,
         offset: u64::MAX,
         snapshot: u32::MAX,
     };
