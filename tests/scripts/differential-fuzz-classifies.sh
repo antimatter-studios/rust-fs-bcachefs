@@ -400,6 +400,10 @@ key = ("ours-only", "key-value", "walk-read:bad-checksum(inline data)")
 assert d.baseline_key(known, key) == key, "the committed baseline lacks the #1009 key-value inline-data checksum class"
 assert known[key].startswith("#1009:"), known[key]
 assert "not a defect" in known[key], known[key]
+key = ("ref-only", "unchanged", "journal_replay...journal replay: to journal order at entry #, memory short")
+assert d.baseline_key(known, key) == key, "the committed baseline lacks the #1003 journal-replay memory-short class"
+assert known[key].startswith("#1003:"), known[key]
+assert "ref-only, unchanged" in known[key], known[key]
 PY
 
 # A control this crate calls damaged.
