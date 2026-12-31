@@ -119,7 +119,7 @@ printf 'kept\n' >"$named/zz-kept"
 if command -v cygpath >/dev/null 2>&1 || [ "$(uname -s)" = Darwin ]; then
     # macOS and Windows hold 86 ideographs (86 UTF-16 units, 258 UTF-8 bytes)
     # but bcachefs names hold at most 255 bytes.
-    bad="$(python3 -c 'print("日" * 86, end="")')"
+    bad="$(python3 -c 'import sys; sys.stdout.buffer.write(("日" * 86).encode("utf-8"))')"
 else
     bad="$(printf 'bad\377name')"
 fi

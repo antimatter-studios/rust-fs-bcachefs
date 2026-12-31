@@ -109,7 +109,8 @@ if command -v cygpath >/dev/null 2>&1; then
     check 'its contents are published' reads /imported-one attributed
     run "$one" /no-flag
     check "without the flag it imports ($(cat "$SANDBOX/err"))" test "$status" -eq 0
-    check 'without the flag it is one completed item' jreport '.completed == 1 and .refused == 0 and .failed == 0'
+    check 'without the flag it creates the file' jreport '.destination == "/no-flag" and .created == true and .replaced == false'
+    check 'without the flag the file reads back' reads /no-flag attributed
     tree="$SANDBOX/tree"
     mkdir -p "$tree/sub"
     printf 'in a tree\n' >"$tree/sub/file"
