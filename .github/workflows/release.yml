@@ -94,10 +94,15 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml@f0d455ca5b064e7c329eef781f7fc11be81eb161 # v0.7.2
+    uses: antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml@95594bd352781e0429f8bf0a969a9d3f6b7147be # v0.8.0
     with:
-      core-ref: v0.7.2
+      core-ref: v0.8.0
       toolchain: 1.95.0
+      # The release is created as a draft with its .crate by `publish`
+      # (rust-fs-core#674, #675); release-cli's attach job refuses to publish
+      # it until it holds that crate and every tool, so it never becomes
+      # latest before the tools are attached.
+      crate: true
 
   publish-gate:
     needs: [verify-tag, ci]
@@ -114,10 +119,9 @@ jobs:
     needs: [verify-tag, ci, publish-gate]
     runs-on: ${{ needs.publish-gate.outputs.runner }}
     environment: release
-    # The only job with any write grant, because it is the only one that
-    # needs one: an OIDC token for crates.io trusted publishing and for
-    # signing the attestation, the attestation store, and the release the
-    # .crate is attached to.
+    # A write grant for the draft release the .crate is attached to, beside
+    # the OIDC token for crates.io trusted publishing and the attestation
+    # store. `cli` holds its own write grant for release-cli's attach job.
     permissions:
       id-token: write
       attestations: write
@@ -262,7 +266,13 @@ jobs:
         with:
           tag: ${{ github.ref_name }}
           output-file: ${{ runner.temp }}/release-notes.md
-      - name: attach the crate to the GitHub release
+
+      # A DRAFT, SO ONLY release-cli PUBLISHES IT (rust-fs-core#674, #675).
+      # A public release is what an install from latest gets, so the release
+      # stays a draft until release-cli's attach job has uploaded every tool
+      # and checked the assets back from GitHub. `cli` passes `crate: true`,
+      # so that job refuses to publish until this crate is attached too.
+      - name: attach the crate to a draft GitHub release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -272,6 +282,7 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release edit "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
           else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+              --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
           gh release upload "$GITHUB_REF_NAME" target/package/*.crate --clobber
