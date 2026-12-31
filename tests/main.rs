@@ -15,6 +15,7 @@ mod check_oracle_subvol_root;
 mod cli_export_tree_args;
 #[cfg(feature = "cli")]
 mod cli_never_started;
+mod ffi_is_opt_in;
 mod fixture_oracles;
 mod oracle_check_measured_keys;
 mod oracle_check_nightly_accounting;

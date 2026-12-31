@@ -25,10 +25,10 @@ export CARGO_BUILD_JOBS=1 CARGO_PROFILE_TEST_DEBUG=0 CHECK_ORACLE_TEST="$test_na
 FS_CORE_CALLER=/repo bash /share/siblings/rust-fs-core/scripts/guest-rust-run.sh \
     fs-bcachefs /share rust-fs-core -- bash -c '
         set -euo pipefail
-        nice -n 10 cargo test --locked --features write --test main --no-run --quiet
+        nice -n 10 cargo test --locked --features write,ffi --test main --no-run --quiet
         mkdir -p tmp/logs
         set +e
-        scripts/test-scratch-run.sh cargo test --locked --features write --test main -- \
+        scripts/test-scratch-run.sh cargo test --locked --features write,ffi --test main -- \
             "check_oracle::$CHECK_ORACLE_TEST" --exact --test-threads=1 --nocapture \
             2>&1 | tee tmp/logs/check-oracle-focused.log
         status=${PIPESTATUS[0]}

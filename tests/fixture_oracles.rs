@@ -1,5 +1,6 @@
 //! Integration cases backed by recorded oracle fixtures, including the C ABI.
 
+#[cfg(feature = "ffi")]
 #[path = "capi.rs"]
 mod capi;
 #[path = "oracle_aged.rs"]
@@ -10,8 +11,10 @@ mod oracle_alloc_damage;
 mod oracle_bgcompress;
 #[path = "oracle_blacklist.rs"]
 mod oracle_blacklist;
+#[cfg(feature = "ffi")]
 #[path = "oracle_capi.rs"]
 mod oracle_capi;
+#[cfg(all(feature = "write", feature = "ffi"))]
 #[path = "oracle_capi_write.rs"]
 mod oracle_capi_write;
 #[path = "oracle_casefold.rs"]

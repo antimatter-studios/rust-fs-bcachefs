@@ -263,7 +263,6 @@ dependencies = [
  "caseless",
  "chacha20",
  "crc32c",
- "libc",
  "lz4_flex",
  "miniz_oxide",
  "poly1305",

@@ -12,15 +12,17 @@
 
 pub mod bkey;
 pub mod btree;
+#[cfg(feature = "ffi")]
 #[allow(non_camel_case_types)]
 pub mod capi;
-#[cfg(feature = "write")]
+#[cfg(all(feature = "write", feature = "ffi"))]
 #[allow(non_camel_case_types)]
 pub mod capi_write;
 pub mod check;
 pub mod compress;
 pub mod crypt;
 pub mod csum;
+pub(crate) mod epoch;
 pub mod error;
 pub mod extent;
 pub mod fs;

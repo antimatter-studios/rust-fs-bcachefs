@@ -298,6 +298,10 @@ jobs:
           fi
       - name: chore test:unit
         run: chore test:unit
+      - name: the built library defines every C function its headers declare
+        # `ffi` is opt-in (#641): a staticlib built without it has no C entry
+        # points, and only the archive itself can show that.
+        run: chore check:c-abi-symbols
       - name: chore test:scripts
         run: chore test:scripts
       # EVERY TEST BY NAME, WITH ITS OUTCOME: tmp/logs/<tier>-outcomes.tsv,

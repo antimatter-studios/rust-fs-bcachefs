@@ -102,6 +102,7 @@ fn the_passphrase_opens_every_file_with_the_reference_bytes() {
     }
 }
 
+#[cfg(feature = "ffi")]
 #[test]
 fn the_c_abi_mounts_and_reads_the_sealed_image() {
     use fs_bcachefs::capi::*;
