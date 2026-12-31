@@ -17,7 +17,7 @@ if [ ! -f "$base" ]; then
 fi
 
 # sha FILE: FILE's SHA-256, computed here and not by the tool.
-sha() { shasum -a 256 <"$1" | cut -d' ' -f1; }
+sha() { sha256 <"$1" | cut -d' ' -f1; }
 # jreport [JQ OPTION...] FILTER: the last report satisfies FILTER.
 jreport() { jq -e "$@" "$SANDBOX/report" >/dev/null; }
 # staged IMAGE: the staged names left in /d, one per line.

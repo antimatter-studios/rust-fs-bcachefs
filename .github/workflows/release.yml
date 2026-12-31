@@ -103,6 +103,8 @@ jobs:
       # it until it holds that crate and every tool, so it never becomes
       # latest before the tools are attached.
       crate: true
+      # Package the Windows zips too (#614/#618): every driver ships them.
+      windows: true
 
   publish-gate:
     needs: [verify-tag, ci]

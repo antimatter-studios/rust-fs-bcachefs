@@ -990,6 +990,220 @@ jobs:
           scripts/work-volume.sh
           scripts/job-memory.sh report 2>&1 | tee tmp/logs/job-memory.txt
 
+  cli-windows-x86_64-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: [changes, fixtures]
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick windows-x64
+
+  cli-windows-x86_64:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    name: cli (Windows x86_64, the release zip's tools on PATH)
+    needs: [changes, fixtures, cli-windows-x86_64-gate]
+    runs-on: ${{ needs.cli-windows-x86_64-gate.outputs.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Git Bash makes real symlinks, or fails; never a copy in their place.
+      MSYS: winsymlinks:nativestrict
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
+      - name: The rust-fs-core sibling, at chores.yml's pin
+        run: |
+          set -euo pipefail
+          pin() { sed -n "s/^  $1: *//p" chores.yml | tr -d '\r'; }
+          git init --quiet ../rust-fs-core
+          git -C ../rust-fs-core remote add origin "$(pin FS_CORE_URL)"
+          git -C ../rust-fs-core fetch --quiet --depth 1 origin "$(pin FS_CORE_SCRIPTS_REF)"
+          git -C ../rust-fs-core checkout --quiet FETCH_HEAD
+          echo "rust-fs-core at $(pin FS_CORE_SCRIPTS_REF) ($(git -C ../rust-fs-core rev-parse --short HEAD))"
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
+      - name: Cache cargo's downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-${{ runner.arch }}-cli-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-cli-cargo-
+      - name: jq, which the suite reads every report with
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-jq@latest
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixtures
+      # The artifact lands beside the checkout; RUNNER_TEMP is this directory
+      # so unpack-fixtures.sh finds the tarball and its digest on Git Bash,
+      # where an inherited Windows path would be spelled with backslashes.
+      - name: Unpack the fixtures
+        run: |
+          set -euo pipefail
+          RUNNER_TEMP="$PWD" bash scripts/unpack-fixtures.sh
+          ls -1 .vm-share/fixtures | wc -l | xargs echo "fixture files:"
+      # As the release builds them. package-cli.sh refuses a binary that imports
+      # VCRUNTIME140.dll, so this job proves the flag removes the import.
+      - name: Build the tools
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --locked --release --features cli --bin rust-fs-bcachefs --quiet
+      - name: The release zip, packaged and its layout checked
+        id: pack
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          mkdir -p tmp/package
+          cd tmp/package
+          zip="$(bash ../../../rust-fs-core/scripts/package-cli.sh "$version" windows-x86_64 | tail -n 1)"
+          echo "zip=tmp/package/$zip" >> "$GITHUB_OUTPUT"
+      - name: Unpacked as a Windows user would, first on PATH
+        shell: pwsh
+        env:
+          ZIP: ${{ steps.pack.outputs.zip }}
+        run: |
+          $prefix = Join-Path $PWD 'tmp\cli-windows'
+          Expand-Archive -Path $env:ZIP -DestinationPath $prefix -Force
+          Join-Path $prefix 'bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: test:cli, the tools from the zip
+        id: tier
+        env:
+          MSYS_NO_PATHCONV: "1"
+        run: |
+          set -euo pipefail
+          bash ../rust-fs-core/scripts/tier.sh test:cli cli 83 2700 -- scripts/test-cli.sh
+          bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored cli 8010
+      - name: Keep the tier logs
+        if: always() && steps.tier.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tier-logs-cli-windows-x86_64
+          path: tmp/logs/*.log
+          if-no-files-found: error
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/work-volume.sh
+          scripts/job-memory.sh report 2>&1 | tee tmp/logs/job-memory.txt
+
+  cli-windows-arm64-gate:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    needs: [changes, fixtures]
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick windows-arm64
+
+  cli-windows-arm64:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    name: cli (Windows arm64, the release zip's tools on PATH)
+    needs: [changes, fixtures, cli-windows-arm64-gate]
+    runs-on: ${{ needs.cli-windows-arm64-gate.outputs.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Git Bash makes real symlinks, or fails; never a copy in their place.
+      MSYS: winsymlinks:nativestrict
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
+      - name: The rust-fs-core sibling, at chores.yml's pin
+        run: |
+          set -euo pipefail
+          pin() { sed -n "s/^  $1: *//p" chores.yml | tr -d '\r'; }
+          git init --quiet ../rust-fs-core
+          git -C ../rust-fs-core remote add origin "$(pin FS_CORE_URL)"
+          git -C ../rust-fs-core fetch --quiet --depth 1 origin "$(pin FS_CORE_SCRIPTS_REF)"
+          git -C ../rust-fs-core checkout --quiet FETCH_HEAD
+          echo "rust-fs-core at $(pin FS_CORE_SCRIPTS_REF) ($(git -C ../rust-fs-core rev-parse --short HEAD))"
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
+      - name: Cache cargo's downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-${{ runner.arch }}-cli-cargo-deps-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-cli-cargo-
+      - name: jq, which the suite reads every report with
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-jq@latest
+      - uses: actions/download-artifact@v4
+        with:
+          name: fixtures
+      # The artifact lands beside the checkout; RUNNER_TEMP is this directory
+      # so unpack-fixtures.sh finds the tarball and its digest on Git Bash,
+      # where an inherited Windows path would be spelled with backslashes.
+      - name: Unpack the fixtures
+        run: |
+          set -euo pipefail
+          RUNNER_TEMP="$PWD" bash scripts/unpack-fixtures.sh
+          ls -1 .vm-share/fixtures | wc -l | xargs echo "fixture files:"
+      # As the release builds them. package-cli.sh refuses a binary that imports
+      # VCRUNTIME140.dll, so this job proves the flag removes the import.
+      - name: Build the tools
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --locked --release --features cli --bin rust-fs-bcachefs --quiet
+      - name: The release zip, packaged and its layout checked
+        id: pack
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          mkdir -p tmp/package
+          cd tmp/package
+          zip="$(bash ../../../rust-fs-core/scripts/package-cli.sh "$version" windows-arm64 | tail -n 1)"
+          echo "zip=tmp/package/$zip" >> "$GITHUB_OUTPUT"
+      - name: Unpacked as a Windows user would, first on PATH
+        shell: pwsh
+        env:
+          ZIP: ${{ steps.pack.outputs.zip }}
+        run: |
+          $prefix = Join-Path $PWD 'tmp\cli-windows'
+          Expand-Archive -Path $env:ZIP -DestinationPath $prefix -Force
+          Join-Path $prefix 'bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: test:cli, the tools from the zip
+        id: tier
+        env:
+          MSYS_NO_PATHCONV: "1"
+        run: |
+          set -euo pipefail
+          bash ../rust-fs-core/scripts/tier.sh test:cli cli 83 2700 -- scripts/test-cli.sh
+          bash ../rust-fs-core/scripts/test-floor.sh --refuse-ignored cli 8010
+      - name: Keep the tier logs
+        if: always() && steps.tier.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tier-logs-cli-windows-arm64
+          path: tmp/logs/*.log
+          if-no-files-found: error
+      - name: Memory the job held
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          scripts/work-volume.sh
+          scripts/job-memory.sh report 2>&1 | tee tmp/logs/job-memory.txt
+
   semver-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name != 'workflow_dispatch' || inputs.reproducer == 'full')
     needs: changes
@@ -1161,7 +1375,7 @@ jobs:
 
   ci-ok-gate:
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && always()
-    needs: [changes-gate, changes, unit-gate, unit, lint-gate, lint, fixtures-gate, fixtures, oracle-gate, oracle, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, coverage-gate, coverage, guest-write-study-gate, guest-write-study, crc128-native]
+    needs: [changes-gate, changes, unit-gate, unit, lint-gate, lint, fixtures-gate, fixtures, oracle-gate, oracle, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, semver-gate, semver, coverage-gate, coverage, guest-write-study-gate, guest-write-study, crc128-native]
     runs-on: antimatter-vps-gate
     timeout-minutes: 1
     outputs:
@@ -1178,7 +1392,7 @@ jobs:
   ci-ok:
     if: always()
     name: ci-ok
-    needs: [changes-gate, changes, unit-gate, unit, lint-gate, lint, fixtures-gate, fixtures, oracle-gate, oracle, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, semver-gate, semver, coverage-gate, coverage, guest-write-study-gate, guest-write-study, crc128-native, ci-ok-gate]
+    needs: [changes-gate, changes, unit-gate, unit, lint-gate, lint, fixtures-gate, fixtures, oracle-gate, oracle, test-arm64-gate, test-arm64, guest-smoke-gate, guest-smoke, cli-gate, cli, cli-windows-x86_64-gate, cli-windows-x86_64, cli-windows-arm64-gate, cli-windows-arm64, semver-gate, semver, coverage-gate, coverage, guest-write-study-gate, guest-write-study, crc128-native, ci-ok-gate]
     runs-on: ${{ needs.ci-ok-gate.outputs.runner || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -1195,5 +1409,5 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
           DRAFT: ${{ github.event.pull_request.draft }}
           # Retained as an independently checked declaration for ci-depth.
-          FULL_JOBS: '["fixtures", "fixtures-gate", "oracle", "oracle-gate", "test-arm64", "test-arm64-gate", "guest-smoke", "guest-smoke-gate", "cli", "cli-gate", "coverage", "coverage-gate"]'
+          FULL_JOBS: '["fixtures", "fixtures-gate", "oracle", "oracle-gate", "test-arm64", "test-arm64-gate", "guest-smoke", "guest-smoke-gate", "cli", "cli-gate", "cli-windows-x86_64", "cli-windows-x86_64-gate", "cli-windows-arm64", "cli-windows-arm64-gate", "coverage", "coverage-gate"]'
         run: python3 scripts/ci-verdict.py

@@ -17,11 +17,13 @@ import sys
 import yaml
 
 X64, ARM, KVM = "linux-x64", "linux-arm64", "linux-x64-kvm"
+WX64, WARM = "windows-x64", "windows-arm64"
 EXPECTED = {
     "ci.yml": {
         "guest-write-study": X64, "changes": X64, "unit": X64, "lint": X64,
         "fixtures": KVM, "oracle": X64, "test-arm64": ARM, "guest-smoke": KVM,
-        "cli": X64, "semver": X64, "coverage": X64, "ci-ok": X64,
+        "cli": X64, "cli-windows-x86_64": WX64, "cli-windows-arm64": WARM,
+        "semver": X64, "coverage": X64, "ci-ok": X64,
     },
     "crc128-native-repro.yml": {"crc128-native": KVM},
     "differential.yml": {"keep-release-assets": X64, "default74-read-controls": X64, "pinned-default74": X64, "differential": X64},

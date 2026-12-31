@@ -12,7 +12,7 @@ need_image write-study/base
 
 base="$FIXTURES/write-study/base.img"
 
-sha() { shasum -a 256 <"$1" | cut -d' ' -f1; }
+sha() { sha256 <"$1" | cut -d' ' -f1; }
 # run ARG...: an import on $img, its report in $SANDBOX/report and its status
 # in $status.
 run() {
@@ -116,12 +116,29 @@ check 'the replaced file reads the new bytes' reads /d/merge/sub/file 'changed'
 named="$SANDBOX/named"
 mkdir -p "$named"
 printf 'kept\n' >"$named/zz-kept"
-case "$(uname -s)" in
-    Darwin) bad="$(python3 -c 'print("日" * 86, end="")')" ;;
-    *) bad="$(printf 'bad\377name')" ;;
-esac
-printf 'refused\n' >"$named/$bad"
-check 'the host holds the awkward name' test -e "$named/$bad"
+if command -v cygpath >/dev/null 2>&1; then
+    # Windows NTFS holds 86 ideographs (86 UTF-16 units, 258 UTF-8 bytes) but
+    # bcachefs names hold at most 255 bytes. Git Bash's MSYS layer caps a path
+    # component at 255 bytes, so Python, which calls Windows directly, makes
+    # the name and sees it on the host.
+    check 'the host holds the awkward name' python3 - "$named" <<'PY'
+import os, sys
+path = os.path.join(sys.argv[1], "\u65e5" * 86)
+with open(path, "w", encoding="utf-8", newline="\n") as f:
+    f.write("refused\n")
+sys.exit(0 if os.path.exists(path) else 1)
+PY
+elif [ "$(uname -s)" = Darwin ]; then
+    # macOS holds 86 ideographs (86 UTF-16 units, 258 UTF-8 bytes) but
+    # bcachefs names hold at most 255 bytes.
+    bad="$(python3 -c 'import sys; sys.stdout.buffer.write(("日" * 86).encode("utf-8"))')"
+    printf 'refused\n' >"$named/$bad"
+    check 'the host holds the awkward name' test -e "$named/$bad"
+else
+    bad="$(printf 'bad\377name')"
+    printf 'refused\n' >"$named/$bad"
+    check 'the host holds the awkward name' test -e "$named/$bad"
+fi
 run --recursive "$named" /d/named
 check 'a refused name makes the tree partial' test "$status" -ne 0
 check 'one item is refused and the rest complete' jreport '.refused == 1 and .failed == 0 and .completed == 2'
@@ -190,8 +207,14 @@ ln "$links/plain" "$links/hard-one"
 ln "$links/plain" "$links/hard-two"
 ln -s "$links/plain" "$links/absolute"
 base_sec="$(fs.bcachefs "$img" stat / | jq -r '.btime')"
-atime_ns="$(((base_sec + 86400) * 1000000000 + 123456789))"
-mtime_ns="$((atime_ns + 1000000001))"
+if command -v cygpath >/dev/null 2>&1; then
+    # NTFS holds 100 ns ticks; set times it can represent exactly.
+    atime_ns="$(((base_sec + 86400) * 1000000000 + 123456700))"
+    mtime_ns="$((atime_ns + 1000000100))"
+else
+    atime_ns="$(((base_sec + 86400) * 1000000000 + 123456789))"
+    mtime_ns="$((atime_ns + 1000000001))"
+fi
 python3 - "$links/plain" "$atime_ns" "$mtime_ns" <<'PY'
 import os
 import sys
@@ -206,7 +229,13 @@ check 'the three names have one inode with link count three' jq -e '.nlink == 3'
 check 'the file access time is preserved' jq -e --argjson s "$((atime_ns / 1000000000))" --argjson ns "$((atime_ns % 1000000000))" '.atime == $s and .atime_nsec == $ns' <<<"$stat_json" >/dev/null
 check 'the file modification time is preserved' jq -e --argjson s "$((mtime_ns / 1000000000))" --argjson ns "$((mtime_ns % 1000000000))" '.mtime == $s and .mtime_nsec == $ns' <<<"$stat_json" >/dev/null
 check 'the relative symlink target is preserved' jq -e '.target == "plain"' < <(fs.bcachefs "$img" stat /d/links/symlink) >/dev/null
-check 'the absolute symlink target is preserved' jq -e --arg target "$links/plain" '.target == $target' < <(fs.bcachefs "$img" stat /d/links/absolute) >/dev/null
+# On Windows, Git Bash's ln writes the Windows path it takes $links/plain to
+# be; Python says which target the host actually holds.
+abs_target="$links/plain"
+if command -v cygpath >/dev/null 2>&1; then
+    abs_target="$(python3 -I -c 'import os, sys; print(os.readlink(sys.argv[1]).removeprefix("\\\\?\\"))' "$links/absolute" | tr -d '\r')"
+fi
+check 'the absolute symlink target is preserved' jq -e --arg target "$abs_target" '.target == $target' < <(fs.bcachefs "$img" stat /d/links/absolute) >/dev/null
 run --recursive --preserve=sparse "$links/plain" /d/sparse
 check '--preserve=sparse is refused here' test "$status" -ne 0
 check 'holes are refused by format' jitem /d/sparse '.status == "refused" and (.reason | contains("bcachefs"))'
@@ -235,5 +264,11 @@ status=$?
 check "a tree honours the device offset ($(cat "$SANDBOX/err"))" test "$status" -eq 0
 check 'the container around the device is untouched' offset_extract "$SANDBOX/embedded.img" "$SANDBOX/extracted.img" 1048576 "$(wc -c <"$base" | tr -d ' ')"
 check 'the offset tree reads back' test "$(fs.bcachefs "$SANDBOX/extracted.img" read /d/offset-tree/sub/file 2>/dev/null)" = 'original'
+
+# Git Bash's rm cannot reach the 258-byte name either, so Python removes that
+# directory before the sandbox trap runs; its error would follow the final line.
+if command -v cygpath >/dev/null 2>&1; then
+    python3 -c 'import shutil, sys; shutil.rmtree(sys.argv[1])' "$named"
+fi
 
 finish

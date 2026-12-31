@@ -123,7 +123,7 @@ for name, job in jobs.items():
             assert "scripts/unpack-fixtures.sh" in text, f"{name} does not check the fixtures digest"
             assert "tar -xzf" not in text, f"{name} still unpacks the fixtures without checking the digest"
             break
-assert set(download) == {"oracle", "test-arm64", "cli", "coverage"}, download
+assert set(download) == {"oracle", "test-arm64", "cli", "cli-windows-x86_64", "cli-windows-arm64", "coverage"}, download
 PY
 then
     ok "the workflow records the fixtures digest and every unpacker checks it"

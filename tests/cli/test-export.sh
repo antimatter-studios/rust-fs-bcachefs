@@ -14,7 +14,7 @@ for set in default lz4 zstd gzip; do
         size="$(jq -r --arg p "$path" '.entries[] | select(.path == $p) | .size' "$manifest")"
         if fs.bcachefs "$img" export "$path" "$dest" >"$SANDBOX/report" 2>"$SANDBOX/err"; then
             ok
-            got="$(shasum -a 256 <"$dest" | cut -d' ' -f1)"
+            got="$(sha256 <"$dest" | cut -d' ' -f1)"
             check "$set: export $path matches the guest digest" test "$got" = "$sha"
             check "$set: export report matches the guest" jq -e --arg s "$sha" --argjson n "$size" '.bytes == $n and .sha256 == $s and .replaced == false' "$SANDBOX/report" >/dev/null
             check "$set: success has no stderr" test ! -s "$SANDBOX/err"

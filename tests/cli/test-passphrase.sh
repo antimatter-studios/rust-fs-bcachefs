@@ -8,6 +8,7 @@ check "every sealed file matches the reference and missing and wrong passphrases
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -17,9 +18,11 @@ passphrase = (fixtures / "encrypted-passphrase.passphrase").read_bytes()
 manifest = json.loads((fixtures / "encrypted.json").read_bytes())
 files = [entry for entry in manifest["entries"] if entry["type"] == "file"]
 assert files, "the reference manifest names no files"
+# CreateProcess adds .exe only to a name without a dot; fs.bcachefs has one.
+program = shutil.which("fs.bcachefs.exe") or "fs.bcachefs"
 exported = Path(sys.argv[2]) / "exported"
 subprocess.run(
-    ["fs.bcachefs", "--passphrase-stdin", image, "export", "--recursive",
+    [program, "--passphrase-stdin", image, "export", "--recursive",
      "--preserve=links", "/", exported],
     input=passphrase,
     capture_output=True,
@@ -33,7 +36,7 @@ for flags, secret, message in [
     (["--passphrase-stdin"], b"wrong\n", b"incorrect passphrase"),
 ]:
     result = subprocess.run(
-        ["fs.bcachefs", *flags, image, "read", files[0]["path"]],
+        [program, *flags, image, "read", files[0]["path"]],
         input=secret,
         capture_output=True,
     )
