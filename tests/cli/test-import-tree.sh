@@ -116,15 +116,29 @@ check 'the replaced file reads the new bytes' reads /d/merge/sub/file 'changed'
 named="$SANDBOX/named"
 mkdir -p "$named"
 printf 'kept\n' >"$named/zz-kept"
-if command -v cygpath >/dev/null 2>&1 || [ "$(uname -s)" = Darwin ]; then
-    # macOS and Windows hold 86 ideographs (86 UTF-16 units, 258 UTF-8 bytes)
-    # but bcachefs names hold at most 255 bytes.
+if command -v cygpath >/dev/null 2>&1; then
+    # Windows NTFS holds 86 ideographs (86 UTF-16 units, 258 UTF-8 bytes) but
+    # bcachefs names hold at most 255 bytes. Git Bash's MSYS layer caps a path
+    # component at 255 bytes, so Python, which calls Windows directly, makes
+    # the name and sees it on the host.
+    check 'the host holds the awkward name' python3 - "$named" <<'PY'
+import os, sys
+path = os.path.join(sys.argv[1], "\u65e5" * 86)
+with open(path, "w", encoding="utf-8", newline="\n") as f:
+    f.write("refused\n")
+sys.exit(0 if os.path.exists(path) else 1)
+PY
+elif [ "$(uname -s)" = Darwin ]; then
+    # macOS holds 86 ideographs (86 UTF-16 units, 258 UTF-8 bytes) but
+    # bcachefs names hold at most 255 bytes.
     bad="$(python3 -c 'import sys; sys.stdout.buffer.write(("日" * 86).encode("utf-8"))')"
+    printf 'refused\n' >"$named/$bad"
+    check 'the host holds the awkward name' test -e "$named/$bad"
 else
     bad="$(printf 'bad\377name')"
+    printf 'refused\n' >"$named/$bad"
+    check 'the host holds the awkward name' test -e "$named/$bad"
 fi
-printf 'refused\n' >"$named/$bad"
-check 'the host holds the awkward name' test -e "$named/$bad"
 run --recursive "$named" /d/named
 check 'a refused name makes the tree partial' test "$status" -ne 0
 check 'one item is refused and the rest complete' jreport '.refused == 1 and .failed == 0 and .completed == 2'
