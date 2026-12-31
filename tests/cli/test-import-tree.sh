@@ -265,4 +265,10 @@ check "a tree honours the device offset ($(cat "$SANDBOX/err"))" test "$status" 
 check 'the container around the device is untouched' offset_extract "$SANDBOX/embedded.img" "$SANDBOX/extracted.img" 1048576 "$(wc -c <"$base" | tr -d ' ')"
 check 'the offset tree reads back' test "$(fs.bcachefs "$SANDBOX/extracted.img" read /d/offset-tree/sub/file 2>/dev/null)" = 'original'
 
+# Git Bash's rm cannot reach the 258-byte name either, so Python removes that
+# directory before the sandbox trap runs; its error would follow the final line.
+if command -v cygpath >/dev/null 2>&1; then
+    python3 -c 'import shutil, sys; shutil.rmtree(sys.argv[1])' "$named"
+fi
+
 finish
