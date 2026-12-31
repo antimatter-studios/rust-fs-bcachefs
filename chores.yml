@@ -76,6 +76,8 @@ tasks:
         --not-covered "ci-ok: GitHub job aggregation"
         --not-covered "crc128-native: a dispatched reproducer in its own reusable workflow"
         --not-covered "test-arm64: native arm64 coverage requires an arm64 Linux runner"
+        --not-covered "cli-windows-x86_64: the release zip's Windows CLI suite runs on a Windows runner"
+        --not-covered "cli-windows-arm64: the release zip's Windows CLI suite runs on a Windows arm64 runner"
         check:test-images test:unit test:scripts lint lint:external-consumer fixtures test:oracle staticlib test:vm
         test:guest-smoke test:staged-cli check:cli-package check:semver coverage test:guest-write-study
 

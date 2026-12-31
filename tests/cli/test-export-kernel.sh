@@ -9,7 +9,7 @@ for path in /empty /big/transfer.bin /sv/changed.txt /snap/changed.txt; do
     size="$(jq -r --arg p "$path" '.entries[] | select(.path == $p) | .size' "$FIXTURES/kernel.json")"
     fs.bcachefs "$FIXTURES/kernel.img" export --replace "$path" "$SANDBOX/file" >"$SANDBOX/report" 2>"$SANDBOX/err"
     check "kernel export $path succeeds" test $? -eq 0
-    got="$(shasum -a 256 <"$SANDBOX/file" | cut -d' ' -f1)"
+    got="$(sha256 <"$SANDBOX/file" | cut -d' ' -f1)"
     check "kernel export $path matches its native digest" test "$got" = "$sha"
     check 'kernel export report matches the native manifest' jq -e --arg s "$sha" --argjson n "$size" '.bytes == $n and .sha256 == $s' "$SANDBOX/report" >/dev/null
     check 'kernel export has no stderr' test ! -s "$SANDBOX/err"

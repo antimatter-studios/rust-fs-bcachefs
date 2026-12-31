@@ -12,7 +12,7 @@ need_image write-study/base
 
 base="$FIXTURES/write-study/base.img"
 
-sha() { shasum -a 256 <"$1" | cut -d' ' -f1; }
+sha() { sha256 <"$1" | cut -d' ' -f1; }
 # run ARG...: an import on $img, its report in $SANDBOX/report and its status
 # in $status.
 run() {

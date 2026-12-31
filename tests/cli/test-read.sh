@@ -25,7 +25,7 @@ for set in default lz4 zstd gzip nocsum xxhash crc64 block4k; do
     fi
 
     while IFS="$(printf '\t')" read -r path sha; do
-        if got="$(fs.bcachefs "$img" read "$path" 2>"$SANDBOX/err" | shasum -a 256 | cut -d' ' -f1)"; then
+        if got="$(fs.bcachefs "$img" read "$path" 2>"$SANDBOX/err" | sha256 | cut -d' ' -f1)"; then
             check "$set: read $path hashes to $sha (got $got)" test "$got" = "$sha"
         else
             fail "$set: read $path failed: $(cat "$SANDBOX/err")"
@@ -36,7 +36,7 @@ for set in default lz4 zstd gzip nocsum xxhash crc64 block4k; do
     for verb in read cat; do
         for path in /empty /hello.txt /big/random.bin; do
             sha="$(jq -r --arg p "$path" '.entries[] | select(.path == $p) | .sha256' "$manifest")"
-            if got="$(fs.bcachefs "$img" "$verb" "$path" 2>"$SANDBOX/err" | shasum -a 256 | cut -d' ' -f1)"; then
+            if got="$(fs.bcachefs "$img" "$verb" "$path" 2>"$SANDBOX/err" | sha256 | cut -d' ' -f1)"; then
                 check "$set: $verb $path is the guest's bytes" test "$got" = "$sha"
             else
                 fail "$set: $verb $path failed: $(cat "$SANDBOX/err")"
@@ -44,7 +44,7 @@ for set in default lz4 zstd gzip nocsum xxhash crc64 block4k; do
             printf 'previous destination\n' >"$SANDBOX/extracted"
             if fs.bcachefs "$img" "$verb" "$path" -o "$SANDBOX/extracted" >"$SANDBOX/out" 2>"$SANDBOX/err"; then
                 ok
-                got="$(shasum -a 256 <"$SANDBOX/extracted" | cut -d' ' -f1)"
+                got="$(sha256 <"$SANDBOX/extracted" | cut -d' ' -f1)"
                 check "$set: $verb -o $path is the guest's bytes" test "$got" = "$sha"
                 check "$set: $verb -o has no stdout" test ! -s "$SANDBOX/out"
                 check "$set: $verb -o has no stderr" test ! -s "$SANDBOX/err"

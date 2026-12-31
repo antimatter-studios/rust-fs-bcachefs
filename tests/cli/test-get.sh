@@ -67,7 +67,7 @@ done
 while IFS="$(printf '\t')" read -r path sha; do
     fs.bcachefs "$SANDBOX/whole.img" read "$path" --offset 1048576 >"$SANDBOX/out" 2>"$SANDBOX/err"
     check "read $path selects the filesystem device" test $? -eq 0
-    check "read $path agrees with the guest manifest" test "$(shasum -a 256 <"$SANDBOX/out" | cut -d' ' -f1)" = "$sha"
+    check "read $path agrees with the guest manifest" test "$(sha256 <"$SANDBOX/out" | cut -d' ' -f1)" = "$sha"
 done < <(jq -r '.entries[] | select(.type == "file") | [.path, .sha256] | @tsv' "$FIXTURES/default.json")
 
 # The superblock printer recorded both clean states. Replay must not hide dirty.

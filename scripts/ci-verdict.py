@@ -12,6 +12,8 @@ FULL = {
     "test-arm64",
     "guest-smoke",
     "cli",
+    "cli-windows-x86_64",
+    "cli-windows-arm64",
     "coverage",
 }
 FOCUSED = {"guest-write-study", "crc128-native"}

@@ -77,7 +77,7 @@ while IFS="$(printf '\t')" read -r path sha; do
     for verb in read cat; do
         fs.bcachefs "$img" "$verb" "$path" --offset 1048576 >"$SANDBOX/out" 2>"$SANDBOX/err"
         check "$verb $path succeeds at the device offset" test $? -eq 0
-        got="$(shasum -a 256 <"$SANDBOX/out" | cut -d' ' -f1)"
+        got="$(sha256 <"$SANDBOX/out" | cut -d' ' -f1)"
         check "$verb $path agrees with the guest's SHA-256" test "$got" = "$sha"
     done
 done < <(jq -r '.entries[] | select(.type == "file") | [.path, .sha256] | @tsv' "$FIXTURES/default.json")
@@ -86,7 +86,7 @@ for verb in read cat; do
     check "$verb extracts from the selected device" test $? -eq 0
     check "$verb extraction has no stdout" test ! -s "$SANDBOX/out"
     sha="$(jq -r '.entries[] | select(.path == "/hello.txt") | .sha256' "$FIXTURES/default.json")"
-    got="$(shasum -a 256 <"$SANDBOX/extracted" | cut -d' ' -f1)"
+    got="$(sha256 <"$SANDBOX/extracted" | cut -d' ' -f1)"
     check "$verb extraction agrees with the guest's SHA-256" test "$got" = "$sha"
 done
 for verb in write put; do

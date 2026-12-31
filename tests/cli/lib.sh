@@ -13,6 +13,11 @@ set -uo pipefail
 
 NAME="$(basename "$0" .sh)"
 REPO="$(cd "$(dirname "$0")/../.." && pwd -P)"
+# On Windows (Git Bash) the tools are Windows programs: they are handed, and
+# report back, Windows paths. The mixed form, D:/a/..., is one bash reads as
+# well, so every path built from REPO, SANDBOX or FIXTURES is the same text on
+# both sides.
+if command -v cygpath >/dev/null 2>&1; then REPO="$(cygpath -m "$REPO")"; fi
 CRATE="$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$REPO/Cargo.toml" | head -n 1)"
 FIXTURES="$REPO/.vm-share/fixtures"
 
@@ -52,8 +57,24 @@ need_image() {
     fi
 }
 
+# sha256 [FILE]: the SHA-256 of FILE, or of standard input, as hex. GNU coreutils
+# names it sha256sum; macOS and Perl name it shasum.
+sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        if [ "$#" -gt 0 ]; then sha256sum "$@" | cut -d' ' -f1; else sha256sum | cut -d' ' -f1; fi
+    else
+        if [ "$#" -gt 0 ]; then shasum -a 256 "$@" | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi
+    fi
+}
+
 mkdir -p "$REPO/tmp"
 SANDBOX="$(mktemp -d "$REPO/tmp/cli-$NAME.XXXXXX")"
+if command -v cygpath >/dev/null 2>&1; then
+    SANDBOX="$(cygpath -m "$SANDBOX")"
+    # jq.exe ends every line it prints with CRLF, and a listing built from it
+    # then never equals one built in bash. pipefail keeps jq -e's status.
+    jq() { command jq "$@" | tr -d '\r'; }
+fi
 trap 'rm -rf "$SANDBOX"' EXIT HUP INT TERM
 
 finish() {
