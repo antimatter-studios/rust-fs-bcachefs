@@ -36,11 +36,13 @@ EXPECTED = {
     "release.yml": {"verify-tag": X64, "publish": X64},
     "s1-watch.yml": {"watch": X64},
     "branch-reap.yml": {},
+    "keep-chore.yml": {},
 }
 # Calls into other repositories: their runners are chosen there.
 EXTERNAL = {
     ("branch-reap.yml", "reap"): "antimatter-studios/rust-fs-core/.github/workflows/branch-reap.yml@",
     ("release.yml", "cli"): "antimatter-studios/rust-fs-core/.github/workflows/release-cli.yml@",
+    ("keep-chore.yml", "keep"): "antimatter-studios/rust-fs-core/.github/workflows/keep-chore.yml@latest",
 }
 # The only jobs that may name a hosted runner for a gate that gave none.
 FALLBACK = {("ci.yml", "ci-ok"): "ubuntu-latest", ("differential.yml", "differential"): "ubuntu-24.04"}
@@ -144,5 +146,8 @@ mutated(lambda w: job(w, "ci.yml", "crc128-native").update({"uses": LOCAL + "gon
 mutated(lambda w: job(w, "release.yml", "cli").update({"uses": "someone/else/.github/workflows/x.yml@main"}),
         "unlisted external workflow call")
 mutated(lambda w: w.update({"new.yml": {"jobs": {}}}), "workflows differ from the table")
-print(f"runner gate: {len(reached)} jobs ask for their declared class; 8 altered workflows are refused")
+mutated(lambda w: job(w, "keep-chore.yml", "keep").update(
+    {"uses": "antimatter-studios/rust-fs-core/.github/workflows/keep-chore.yml@main"}),
+    "unlisted external workflow call")
+print(f"runner gate: {len(reached)} jobs ask for their declared class; 9 altered workflows are refused")
 PY
