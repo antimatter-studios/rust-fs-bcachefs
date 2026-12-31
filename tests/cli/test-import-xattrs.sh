@@ -93,6 +93,43 @@ reads() { [ "$(fs.bcachefs "$img" read "$1" 2>/dev/null)" = "$2" ]; }
 fs.bcachefs image.img import --help >"$SANDBOX/help" 2>"$SANDBOX/err"
 check 'help has an attributes example' grep -q 'fs.bcachefs disk.img import --preserve=xattrs ' "$SANDBOX/help"
 
+if command -v cygpath >/dev/null 2>&1; then
+    # Windows has no extended attributes: every item asked to carry them is
+    # refused naming the unsupported host capability after its contents are
+    # published, and without the flag the same files import normally.
+    one="$SANDBOX/src.noindex/one"
+    mkdir -p "$(dirname "$one")"
+    printf 'attributed\n' >"$one"
+    img="$SANDBOX/base.img"
+    cp "$FIXTURES/write-study/base.img" "$img"
+    run --preserve=xattrs "$one" /imported-one
+    check "asking for attributes fails the import ($(cat "$SANDBOX/err"))" test "$status" -ne 0
+    check 'the item is refused naming the host capability' \
+        jitem /imported-one '.status == "refused" and (.reason | contains("host extended attributes are unsupported"))'
+    check 'its contents are published' reads /imported-one attributed
+    run "$one" /no-flag
+    check "without the flag it imports ($(cat "$SANDBOX/err"))" test "$status" -eq 0
+    check 'without the flag it is one completed item' jreport '.completed == 1 and .refused == 0 and .failed == 0'
+    tree="$SANDBOX/tree"
+    mkdir -p "$tree/sub"
+    printf 'in a tree\n' >"$tree/sub/file"
+    cp "$FIXTURES/write-study/base.img" "$img"
+    run --recursive --preserve=xattrs "$tree" /d
+    check 'asking for attributes on a tree is refused item by item' jreport '.completed == 0 and .refused == 3 and .failed == 0'
+    check 'the tree contents are published' reads /d/sub/file 'in a tree'
+    cp "$FIXTURES/write-study/base.img" "$img"
+    run --recursive "$tree" /plain
+    check 'the same tree imports without the flag' jreport '.completed == 3 and .refused == 0 and .failed == 0'
+    check 'the imported file reads back' reads /plain/sub/file 'in a tree'
+    cp "$FIXTURES/write-study/base.img" "$img"
+    printf 'x' | fs.bcachefs "$img" import --preserve=xattrs - /stdin-attrs >"$SANDBOX/out" 2>"$SANDBOX/err"
+    check 'stdin has no attributes to carry' test $? -eq 2
+    fs.bcachefs "$img" import --preserve=xattrs --verify "$one" /verified >"$SANDBOX/out" 2>"$SANDBOX/err"
+    check '--verify does not combine with --preserve' test $? -eq 2
+    check 'the refusal names --verify' grep -q -- '--verify' "$SANDBOX/err"
+    finish
+fi
+
 # Attributes on a file: text, an empty value, bytes with a NUL in them, a long
 # name, and a value of 1500 bytes.
 long_name="user.$(python3 -c 'print("n" * 100, end="")')"

@@ -1094,6 +1094,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p tmp/logs
+          scripts/work-volume.sh
           scripts/job-memory.sh report 2>&1 | tee tmp/logs/job-memory.txt
 
   cli-windows-arm64-gate:
@@ -1200,6 +1201,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p tmp/logs
+          scripts/work-volume.sh
           scripts/job-memory.sh report 2>&1 | tee tmp/logs/job-memory.txt
 
   semver-gate:

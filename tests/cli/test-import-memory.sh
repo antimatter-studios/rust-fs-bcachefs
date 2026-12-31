@@ -21,11 +21,39 @@ BOUND_KIB=$((16 * 1024))
 # its own output discarded, its stderr kept in $SANDBOX/err and its status
 # returned. The measuring program is a file, so stdin stays free for COMMAND.
 cat >"$SANDBOX/peak.py" <<'PEAK'
-import resource, subprocess, sys
+import subprocess, sys
 with open(sys.argv[1], "wb") as err:
-    status = subprocess.run(sys.argv[2:], stdout=subprocess.DEVNULL, stderr=err).returncode
-print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
-sys.exit(status)
+    if sys.platform == "win32":
+        # Windows has no resource module; the kernel keeps a process's peak
+        # working set until its last handle closes, so it is asked for that.
+        import ctypes, shutil
+        from ctypes import wintypes
+
+        class Counters(ctypes.Structure):  # PROCESS_MEMORY_COUNTERS
+            _fields_ = [("cb", wintypes.DWORD), ("faults", wintypes.DWORD)] + [
+                (name, ctypes.c_size_t)
+                for name in ("peak", "now", "a", "b", "c", "d", "e", "f")
+            ]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        query = kernel32.K32GetProcessMemoryInfo
+        query.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+        query.restype = wintypes.BOOL
+        # CreateProcess adds .exe only to a name without a dot; fs.bcachefs has one.
+        program = shutil.which(sys.argv[2] + ".exe") or sys.argv[2]
+        proc = subprocess.Popen([program] + sys.argv[3:], stdout=subprocess.DEVNULL, stderr=err)
+        status = proc.wait()
+        counters = Counters(cb=ctypes.sizeof(Counters))
+        if not query(int(proc._handle), ctypes.byref(counters), counters.cb):
+            raise ctypes.WinError(ctypes.get_last_error())
+        peak_kib = counters.peak // 1024
+    else:
+        import resource
+
+        status = subprocess.run(sys.argv[2:], stdout=subprocess.DEVNULL, stderr=err).returncode
+        peak_kib = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+print(peak_kib)
+sys.exit(status if status >= 0 else 128 - status)
 PEAK
 peak_kib() {
     local input="$1"

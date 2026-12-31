@@ -21,7 +21,8 @@ need_fixture aged
 #   hard     entries sharing a manifest inode share one exported inode,
 #            with the manifest's link count;
 #   times    files and directories carry the manifest's access and
-#            modification times, to the nanosecond.
+#            modification times, to the nanosecond (100 ns on Windows,
+#            which is the finest NTFS keeps).
 # SKIP names manifest paths to leave out. Every stat is taken before any
 # file is read, so reading cannot move an access time.
 cat >"$SANDBOX/tree.py" <<'PY'
@@ -55,10 +56,13 @@ for e in entries:
         bad.append(f"{p}: missing")
         continue
     if "times" in checks:
+        # NTFS holds 100 ns ticks, so a Windows host cannot keep the last two
+        # decimal digits of a nanosecond time; everything coarser must match.
+        quantum = 100 if os.name == "nt" else 1
         for t in ("atime", "mtime"):
             want = e[t] * 10**9 + e[t + "_nsec"]
             got = getattr(s, "st_" + t + "_ns")
-            if got != want:
+            if abs(got - want) >= quantum:
                 bad.append(f"{p}: {t} {got}, not {want}")
     if e["type"] == "dir":
         if not os.path.isdir(local[p]):

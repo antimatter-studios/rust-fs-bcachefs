@@ -119,6 +119,33 @@ check 'the manifest records attributes on five /xattr paths' \
 check 'the manifest records a trusted attribute on /xattr/large.txt' \
     jq -e '.entries[] | select(.path == "/xattr/large.txt") | .xattrs | contains("trusted.marker=")' "$manifest"
 
+if command -v cygpath >/dev/null 2>&1; then
+    # Windows has no extended attributes: every attributed item is refused
+    # naming the unsupported host capability after its contents are published,
+    # and the same tree exports cleanly when attributes are not asked for.
+    mkdir -p "$SANDBOX/out.noindex"
+    tree="$SANDBOX/out.noindex/tree"
+    export_to "$tree" --recursive --preserve=xattrs /xattr
+    check 'asking for attributes the host cannot hold makes the tree partial' test "$status" -eq 1
+    check 'all five attributed items are refused' jreport '.refused == 5 and .completed == 0 and .failed == 0'
+    check 'the refusals say why' jreport '[.items[] | select(.status == "refused") | select(.reason | contains("host extended attributes are unsupported"))] | length == 5'
+    check 'the exported contents are still published' \
+        test "$(jq -r '.entries[] | select(.path == "/xattr/one.txt") | .size' "$manifest")" = "$(wc -c <"$tree/one.txt" | tr -d ' ')"
+    export_to "$SANDBOX/out.noindex/plain" --recursive /xattr
+    check 'without the flag the tree is complete' test "$status" -eq 0
+    check 'without the flag all five entries complete' jreport '.completed == 5 and .refused == 0 and .failed == 0'
+    export_to "$SANDBOX/out.noindex/one.txt" --preserve=xattrs /xattr/one.txt
+    check 'a single attributed file is refused' test "$status" -ne 0
+    check 'the single refusal names the host capability' \
+        jitem /xattr/one.txt '.status == "refused" and (.reason | contains("host extended attributes are unsupported"))'
+    fs.bcachefs "$aged" export --preserve=xattrs /xattr/one.txt - >"$SANDBOX/stdout" 2>"$SANDBOX/err"
+    check 'attributes to standard output are refused' test $? -ne 0
+    check 'the refusal writes no bytes' test ! -s "$SANDBOX/stdout"
+    fs.bcachefs disk.img export --help >"$SANDBOX/help" 2>"$SANDBOX/err"
+    check 'export --help shows --preserve=xattrs' grep -q 'fs.bcachefs disk.img export --recursive --preserve=xattrs ' "$SANDBOX/help"
+    finish
+fi
+
 # Whether this host stores a trusted.* attribute decides what large.txt
 # must do: the kernel refuses one without CAP_SYS_ADMIN, macOS takes any
 # name. Probed on a file of our own, never assumed.

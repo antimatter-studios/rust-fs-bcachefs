@@ -116,10 +116,13 @@ check 'the replaced file reads the new bytes' reads /d/merge/sub/file 'changed'
 named="$SANDBOX/named"
 mkdir -p "$named"
 printf 'kept\n' >"$named/zz-kept"
-case "$(uname -s)" in
-    Darwin) bad="$(python3 -c 'print("日" * 86, end="")')" ;;
-    *) bad="$(printf 'bad\377name')" ;;
-esac
+if command -v cygpath >/dev/null 2>&1 || [ "$(uname -s)" = Darwin ]; then
+    # macOS and Windows hold 86 ideographs (86 UTF-16 units, 258 UTF-8 bytes)
+    # but bcachefs names hold at most 255 bytes.
+    bad="$(python3 -c 'print("日" * 86, end="")')"
+else
+    bad="$(printf 'bad\377name')"
+fi
 printf 'refused\n' >"$named/$bad"
 check 'the host holds the awkward name' test -e "$named/$bad"
 run --recursive "$named" /d/named
@@ -190,8 +193,14 @@ ln "$links/plain" "$links/hard-one"
 ln "$links/plain" "$links/hard-two"
 ln -s "$links/plain" "$links/absolute"
 base_sec="$(fs.bcachefs "$img" stat / | jq -r '.btime')"
-atime_ns="$(((base_sec + 86400) * 1000000000 + 123456789))"
-mtime_ns="$((atime_ns + 1000000001))"
+if command -v cygpath >/dev/null 2>&1; then
+    # NTFS holds 100 ns ticks; set times it can represent exactly.
+    atime_ns="$(((base_sec + 86400) * 1000000000 + 123456700))"
+    mtime_ns="$((atime_ns + 1000000100))"
+else
+    atime_ns="$(((base_sec + 86400) * 1000000000 + 123456789))"
+    mtime_ns="$((atime_ns + 1000000001))"
+fi
 python3 - "$links/plain" "$atime_ns" "$mtime_ns" <<'PY'
 import os
 import sys
@@ -206,7 +215,13 @@ check 'the three names have one inode with link count three' jq -e '.nlink == 3'
 check 'the file access time is preserved' jq -e --argjson s "$((atime_ns / 1000000000))" --argjson ns "$((atime_ns % 1000000000))" '.atime == $s and .atime_nsec == $ns' <<<"$stat_json" >/dev/null
 check 'the file modification time is preserved' jq -e --argjson s "$((mtime_ns / 1000000000))" --argjson ns "$((mtime_ns % 1000000000))" '.mtime == $s and .mtime_nsec == $ns' <<<"$stat_json" >/dev/null
 check 'the relative symlink target is preserved' jq -e '.target == "plain"' < <(fs.bcachefs "$img" stat /d/links/symlink) >/dev/null
-check 'the absolute symlink target is preserved' jq -e --arg target "$links/plain" '.target == $target' < <(fs.bcachefs "$img" stat /d/links/absolute) >/dev/null
+# On Windows, Git Bash's ln writes the Windows path it takes $links/plain to
+# be; Python says which target the host actually holds.
+abs_target="$links/plain"
+if command -v cygpath >/dev/null 2>&1; then
+    abs_target="$(python3 -I -c 'import os, sys; print(os.readlink(sys.argv[1]).removeprefix("\\\\?\\"))' "$links/absolute" | tr -d '\r')"
+fi
+check 'the absolute symlink target is preserved' jq -e --arg target "$abs_target" '.target == $target' < <(fs.bcachefs "$img" stat /d/links/absolute) >/dev/null
 run --recursive --preserve=sparse "$links/plain" /d/sparse
 check '--preserve=sparse is refused here' test "$status" -ne 0
 check 'holes are refused by format' jitem /d/sparse '.status == "refused" and (.reason | contains("bcachefs"))'
