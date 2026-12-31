@@ -140,3 +140,14 @@ ours-only	node	walk-read:bad-checksum(inline data)	#994: not a defect: this crat
 # under structure key-value. Owner standing policy of 2026-12-29 on #994:
 # record the measured baseline line; no driver change.
 ours-only	key-value	walk-read:bad-checksum(inline data)	#1009: not a defect: this crate verifies inline-data checksums, which the reference checker does not read
+
+# Advisory differential run 52597419492 (PR #917, reference checker
+# 1.40.2+git20261229143909.dcde1157d2fe, fixtures differential-fixtures-1
+# sha256 6edbb7c0675ce7735a49ec173c0d371d707847a4885946d2010c1ebad51f36d7),
+# 648 cases: one ref-only case on aged-unclean.img (seed 1659485; rerun
+# seed 1659486). The reference exited 0 printing "journal_replay...journal
+# replay: to journal order at entry #, memory short" and "journal replay: 28
+# of 402 keys replayed in journal order, in 1 rounds"; this crate called the
+# image clean. Owner decision 2026-12-31 on #1003, Option a: record the
+# unbaselined ref-only, unchanged class with its evidence.
+ref-only	unchanged	journal_replay...journal replay: to journal order at entry #, memory short	#1003: ref-only, unchanged: the newest reference exits 0 printing this journal-replay diagnostic where this crate calls the image clean
