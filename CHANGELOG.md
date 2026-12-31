@@ -10,6 +10,103 @@ pull request; a release gathers them into a section here.
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-31
+
+### Added
+
+- The release ships Windows x86_64 and arm64 CLI zips, built, packaged from the
+  release zip's tools and tested on Windows by CI.
+
+- Small files stored as `inline_data_v2` keys, which filesystems of format version 1.40 hold, are read, salvaged, rewritten and removed. Their checksum is verified first: a file whose inline data does not match it is refused.
+
+### Changed
+
+- **The C ABI is behind an `ffi` feature, off by default** (#641). `capi`
+  and `capi_write` and rust-fs-core's `ffi` module beneath them compile only
+  with `features = ["ffi"]`, so a Rust crate depending on this one no longer
+  links a second copy of core's `fs_core_*` symbols. A consumer of the C ABI
+  (the static library and `include/fs_bcachefs.h`) must now ask for `ffi`;
+  `chore staticlib` does. The time conversion `volume` needs lives in
+  `src/epoch.rs`, outside the C ABI.
+
+### Fixed
+
+- The checker reads an alloc key's need_discard flag from the flags byte (word 1 byte 0, bit 0) instead of the write clock, so a bucket left waiting for discard whose need_discard key is missing or changed is reported as the reference reports it (#1010).
+
+- The checker compares a key's low version word with the recorded maximum, as the reference does, so a nonzero high version word alone no longer reports `bkey_version_in_future` (#1014).
+
+- The checker reports a key whose version exceeds the maximum the clean section records, outside the accounting btree, as `bkey_version_in_future`, as the reference checker does.
+
+- The checker reports an extra lru entry for a partly filled bucket under any lru id, beside the bucket's fragmentation entry, as the reference checker does.
+
+- The checker reports a backpointer whose `reconcile_phys` is set when no reconcile work waits, as the reference checker does.
+
+- The checker reports an extent past the end of an inode whose `i_size` is within 511 bytes of 2^64, as the reference checker does.
+
+- A journalled insert into an unclean filesystem continues from the roots and keys a replay reads: it appends to a node past the bsets a replayed entry records instead of overwriting them, and the next journal entry records the root the node now needs (#893).
+
+- The checker no longer reports the expected id-0 time-0 read lru entry beside a partly filled bucket's fragmentation entry as incorrect_lru_entry (#741).
+
+- The reconcile fixture build proves through a read-only reference mount that all four staged files survive replay, naming any file whose name, size or bytes do not (#872, #858).
+
+- The checker accepts format version 1.40 in use and counts `inline_data_v2` as inline data, as the newest reference writes and accepts it (#956, #959, #969).
+- The superblock edit tables follow the version of the image the reference made, and the never-started minimum version is 0.14 as the newest reference judges it (#956).
+- The allocation oracle tests take their starting keys from `aged`, where the newest reference leaves them (#960).
+- The inode field tests accept the newest reference's per-inode options, wording and lister flag bits (#963).
+- The CLI stat test reads the ISO 8601 superblock timestamp the newest reference prints (#974).
+- Journal replay uses the last root a flush entry records for a btree, so an unclean image's file that only the newer root holds reads back.
+- The CLI stat oracle compares lister inodes as strings (above 2^53 awk compares them numerically), and the waiting-bucket oracle selects a bucket whose need_discard flag is set (#960).
+
+- The checker reports an alloc key with a nonzero stripe refcount on a superblock, journal, btree, user or need_discard bucket as `alloc_key_data_type_bad`, as the reference checker does.
+
+- The checker reports a whiteout, error key, cookie or type-40 key at a waiting bucket's need_discard position again, as the newest reference checker reports them over repeated runs, and the exposed `0b38b30` rule is reverted with its black-box re-derivation recorded in the clean-room record (#891).
+
+- The checker reports a nonzero stripe refcount on a free bucket as `alloc_key_data_type_bad`, as the reference checker does.
+
+- The checker reports an alloc key that carries inline backpointers as `alloc_v4_inline_backpointers`, as the reference checker does from 1.40.
+
+- A journal entry whose version is below 0.14 or above major 1 is reported by the checker and refused by the reader, in stale entries too, as the reference does. It was read as if its version were known.
+
+- The checker accepts a never-started image whose one device has a durability of 2 and `metadata_replicas` of 2, which the newest reference starts and checks clean. More metadata replicas than the durability is still reported.
+
+- The checker accepts a started filesystem whose one device has a durability of 2 and `metadata_replicas` of 2, and checks the rest of it instead of stopping at the superblock. More metadata replicas than the durability is still reported.
+
+- A started filesystem whose one device has durability 0 is reported, as the newest reference reports it (#954).
+
+- The checker no longer wraps an `i_size` near 2^64 when rounding it up to sectors, and the guest test expects reference 1.40's measured verdict (finding printed zero times) for the top nine sizes.
+
+- **Inline data v2 is accepted only in the extents btree.** The checker now
+  reports key type 40 (`inline_data_v2`) as invalid in every btree except
+  extents, as reference 1.40 does, while type 40 remains valid there.
+
+- The checker reports an inode whose time field has a nonzero second varint as an inode unpack error at that field, matching the reference checker (#992).
+
+- The checker counts an `error` extent's size in its inode's sector total, as the reference checker does, instead of reporting `inode_i_sectors_wrong` after an inline extent's key type changes to `error` (#993).
+
+- The CI test outcome list counts a test whose `... ok` line has a caught panic's `note: run with ...` stderr note interleaved at its end, rather than refusing the log as one outcome short (merge-queue run 52441519360).
+
+- **Path resolution treats `.` and `..` as lexical components (#986).** A
+  crafted image's stored `.`/`..` directory entries no longer redirect
+  lookups and subvolume selection, and every CLI write path refuses dot
+  components.
+- **C ABI release entry points catch panics (#987).** `fs_bcachefs_umount`,
+  `fs_bcachefs_dir_close` and `fs_bcachefs_rw_close` record a panic in the
+  last error instead of unwinding across the C ABI boundary.
+- **Encrypted-extent MAC comparison is constant-time and secrets are
+  zeroized (#988).** `MasterKey` and CLI passphrase buffers are wiped after
+  use, and the MAC tag comparison checks every stored byte.
+
+### Security
+
+- **Writes validate freespace and superblock-layout geometry before writing.** A free run outside the member's buckets or over superblock metadata, or a layout copy past the device or overlapping another, is refused with the image unchanged, and sector-to-byte conversions are checked.
+
+### Tests
+
+- **The oracle tests follow reference 1.40's measured verdicts.** The key-type
+  matrix, smaller-device size, journal-bucket thresholds, printed wording and
+  upstream exit statuses are updated with the evidence recorded in
+  `docs/clean-room.md`.
+
 ## [0.5.0] — 2026-12-15
 
 ### Added

@@ -341,6 +341,15 @@ filesystem trees for the free-space count.
 
 The latest releases; every release, with the reasoning behind each change, is in [CHANGELOG.md](CHANGELOG.md).
 
+### v0.6.0 — 2026-12-31
+
+- The release ships Windows x86_64 and arm64 CLI zips beside the macOS and
+  Linux tools, with the release published only once every asset is attached.
+- The C ABI is behind the `ffi` feature, off by default, so a Rust consumer
+  links no second copy of core's `fs_core_*` symbols.
+- The reader, checker and journal replay follow reference format 1.40,
+  including `inline_data_v2`; path resolution treats `.` and `..` lexically.
+
 ### v0.5.0 — 2026-12-15
 
 - `fs.bcachefs` supports verified file import and recursive import and
