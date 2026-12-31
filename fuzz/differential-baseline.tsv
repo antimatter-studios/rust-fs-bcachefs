@@ -106,7 +106,9 @@ ref-only	node	btree node read error at btree accounting level #	#472: The checke
 # Measured over the kept fixtures, differential-fixtures-1, in CI run 41822822138
 # (seed 1659440, 80 cases a fixture). These bytes reach cases no earlier build did.
 ours-only	key-offset	check:backpointer_to_missing_ptr	#230: unresolved backpointer disagreement; reference clean is not proof of validity
-ref-only	key-size	invalid bkey in btree_node btree=reconcile_work level=#: u#s # type set #:u#_max len # ver #	#589: The checker misses a nonzero size on a reconcile_work key
+# #589's reconcile_work size class was removed once its guest regression held
+# (run 49763232575 on main cebf680) and the seed-0 run 49668891235 on main
+# 7d64054, 80 cases a fixture, no longer found it.
 
 # Nightly run 42217255346 (2026-11-06), main at 5c37bc8, fixtures of CI run
 # 42128606436, reference checker 1.39.7, 80 cases a fixture from seed 1661040.
