@@ -4618,8 +4618,9 @@ fn both_checkers_agree_on_a_need_discard_key_gone_or_changed_type() {
             // reference is always a disagreement if this checker calls it
             // clean (already caught by the assertion above).
             let reference_sometimes_clean = matches!(name, "whiteout" | "error");
-            // aged, deleted: the reference exits 9 for a bucket whose flag is
-            // cleared and this checker calls it clean; open, not judged.
+            // aged, deleted: the reference reports a bucket whose flag is
+            // cleared with a nonzero status and this checker calls it clean;
+            // open, not judged (#909).
             if stable
                 && ours.clean() != (status == Some(0))
                 && !(set == "aged" && name == "deleted")
@@ -6476,8 +6477,8 @@ fn both_checkers_count_a_reflink_pointers_pads_in_the_refcount() {
 /// found by its value in any (#922), is changed to name subvolume 1
 /// and committed through the writer's raw `insert`. The subvolume's root
 /// inode at `4096:4294967294` still points at that entry, and the entry no
-/// longer points back. The reference checker exits 9, prints "inode points
-/// to dirent that does not point back" and counts
+/// longer points back. The reference checker exits 5 under 1.40 (9 under
+/// 1.39.7), prints "inode points to dirent that does not point back" and counts
 /// `inode_points_to_wrong_dirent`; this crate called the image clean.
 #[cfg(feature = "write")]
 #[test]
