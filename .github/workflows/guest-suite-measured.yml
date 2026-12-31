@@ -1,0 +1,221 @@
+name: guest suite measured
+
+# THE WHOLE GUEST SUITE, ONCE, WITH ITS TIME, MEMORY AND DISK RECORDED (#702,
+# GUEST-RELIABILITY-SRC-02 and RUN-01/RUN-06). No CI job runs `chore test:vm`:
+# every test in it also runs in ci.yml's own jobs (guest-smoke-replaces-the-
+# guest-suite.sh). What ci.yml cannot say is whether the suite, run whole in
+# one guest, fits its bounds. This answers that on a runner of its own, where
+# nothing else uses the guest, so the disk number is this run's alone:
+#
+#   time    the seconds `chore test:vm` took, against its 120m task timeout
+#   memory  the job's cgroup, QEMU included (scripts/job-memory.sh), and the
+#           guest's size as the harness's resource tier made it
+#   disk    scripts/guest-session.sh's peak of the guest's own files on the
+#           host, against DISK_BUDGET_MB; with CI=true it fails the run over
+#           it, exactly as it does anywhere else
+#
+# It measures and judges with the same rules as a developer's run: nothing here
+# sets a budget, a floor or a limit of its own. A number over a bound is
+# reported, and what to do about it is the owner's decision.
+#
+# It runs on a push that changes this file or the two scripts that do the
+# measuring and the running (so a branch can produce the evidence before it
+# lands), and on dispatch. It never gates a pull request.
+on:
+  push:
+    paths:
+      - .github/workflows/guest-suite-measured.yml
+      - scripts/guest-session.sh
+      - scripts/guest-suite.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CI_APT_WRAPPER: sudo
+  CHORE_VERSION: "0.11.0"
+  CARGO_BUILD_JOBS: "2"
+  # The tier, not a size: the guest is the harness's `low` profile, with no
+  # memory or CPU override, and a suite fits it by capping concurrency, never by
+  # enlarging the guest (fs-linux-test-harness#290). It is named because the
+  # self-hosted pool's runner template sets FLTH_RESOURCE_PROFILE=high, whose
+  # 8 GiB guest the 3072 MiB CI QEMU budget refuses; the harness README asks
+  # self-hosted runners to select `low`.
+  FLTH_ENGINE: qemu
+  FLTH_RESOURCE_PROFILE: low
+  BCACHEFS_STOP_FIXTURE_GUEST: "1"
+
+jobs:
+  guest-suite-measured-gate:
+    runs-on: antimatter-vps-gate
+    timeout-minutes: 1
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+      - id: pick
+        run: runner-gate pick linux-x64-kvm
+
+  guest-suite-measured:
+    needs: guest-suite-measured-gate
+    runs-on: ${{ needs.guest-suite-measured-gate.outputs.runner }}
+    # chores.yml gives test:vm 120 minutes; the rest is setup and, when this
+    # tree's fixtures are not kept, their build.
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      # The job's own cgroup is what it held: sampled from here, after
+      # the checkout that provides the script.
+      - name: Sample the memory the job holds
+        run: scripts/job-memory.sh start
+      - name: Install chore
+        uses: antimatter-studios/rust-fs-core/.github/actions/install-chore@latest
+        if: runner.os != 'Windows'
+      - name: chore siblings
+        run: chore siblings
+      - name: gh for the gated runner
+        # A gated self-hosted runner has no GitHub CLI, and this job calls gh
+        # (through scripts/kept-fixtures.sh).
+        if: runner.environment == 'self-hosted'
+        run: command -v gh >/dev/null || bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" gh
+      - name: C toolchain for the gated runner
+        # Only a self-hosted Linux runner lacks it; the hosted image has it.
+        run: |
+          if [ "$RUNNER_OS" = Linux ] && [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
+            bash ../rust-fs-core/scripts/ci-ensure-packages.sh --via "$CI_APT_WRAPPER" build-essential
+          fi
+      - name: Resolve the harness commit for the fixture key
+        run: |
+          set -euo pipefail
+          sha="$(bash scripts/fixture-key.sh --harness-sha)"
+          printf 'LINUX_HARNESS_SHA=%s\n' "$sha" >> "$GITHUB_ENV"
+      - name: A kept build of this tree's fixtures, or a fresh one?
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/kept-fixtures.sh select >> "$GITHUB_OUTPUT"
+      - name: Fetch the kept fixtures
+        if: steps.source.outputs.kept == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.source.outputs.tag }}
+          SHA256: ${{ steps.source.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          bash scripts/kept-fixtures.sh fetch "$TAG" "$SHA256" "$RUNNER_TEMP"
+          mkdir -p .vm-share
+          tar -xzf "$RUNNER_TEMP/fixtures.tar.gz" -C .vm-share
+      - name: Upstream virtiofsd 1.14.0
+        # Ubuntu 24.04 packages virtiofsd 1.10.0, which never answers a
+        # non-UTF-8 xattr name (fs-linux-test-harness #274). The tag must
+        # match LINUX_HARNESS_REF in chores.yml.
+        uses: antimatter-studios/fs-linux-test-harness/.github/actions/install-virtiofsd@v0.16.0
+      - name: KVM, QEMU
+        run: ../fs-linux-test-harness/scripts/ci-setup-linux.sh
+      - name: Install Rust
+        # Only the fixture build runs this crate on the host.
+        if: steps.source.outputs.kept != 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
+      - name: chore fixtures
+        # Before the measured step, so the fixture guest's writes are not in it.
+        if: steps.source.outputs.kept != 'true'
+        run: chore fixtures
+      # THE REFERENCE TOOLS ARE BUILT HERE, ON THE HOST, before the guest that
+      # only installs them boots (test:vm's `before` does too; it finds the tar).
+      - name: Build the reference tools
+        run: scripts/oracle/build.sh
+      - name: The guest's resource tier
+        run: |
+          set -euo pipefail
+          mkdir -p tmp/logs
+          ../fs-linux-test-harness/scripts/vm.sh config |
+            grep -E '^(resource\.profile|vm\.memory|vm\.cpus|vm\.build_jobs|vm\.test_jobs|vm\.disk|vm\.deadline_minutes)=' |
+            tee tmp/logs/guest-run-tier.txt
+      # THE MEASURED STEP: the whole suite, as a developer runs it. The tier's
+      # verdict (executed count against its floor, output against its budget)
+      # and guest-session.sh's disk line are on this step's output, kept whole.
+      - name: chore test:vm, timed
+        id: suite
+        run: |
+          set -uo pipefail
+          mkdir -p tmp/logs
+          start="$(date +%s)"
+          status=0
+          chore test:vm 2>&1 | tee tmp/logs/guest-run-measured.out || status=$?
+          end="$(date +%s)"
+          printf 'status=%s\nseconds=%s\n' "$status" "$((end - start))" | tee tmp/logs/guest-run-time.txt
+          exit "$status"
+      # WHERE THE GUEST'S WRITES WENT. guest-session.sh measures the files the
+      # harness names (machine, overlay directory, share). This lists them, and
+      # every file QEMU holds open with its allocated size, deleted ones too, and
+      # the guest's own view of its disks, so a disk figure can be checked
+      # against what was actually written. The shared guest stays up after the
+      # suite, so this reads it before anything takes it down.
+      - name: Where the guest's disk writes went
+        if: always()
+        run: |
+          set -u
+          mkdir -p tmp/logs
+          vm=../fs-linux-test-harness/scripts/vm.sh
+          state="${FLTH_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/fs-linux-test-harness}"
+          machine="$("$vm" config 2>/dev/null | sed -n 's/^machine=//p')"
+          share="$("$vm" config 2>/dev/null | sed -n 's/^share\.host=//p')"
+          {
+            echo "== du -sk of the files guest-session.sh measures"
+            du -sk "$machine" "$state/tmp" "$share" 2>&1
+            echo "== allocated sizes under the overlay directory and the machine"
+            find "$state/tmp" "$machine" -type f -size +1M -exec ls -ls {} + 2>&1 | sort -rn | head -n 20
+            echo "== files QEMU holds open (KiB allocated, size, path)"
+            for pid in $(pgrep -f qemu-system); do
+              for fd in /proc/"$pid"/fd/*; do
+                target="$(readlink "$fd" 2>/dev/null)" || continue
+                case "$target" in /*) ;; *) continue ;; esac
+                blocks="$(stat -L -c '%b %B %s' "$fd" 2>/dev/null)" || continue
+                set -- $blocks
+                [ "$3" -gt 1048576 ] || continue
+                echo "$pid $(( $1 * $2 / 1024 )) $3 $target"
+              done
+            done
+            echo "== the guest's own disks"
+            "$vm" exec 'df -h / /tmp /cache 2>/dev/null; lsblk 2>/dev/null' 2>&1 | head -n 30
+          } | tee tmp/logs/guest-disk-where.txt
+      - name: Memory the job held
+        # `always()`: a failed job is the reading worth having, so the report
+        # runs after a failed step and not only after a passed one. The limit
+        # is the job's own cgroup cap, so no budget is invented here.
+        if: always()
+        run: |
+          set -o pipefail
+          mkdir -p tmp/logs
+          # What the build and the fixtures hold on the work volume (#751).
+          scripts/work-volume.sh
+          scripts/job-memory.sh report 2>&1 | tee tmp/logs/job-memory.txt
+      - name: The measurements, in one place
+        if: always()
+        run: |
+          set -u
+          {
+            echo "## guest suite measured ($GITHUB_SHA)"
+            echo
+            echo '```text'
+            cat tmp/logs/guest-run-tier.txt 2>/dev/null || echo "tier: not recorded"
+            cat tmp/logs/guest-run-time.txt 2>/dev/null || echo "time: not recorded (the suite did not finish)"
+            echo "time bound: chores.yml test:vm timeout $(sed -n '/^  test:vm:/,/^  [a-z]/s/^    timeout: *//p' chores.yml)"
+            grep -E 'test:vm|guest-session:' tmp/logs/guest-run-measured.out 2>/dev/null | grep -vE '^\s*$' | tail -n 20 || echo "disk/verdict: not recorded"
+            grep -E '^memory:' tmp/logs/job-memory.txt 2>/dev/null || echo "memory: not recorded"
+            echo '```'
+          } | tee tmp/logs/guest-run-summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guest-suite-measured
+          path: |
+            tmp/logs/*.log
+            tmp/logs/*.txt
+            tmp/logs/*.out
+            tmp/logs/*.md
+            tmp/logs/*-outcomes.tsv
+          if-no-files-found: error

@@ -109,7 +109,9 @@ cat >"$stubs/ps" <<'STUB'
 #!/usr/bin/env bash
 case " $* " in *" lstart= "*) exec "$GS_REAL_PS" "$@" ;; esac
 case "$GS_QEMU" in
-    alive) echo "4242 /usr/bin/qemu-system-x86_64 -chardev socket,id=mon0,path=$GS_STATE/monitor,server=on,wait=off -drive file=$GS_STATE/machine/disk.img"
+    # Right-aligned and wider than any pid, as `ps -eo pid=,args=` pads it: run
+    # 49785492666 read an empty pid from the real one and counted no overlay.
+    alive) printf '%10s %s\n' "${GS_QEMU_PID:-4242}" "/usr/bin/qemu-system-x86_64 -chardev socket,id=mon0,path=$GS_STATE/monitor,server=on,wait=off -drive file=$GS_STATE/machine/disk.img"
         # More than a pipe holds, after the match: a reader that stops at its
         # first match fails the writer under pipefail, and reads as no QEMU.
         for n in $(seq 1 3000); do
@@ -190,6 +192,10 @@ cat >"$tmp/suite" <<'STUB'
 #!/usr/bin/env bash
 echo "suite ran" >>"$GS_STATE/order"
 echo "suite said this"
+# The guest writes 8 MiB to its overlay, which QEMU holds open after unlinking it.
+if [ -n "${GS_GROW_PID:-}" ]; then
+    dd if=/dev/urandom of="/proc/$GS_GROW_PID/fd/3" bs=1048576 count=8 conv=notrunc status=none
+fi
 if [ -n "${GS_PEAK:-}" ]; then
     : >"$GS_STATE/looks-at-peak"
     echo "$GS_PEAK" >"$GS_STATE/peak"
@@ -259,6 +265,8 @@ kill_sampler=
 ci=
 shared_root=
 neighbour=
+qemu_pid=
+grow_pid=
 
 # scenario NAME STATUS QEMU GUEST CONSOLE STATE IO: one run; sets out, rc, state.
 scenario() {
@@ -278,6 +286,7 @@ scenario() {
                 FLTH_STATE_DIR="$state/flth-state" FLTH_SHARED_ROOT="$shared_root" \
                 GS_PEAK="$peak" GS_KILL_SAMPLER="$kill_sampler" GS_REAL_SLEEP="$REAL_SLEEP" \
                 GS_NEIGHBOUR="$neighbour" GS_REAL_PS="$REAL_PS" \
+                GS_QEMU_PID="$qemu_pid" GS_GROW_PID="$grow_pid" \
                 TMPDIR="$state/tmp" \
                 timeout "$WATCHDOG" bash scripts/guest-session.sh "$tmp/suite" "$2" 2>&1
     )"
@@ -551,14 +560,44 @@ says "guest-session: FAILED: this run used 14648 MB of the host's disk, over its
 says "14 GB"
 tail -n 1 "$state/order" | grep -qx "torn down" || fail "$name: the guest was not torn down last"
 
-# A failed test stays what it was: its status is the one to read.
+# A failed test stays what it was: its status is the one to read. It still says
+# what it used: a whole suite with a failing test is a run whose disk is worth
+# knowing, and run 49762186872 (#702) ended with no number at all.
 scenario over-budget-and-failed 1 alive answers "a line" "VM status: running" "I/O status: ok"
 status_is 1
+says "this run used 14648 MB of the host's disk"
+silent "guest-session: FAILED"
 
 # A stopped guest stays what it was too, and says how much it had used.
 scenario over-budget-and-lost 255 gone refused "an ordinary line" x x
 lost
 says "this run used 14648 MB of the host's disk"
+
+# THE OVERLAY IS UNLINKED. QEMU holds the run's disk open after the harness has
+# removed its name, so du cannot see it: run 49776881206 (#702) reported 34 MB
+# while QEMU held a deleted 3726148 KiB `<hash>-run.qcow2` in the overlay
+# directory. What a deleted file under the guest's own directories holds is this
+# run's too. A stand-in QEMU holds one open, and the guest writes 8 MiB to it.
+du_after=2000000
+if [ -d /proc/self/fd ]; then
+    mkdir -p "$tmp/state-overlay-unlinked/flth-state/tmp"
+    overlay="$tmp/state-overlay-unlinked/flth-state/tmp/sandbox-run.qcow2"
+    : >"$overlay"
+    bash -c 'exec 3<>"$1"; exec "$2" 60' holder "$overlay" "$REAL_SLEEP" </dev/null >/dev/null 2>&1 &
+    holder=$!
+    n=0
+    while [ "$n" -lt 50 ] && [ ! -e "/proc/$holder/fd/3" ]; do "$REAL_SLEEP" 0.1; n=$((n + 1)); done
+    rm -f "$overlay"
+    qemu_pid="$holder" grow_pid="$holder"
+    scenario overlay-unlinked 0 alive answers "a line" "VM status: running" "I/O status: ok"
+    status_is 0
+    says "guest-session: this run used 984 MB of the host's disk; its budget is"
+    kill "$holder" 2>/dev/null
+    wait "$holder" 2>/dev/null
+    qemu_pid= grow_pid=
+else
+    fail "overlay-unlinked: this host has no /proc, so a deleted overlay QEMU holds open cannot be measured here"
+fi
 
 # On a developer's machine other work moves the free space: it is not judged.
 ci=
@@ -598,6 +637,8 @@ tail -n 1 "$state/order" | grep -qx "torn down" || fail "$name: the guest was no
 scenario peak-over-budget-and-failed 1 alive answers "a line" "VM status: running" "I/O status: ok"
 status_is 1
 silent "guest-session: FAILED"
+says "this run used 14648 MB of the host's disk"
+says "held 976 MB"
 
 scenario peak-over-budget-and-lost 255 gone refused "an ordinary line" x x
 lost
