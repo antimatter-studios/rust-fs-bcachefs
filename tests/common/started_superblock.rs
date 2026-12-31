@@ -164,8 +164,10 @@ const fn reserve(tenths: u64) -> u64 {
     tenths * 524_288 / 1000
 }
 
-/// Every case, measured with reference checker 1.39.7 on 2026-11-04. A verdict
-/// is the same on all of its repeats.
+/// Every case, measured with reference checker 1.39.7 on 2026-11-04, except
+/// member durability 0, measured with the newest reference
+/// 1.40.2+git20261229203156.44e3d2be544f on 2026-12-31 (#954). A verdict is
+/// the same on all of its repeats.
 pub const CASES: &[Case] = &[
     all("unchanged", false, |_| {}),
     all("sequence 1", false, |b| u64_at(b, 0x70, 1)),
@@ -506,7 +508,9 @@ pub const CASES: &[Case] = &[
         let at = member(b) + 42;
         b[at] &= !4;
     }),
-    all("member durability 0", false, |b| {
+    // The newest reference exits 8 with insufficient_journal_devices and
+    // "fatal error (went emergency read-only)"; 1.39.7 accepted it (#954).
+    all("member durability 0", true, |b| {
         let at = member(b) + 43;
         b[at] = (b[at] & !0x30) | 0x10;
     }),

@@ -3386,7 +3386,7 @@ an image nothing has started, and `src/check/started_superblock.rs`.
 | `metadata_replicas` | outside 1..=4 | 0, or above the durability (#946) |
 | `shard_inode_numbers_bits` | no value of it reported | above 8 |
 | `gc_reserve_bytes` | no value of it reported, to 101% of the device | 97% of the device or more |
-| member state, data allowed, durability | no value of them reported | not rw, without journal and btree, durability 0 |
+| member state, data allowed, durability | no value of member state or data allowed reported; durability 0 exits 8 (#954, below) | not rw, without journal and btree, durability 0 |
 
 The other rows of the table in "Images formatted and never started" were measured
 to hold as they stand: version, offset, UUIDs, device index, time precision,
@@ -3436,11 +3436,30 @@ of one image agreed. The exit status, by the durability the reference prints:
 - An image of durability 2 with 2 replicas, first started by a FUSE mount and
   written to, passed `fsck -n` as well.
 - At a durability of 0, 1.39.7 exits 0 with one replica and the newest reference
-  goes read-only for want of a journal device. That is #954, and this checker's
-  verdict there is unchanged.
+  exits 8 for want of a journal device. That is #954, below.
 
 So the earlier bound of one was the durability of the images it was measured on,
 all 1. No kernel mount was tried.
+
+**A started device of durability 0 is reported (#954, 2026-12-31).** Black-box
+runs in a Debian 13 container used the newest reference, resolved at run time as
+1.40.2+git20261229203156.44e3d2be544f, on 256 MiB images. Only printed output,
+exit status and the image bytes were consulted; no reference source was read.
+The formatter made its default image (1.40, started, clean). Editing every
+superblock copy's member durability byte to 0, exactly as the table's
+`member durability 0` row does, made `fsck -n` exit 8 on three runs of three;
+it prints `insufficient_journal_devices at journal/reclaim.rs:365`, `emergency
+read only at seq 6` and `fatal error (went emergency read-only)`. `fsck -y` on
+another copy also exits 8 and leaves the subsequent `fsck -n` at 8. The control
+without the edit exits 0 three runs of three. `set-fs-option -d 0
+--durability=0` on the control exits 0 and its `fsck -n` then exits 8 with the
+same output. Earlier reference 1.39.7 exits 0 on the same edited image, while
+both versions' formatter with `--durability=0` fails (`no writeable journal
+devices available`, `error starting filesystem: journal_shutdown`, exit 1),
+showing a durability-0 device has no writeable journal. The owner's decision of
+2026-12-31 (Option A) is to accept the newest reference's behaviour: the table
+marks the row reported, this checker reports `invalid_sb_members` "durability
+0", and the guest test accepts exit 8 for it.
 
 **A started superblock needs its journal field.** The reference formatter at
 version 1.38 with only the started bit set produces a superblock without

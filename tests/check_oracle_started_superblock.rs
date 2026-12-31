@@ -42,7 +42,7 @@ fn reference(image: &Path) -> i32 {
     .any(|fault| text.contains(fault));
     let status = out.status.code();
     assert!(
-        matches!(status, Some(0 | 1 | 5 | 9 | 12 | 13)) && !faulted,
+        matches!(status, Some(0 | 1 | 5 | 8 | 9 | 12 | 13)) && !faulted,
         "reference fault: 1; no case details retained"
     );
     status.unwrap()

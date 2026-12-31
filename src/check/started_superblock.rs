@@ -4,9 +4,10 @@
 //! Most of its rules are those of an image nothing has started, measured again
 //! on a started image (docs/clean-room.md, "Superblock damage on a started
 //! filesystem"; the table in `tests/common/started_superblock.rs`). A first
-//! start's own rules are not among them: the state, the data a member may hold,
-//! its durability and the device reserve say nothing once it has started. The
-//! durability still bounds the metadata replicas the device can hold (#949).
+//! start's own rules are not among them: the state, the data a member may hold
+//! and the device reserve say nothing once it has started. Durability 0 is
+//! reported by the newest reference (#954), and durability still bounds the
+//! metadata replicas the device can hold (#949).
 
 use super::superblock_rules::{self, bits, incompat_in_use, Bounds};
 use super::Report;
@@ -29,6 +30,9 @@ const FEATURE_BIT_21: u64 = 1 << 21;
 /// Judge `sb`, read from `sector` of `dev`.
 pub(super) fn judge(sb: &Superblock, sector: u64, dev: &dyn BlockRead, r: &mut Report) {
     if let Some(m) = superblock_rules::judge(sb, sector, dev, &BOUNDS, r) {
+        if (m[43] >> 4) & 0b11 == 1 {
+            r.add("invalid_sb_members", "durability 0");
+        }
         metadata_replicas(sb, m, r);
     }
     if sb.field(FIELD_JOURNAL_V2).is_none() {
@@ -60,7 +64,8 @@ pub(super) fn judge(sb: &Superblock, sector: u64, dev: &dyn BlockRead, r: &mut R
 /// One device holds as many metadata replicas as its durability counts for,
 /// whether the formatter set them or they were changed after the start (#949).
 /// Byte 43 of the member holds the durability plus one, and 0 for one never
-/// set, which counts for one. One replica is not reported at a durability of 0.
+/// set, which counts for one. One replica is not reported here at a durability
+/// of 0; the durability itself is, above (#954).
 fn metadata_replicas(sb: &Superblock, m: &[u8], r: &mut Report) {
     let stored = (m[43] >> 4) & 0b11;
     let max = u64::from(stored.saturating_sub(1).max(1));
