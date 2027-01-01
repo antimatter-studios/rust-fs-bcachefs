@@ -90,7 +90,8 @@ with open(sys.argv[1], encoding="utf-8") as file:
     steps = yaml.safe_load(file)["jobs"]["check-oracle-focused"]["steps"]
 env = dict(os.environ, RUNNER_TEMP=case + "/temp", RUNNER_OS="Linux",
            RUNNER_ENVIRONMENT="github-hosted", CHECK_ORACLE_TEST=test,
-           GITHUB_REPOSITORY="owner/repo", GITHUB_RUN_ID="1")
+           GITHUB_REPOSITORY="owner/repo", GITHUB_RUN_ID="1",
+           FULL_GUEST_SUITE="false")
 outputs = {}
 
 def value(expr):
@@ -99,6 +100,8 @@ def value(expr):
         return "token"
     if expr == "runner.temp":
         return env["RUNNER_TEMP"]
+    if expr.startswith("env."):
+        return env.get(expr[4:], "")
     found = re.fullmatch(r"steps\.([\w-]+)\.outputs\.([\w-]+)", expr)
     if not found:
         sys.exit(f"job: an expression this guard does not know: {expr}")
@@ -109,9 +112,14 @@ def resolve(text):
 
 def wanted(condition):
     condition = str(condition).strip()
+    if condition.startswith("${{") and condition.endswith("}}"):
+        condition = condition[3:-2].strip()
+    for prefix in ("always() && ", "!cancelled() && "):
+        if condition.startswith(prefix):
+            condition = condition[len(prefix):].strip()
     if condition == "runner.environment == 'self-hosted'":
         return False
-    found = re.fullmatch(r"(steps\.\S+) (==|!=) '([^']*)'", condition)
+    found = re.fullmatch(r"((?:steps|env)\.\S+) (==|!=) '([^']*)'", condition)
     if not found:
         sys.exit(f"job: a condition this guard does not know: {condition}")
     return (value(found[1]) == found[3]) == (found[2] == "==")
