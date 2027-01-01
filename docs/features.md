@@ -72,6 +72,9 @@ States:
 | Encrypted LZ4 extents | Read after authenticating the ciphertext | 0.5.0 (#761) | #699 | `oracle_encrypted_compressed.rs`, `oracle_encrypted_reads.rs` |
 | A journal survey reports an entry whose length overruns its bucket as corrupt and recovers readable entries later in that bucket | Supported | 0.5.0 (#869) | #868 | `oracle_primitive.rs` (`a_journal_length_past_the_bucket_keeps_the_next_readable_entry`) |
 | Images formatted and never started | Partial: `fs.bcachefs get` reports the superblock, `bcachefs.started` false and `free_bytes` null. A listing, a read and a write are refused by name with exit 4, the C ABI's mount with `ENOTSUP`, since what the reference lists on one it makes at each start and does not keep | 0.5.0 (#544) | #534 | `tests/read_oracle_never_started.rs`, `tests/cli_never_started.rs` |
+| Checksummed inline data (`inline_data_v2`, format version 1.40), read, salvaged, rewritten and freed; it is counted as inline data and accepted at format version 1.40 | Supported | 0.6.0 (#959) | #959, #956 | `oracle_refused_local.rs`, `oracle_fs.rs`, `oracle_kernel.rs`, `oracle_salvage.rs` |
+| Path resolution treats '.' and '..' as lexical components, not stored dirents | Supported | 0.6.0 (#989) | #986 | `oracle_path_components.rs` |
+| Encrypted extent MACs compare in constant time and key/passphrase buffers are zeroized | Supported | 0.6.0 (#989) | #988 | `src/crypt.rs` unit tests |
 
 ## Checking
 
@@ -167,8 +170,11 @@ overwrite and full fixture/oracle CI validation remain required.
 | An lru key filed under another lru id than its bucket's fragmentation lru (`default.img` seed 9) | Not supported for one measured disagreement class | | #451 | `differential.yml` report 40754536244 |
 | An `alloc_v4` key the reference refuses for its value size (`lz4.img` seed 3) | Not supported for one measured disagreement class | | #452 | `differential.yml` report 40754536244 |
 | A btree-node backpointer moved off the position its node gives (`kernel-rootsnap.img` seed 76) | Not supported for one measured disagreement class | | #453 | `differential.yml` report 40754536244 |
-| `fsck.bcachefs` on a need_discard key whose type is not a set: a whiteout, an error key or the unnamed type 40 at a waiting bucket's position is accepted, as the reference checker accepts it; a deleted key, a cookie or any other type is still reported | Supported | 0.5.0 (#829) | #700 | `check_oracle.rs` (`both_checkers_agree_on_a_need_discard_key_gone_or_changed_type`, guest job `check-oracle-focused`) |
 | A backpointer whose `reconcile_phys` field says pending when no extent waits on physical reconcile (`block4k.img` seed 24) | Not supported for one measured disagreement class | | #449 | `differential.yml` report 40708525651 |
+| `fsck.bcachefs` on the allocation btrees: a bucket whose generation in `bucket_gens` is not its alloc key's; a data extent, or a piece of an uncompressed checksummed region, with no backpointer at its device sector plus its offset into the region; a bucket holding written data whose alloc key gives it another data type than user; on one device, a partly filled bucket with no fragmentation lru entry, an lru entry no bucket's fill gives, a bucket waiting for discard with no `set` need_discard key (a whiteout, error key, cookie or type-40 key is reported), a need_discard key no such bucket gives, and the device's accounting of a data type out of step with its alloc keys | Supported | 0.6.0 (#891) | #163, #891 | `oracle_check_alloc.rs`, `check_oracle.rs` |
+| Inline backpointers in an `alloc_v4` key | Supported: the checker reports `alloc_v4_inline_backpointers` for a nonzero count that fits the value, as the reference does from 1.40 | 0.6.0 (#924) | #920 | `tests/check_oracle.rs`, `tests/oracle_check_alloc_v4.rs`, `src/check.rs` unit tests |
+| The version of a journal entry | Supported: the checker reports `journal` for an entry below 0.14 or above major 1, inside or outside the replay window, as the reference does; the reader refuses the filesystem | 0.6.0 (#925) | #921 | `src/journal.rs` unit tests, `tests/oracle_check_journal_length.rs`, `tests/check_oracle.rs` |
+| A member's durability on a started filesystem is reported when it is 0 | Supported: reported as the newest reference reports it (`insufficient_journal_devices`) | 0.6.0 (#1019) | #954 | `tests/check_oracle_started_superblock.rs`, `src/check/started_superblock_tests.rs` |
 
 ## Writing (`--features write`)
 
@@ -216,6 +222,8 @@ reads back byte for byte through the reference implementation's mount
 | A write or import refused for space exits 4 in the CLI, the volume's state refusing it, with the free-bucket shortfall in the error | Experimental | 0.5.0 (#484) | #456 | `write_oracle.rs`, `tests/cli/test-import.sh` |
 | An import whose one journal entry does not fit a journal bucket, refused although the file fits the free space | Refused | 0.5.0 (#484) | #485 | `write_oracle.rs` (the out-of-space test fills the image first because of this limit) |
 | A journalled import that fails part way through a sequence can leave the image failing the checker | Experimental | 0.5.0 (#484) | #486 | none yet |
+| A journalled insert on an unclean filesystem continues its journal from the replayed roots and keys, appending past the bsets the replay reads | Experimental | 0.6.0 (#893) | | `check_oracle.rs` |
+| Untrusted freespace and superblock-layout geometry checked before a write: a free run past the member's buckets or over superblock metadata, or a layout copy past the device or overlapping another, is refused with the image unchanged | Refused | 0.6.0 (#985) | | `oracle_write_geometry.rs` |
 
 ## Oracles
 
@@ -265,3 +273,5 @@ reads back byte for byte through the reference implementation's mount
 | `fs.bcachefs get [KEY]` and identical `info [KEY]`: shared JSON/text properties, dotted selection and pre-open exit-3 `set`/`resize` refusals | Supported | 0.5.0 | #294 | `tests/cli/test-get.sh` against VM reference printer/lister reports |
 | `fs.bcachefs read PATH [-o FILE]`, with `cat` as an identical alias: chunked regular-file reads, atomic extraction and symlink refusal naming the target | Supported | 0.5.0 (#296) | #292 | `tests/cli/test-read.sh`, `tests/cli/test-read-docs.sh` |
 | `fs.bcachefs write PATH`, with `put` as an identical alias: stdin or `--from FILE`, creation mode, in-place or journalled commits, and read-only refusal checks | Experimental | 0.5.0 (#298) | #293 | `tests/cli/test-write.sh`, `tests/cli/test-write-docs.sh`, `write_oracle.rs` |
+| C ABI behind the `ffi` feature | Experimental; `capi`, `capi_write` and rust-fs-core's `ffi` module beneath them compile only with `features = ["ffi"]`, so a Rust crate depending on this one links no second copy of core's `fs_core_*` symbols; a C consumer asks for `ffi`, and `chore staticlib` builds every function the headers declare | 0.6.0 (#641) | #641 | `tests/ffi_is_opt_in.rs`, `scripts/check-ffi-symbols.sh` |
+| C ABI release entry points catch panics and record the last error | Supported | 0.6.0 (#989) | #987 | `src/capi.rs` unit test |
