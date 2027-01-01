@@ -23,6 +23,16 @@
 # probes rather than inventing one. Where no cgroup v2 memory files can be
 # read it says so and passes: the figure is unknown, not over.
 #
+# `report` first prints the runner's I/O pressure, /proc/pressure/io, which is
+# the whole host's even inside a pod (#923):
+#
+#   io: runner I/O pressure: some avg10=0.00 avg60=0.10 avg300=0.05 total=123456
+#   io: runner I/O pressure: full avg10=0.00 avg60=0.08 avg300=0.04 total=98765
+#
+# A build that ran out of time on a stalled disk is told from a hung one by it.
+# It is shown, never judged, and a runner where it cannot be read says so.
+#
+# JOB_MEMORY_IO_PRESSURE names the pressure file (the tests use a fake one).
 # JOB_MEMORY_CGROUP names the cgroup directory (the tests use a fake one);
 # JOB_MEMORY_STATE the file the sampler keeps its peak in; JOB_MEMORY_INTERVAL
 # the seconds between samples.
@@ -55,6 +65,18 @@ held() {
         kernel=$(($(stat_field "$dir" kernel_stack) + $(stat_field "$dir" slab_unreclaimable) + $(stat_field "$dir" percpu) + $(stat_field "$dir" sock)))
     fi
     echo "$(((anon + shmem + kernel) / 1024)) $((anon / 1024)) $((shmem / 1024)) $((kernel / 1024))"
+}
+
+# The runner's I/O pressure, one labelled line each, or that it is unreadable.
+io_pressure() {
+    local path="${JOB_MEMORY_IO_PRESSURE:-/proc/pressure/io}" line seen=
+    {
+        while read -r line; do
+            seen=yes
+            echo "io: runner I/O pressure: $line"
+        done <"$path"
+    } 2>/dev/null || true
+    [ -n "$seen" ] || echo "io: runner I/O pressure: unreadable ($path)"
 }
 
 mib() { echo $((($1 + 1023) / 1024)); }
@@ -99,6 +121,7 @@ start)
     echo "memory: sampling $dir every ${interval} s"
     ;;
 report)
+    io_pressure
     limit_mib="${2:-}"
     dir="$(cgroup_dir)"
     if [ -s "$state.pid" ]; then
